@@ -621,6 +621,7 @@ func EOSortKeys() []string {
 // is applied here, unconditionally: no filter field can switch it off.
 func applyEORecordFilters(q *gorm.DB, f *models.EORecordFilter) (*gorm.DB, error) {
 	q = applyEORecordVisibility(q, f)
+	q = applyEORecordClassification(q, f)
 	q = applyEORecordTypePermissions(q, f)
 
 	if f.RecordID != nil {
@@ -676,6 +677,40 @@ func applyEORecordFilters(q *gorm.DB, f *models.EORecordFilter) (*gorm.DB, error
 		q = q.Where(`eo_records."values" @> ?::jsonb`, string(want))
 	}
 	return q, nil
+}
+
+func applyEORecordClassification(q *gorm.DB, f *models.EORecordFilter) *gorm.DB {
+	if f.IsAdmin || f.ViewAllClassifications {
+		return q
+	}
+	const level = `COALESCE(eo_records.sensitivity, '')`
+
+	mine, mineArgs := "FALSE", []any(nil)
+	if f.UserID != uuid.Nil {
+		id := f.UserID.String()
+		mine = `(eo_records.assigned_user_id = ? OR eo_records.created_by_id = ?` +
+			` OR eo_records."values"->>'owner' = ? OR eo_records."values"->>'assignment_owner' = ?)`
+		mineArgs = []any{f.UserID, f.UserID, id, id}
+	}
+	body, bodyArgs := "FALSE", []any(nil)
+	if len(f.VisibleToDepartmentIDs) > 0 {
+		bodies := make([]string, len(f.VisibleToDepartmentIDs))
+		for i, id := range f.VisibleToDepartmentIDs {
+			bodies[i] = id.String()
+		}
+		body = `(eo_records.owning_body_id IN ? OR eo_records."values"->>'` + eoVisibleToKey + `' IN ?)`
+		bodyArgs = []any{f.VisibleToDepartmentIDs, bodies}
+	}
+
+	clause := level + ` NOT IN ('internal', 'confidential', 'highly_confidential')` +
+		` OR (` + level + ` = 'internal' AND (` + mine + ` OR ` + body + `))` +
+		` OR (` + level + ` = 'confidential' AND (` + mine + ` OR (eo_records.parent_record_id IS NOT NULL AND ` + body + `)))`
+	args := make([]any, 0, 2*(len(mineArgs)+len(bodyArgs)))
+	args = append(args, mineArgs...)
+	args = append(args, bodyArgs...)
+	args = append(args, mineArgs...)
+	args = append(args, bodyArgs...)
+	return q.Where("("+clause+")", args...)
 }
 
 // applyEORecordVisibility enforces §7.11 row-level visibility. A record with a

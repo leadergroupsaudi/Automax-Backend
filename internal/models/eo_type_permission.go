@@ -52,6 +52,17 @@ const (
 // EOTypeKeysFromPermissionCodes cannot read it as a grant on a type.
 const EOPermissionViewAllBodies = "eo:records:view_all_bodies"
 
+const EOPermissionViewAllClassifications = "eo:records:view_all_classifications"
+
+func EOCanViewAllClassifications(codes []string) bool {
+	for _, c := range codes {
+		if c == EOPermissionViewAllClassifications {
+			return true
+		}
+	}
+	return false
+}
+
 // EOCanViewAllBodies reports whether the caller's permission codes include
 // EOPermissionViewAllBodies. It is the one place the handler asks, so the flag
 // on the filter is derived from the code and never set independently.

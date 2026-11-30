@@ -267,8 +267,7 @@ func TestListAppliesRowLevelVisibility(t *testing.T) {
 	typeID := eoCatalogueType(t, db, "eo_directive")
 	held := []string{models.EOTypePermissionCode("eo_directive", models.EOTypePermissionView)}
 	bodyA, bodyB := uuid.New(), uuid.New()
-	// "Confidential" must not matter: there is no clearance policy (§7.11).
-	eoListRec(t, repo, typeID, "OPEN", func(r *models.EORecord) { r.Sensitivity = "Highly confidential" })
+	eoListRec(t, repo, typeID, "OPEN", func(r *models.EORecord) { r.Sensitivity = "public" })
 	eoListRec(t, repo, typeID, "FOR-A", func(r *models.EORecord) {
 		r.Values = datatypes.JSON(`{"visible_to":"` + bodyA.String() + `"}`)
 	})
