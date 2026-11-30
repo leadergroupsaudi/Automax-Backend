@@ -691,6 +691,7 @@ var eoModulePermissions = []models.Permission{
 	// code). It grants NO register: the per-type eo:<type_key>:view code is
 	// still required, and writing still needs the update codes. The code is
 	// seeded live and is not renamed. See models.EOPermissionViewAllBodies.
+	{Name: "EO Records of Every Classification", Code: models.EOPermissionViewAllClassifications, Module: "eo", Action: "records:view_all_classifications", ActionAr: "عرض السجلات بجميع درجات التصنيف", Description: "Sees executive-office records of every classification, Highly confidential included, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
 	{Name: "EO Records Across Bodies (Oversight)", Code: models.EOPermissionViewAllBodies, Module: "eo", Action: "records:view_all_bodies", ActionAr: "عرض السجلات عبر الجهات", Description: "Lifts the restriction to other bodies' executive-office records on every path that builds a record filter, including finding a record to update, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
 }
 

@@ -379,6 +379,8 @@ type EORecordFilter struct {
 	IsAdmin                bool        `query:"-" json:"-"`
 	VisibleToDepartmentIDs []uuid.UUID `query:"-" json:"-"`
 
+	ViewAllClassifications bool `query:"-" json:"-"`
+
 	// ViewAllBodies lifts the row-level body restriction (visible_to) for an
 	// oversight caller, on EVERY path that builds this filter, including the
 	// ones that locate a record for update, transition or delete (not only

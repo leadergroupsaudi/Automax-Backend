@@ -137,6 +137,7 @@ func eoPilotDB(t *testing.T) *gorm.DB {
 	// The oversight permission is created by Seed's permission block in
 	// production (eoModulePermissions); the oversight grant step needs it.
 	eoSeedOversightPermission(t, db)
+	eoSeedClassificationPermission(t, db)
 	if err := migrations.MigrateEOPlatform(db); err != nil {
 		t.Fatalf("create eo_records and its siblings: %v", err)
 	}
@@ -270,7 +271,7 @@ func TestSeedEOPilotRemovesTheSmokeConfiguration(t *testing.T) {
 		// executive_office. TestEoEveryConcreteTypeHasItsThreePermissions is
 		// what holds those rows to spec §7.11; this is the arithmetic that
 		// stops the smoke removal hiding behind them.
-		grants: before.grants - 12 + 6*int64(len(eoPilotTypeKeys)) + eoB5Grants + eoOversightGrants,
+		grants: before.grants - 12 + 6*int64(len(eoPilotTypeKeys)) + eoB5Grants + eoOversightGrants + eoClassificationGrants,
 	}
 	want.perms = before.perms - 6 + 3*int64(len(eoPilotTypeKeys))
 	// Plan 1's two smoke workflows and its one-step escalation policy go;
@@ -304,7 +305,7 @@ func eoInsertRecord(t *testing.T, db *gorm.DB, typeID uuid.UUID) {
 	t.Helper()
 	rec := models.EORecord{
 		ID: uuid.New(), RecordTypeID: typeID, Reference: "EO-SMOKE-2026-001-" + uuid.NewString()[:4],
-		SubjectAr: "x", Priority: "normal", Sensitivity: "internal", Source: "correspondence",
+		SubjectAr: "x", Priority: "normal", Sensitivity: "public", Source: "correspondence",
 		CreatedByID: uuid.New(),
 	}
 	if err := db.Create(&rec).Error; err != nil {
@@ -393,7 +394,7 @@ func TestSeedEOPilotIsSafeOnADatabaseWithRecords(t *testing.T) {
 			// theirs, while a type the case above invented does not.
 			pending := eoTypesAwaitingPermissions(t, db) + int64(len(eoPilotRootTypes)+len(eoPilotChildTypes))
 			want.perms += 3 * pending
-			want.grants += 6*pending + eoB5Grants + eoOversightGrants
+			want.grants += 6*pending + eoB5Grants + eoOversightGrants + eoClassificationGrants
 			// And A6's removal of a field definition an enabled capability
 			// reserves.
 			want.fields -= int64(len(eoCapabilityReservedFieldRemovals))
@@ -1728,7 +1729,7 @@ func TestSeededTypeRecordsLandInTheirOwnPartition(t *testing.T) {
 			// about which partition the row lands in, not about numbering.
 			rec := models.EORecord{
 				ID: uuid.New(), RecordTypeID: ty.ID, Reference: typeKey + "-2026-001",
-				SubjectAr: "x", Priority: "normal", Sensitivity: "internal", Source: "correspondence",
+				SubjectAr: "x", Priority: "normal", Sensitivity: "public", Source: "correspondence",
 				CreatedByID: uuid.New(),
 			}
 			if err := db.Create(&rec).Error; err != nil {
@@ -1760,7 +1761,7 @@ func TestSeededTypeRecordsLandInTheirOwnPartition(t *testing.T) {
 		}
 		rec := models.EORecord{
 			ID: uuid.New(), RecordTypeID: other.ID, Reference: "PRB-2026-001",
-			SubjectAr: "x", Priority: "normal", Sensitivity: "internal", Source: "correspondence",
+			SubjectAr: "x", Priority: "normal", Sensitivity: "public", Source: "correspondence",
 			CreatedByID: uuid.New(),
 		}
 		if err := db.Create(&rec).Error; err != nil {
@@ -3348,7 +3349,7 @@ func TestEoReferralVisibilityIsEnforcedByTheLiveClause(t *testing.T) {
 		t.Helper()
 		rec := models.EORecord{
 			ID: uuid.New(), RecordTypeID: ty.ID, Reference: ref,
-			SubjectAr: "x", Priority: "normal", Sensitivity: "internal", Source: "correspondence",
+			SubjectAr: "x", Priority: "normal", Sensitivity: "public", Source: "correspondence",
 			CreatedByID: office, Values: datatypes.JSON(values),
 		}
 		if err := db.Create(&rec).Error; err != nil {
@@ -4616,11 +4617,21 @@ const eoB5Grants = 22 + 9 + 1
 // adds on a fresh seed: eo:records:view_all_bodies for head_of_office.
 const eoOversightGrants = 1
 
+const eoClassificationGrants = 4
+
 // eoSeedOversightPermission creates the oversight permission, which Seed
 // creates in production from eoModulePermissions.
 func eoSeedOversightPermission(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	p := models.Permission{Name: "EO Records Across Bodies (Oversight)", Code: models.EOPermissionViewAllBodies, Module: "eo", Action: "records:view_all_bodies", IsActive: true}
+	if err := db.Where("code = ?", p.Code).FirstOrCreate(&p).Error; err != nil {
+		t.Fatalf("create %s: %v", p.Code, err)
+	}
+}
+
+func eoSeedClassificationPermission(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	p := models.Permission{Name: "EO Records of Every Classification", Code: models.EOPermissionViewAllClassifications, Module: "eo", Action: "records:view_all_classifications", IsActive: true}
 	if err := db.Where("code = ?", p.Code).FirstOrCreate(&p).Error; err != nil {
 		t.Fatalf("create %s: %v", p.Code, err)
 	}

@@ -466,6 +466,7 @@ var eoPilotSteps = []eoPilotStep{
 	// field is removed; Directive source is the only one. See
 	// eoRemoveInheritedSource.
 	{key: eoRemoveInheritedSourceStepKey, run: eoRemoveInheritedSource},
+	{key: eoGrantClassificationClearanceStepKey, run: eoGrantClassificationClearance},
 	// Client's 2026-11-27 Arabic sign-off. CONVERGENT, and placed LAST so it
 	// reads the catalogue as every step above has shaped it: overwrites
 	// label_ar only where it still equals the English placeholder, so a

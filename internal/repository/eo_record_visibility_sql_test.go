@@ -49,9 +49,10 @@ const eoVisibleToExpr = `eo_records."values"->>'visible_to'`
 
 func TestApplyEORecordVisibility_OversightSeesOtherBodiesRecords(t *testing.T) {
 	sql := eoSQLFor(t, models.EORecordFilter{
-		UserID:          uuid.New(),
-		PermissionCodes: []string{"eo:eo_referral:view", models.EOPermissionViewAllBodies},
-		ViewAllBodies:   true,
+		UserID:                 uuid.New(),
+		PermissionCodes:        []string{"eo:eo_referral:view", models.EOPermissionViewAllBodies},
+		ViewAllBodies:          true,
+		ViewAllClassifications: true,
 		// no bodies: the oversight caller belongs to none
 	})
 	if strings.Contains(sql, eoVisibleToExpr) {
