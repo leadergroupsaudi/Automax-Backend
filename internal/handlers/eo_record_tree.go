@@ -47,46 +47,9 @@ func (h *EORecordHandler) Tree(c *fiber.Ctx) error {
 }
 
 func (h *EORecordHandler) buildTree(ctx context.Context, root *models.EORecord, user *models.User, maxDepth int) (*models.EORecordTree, error) {
-	records := []models.EORecord{*root}
-	depthOf := map[uuid.UUID]int{root.ID: 0}
-	truncated := false
-	level := []uuid.UUID{root.ID}
-
-	for d := 1; d <= maxDepth && len(level) > 0 && !truncated; d++ {
-		var next []uuid.UUID
-		for page := 1; ; page++ {
-			f := models.EORecordFilter{ParentIDs: level, Page: page, Limit: eoMaxPageLimit, SortBy: "created_at", SortDir: "asc"}
-			eoScopeFilter(&f, user)
-			rows, total, err := h.records.List(ctx, &f)
-			if err != nil {
-				return nil, err
-			}
-			for _, r := range rows {
-				if _, seen := depthOf[r.ID]; seen {
-					continue
-				}
-				if len(records) >= eoTreeMaxNodes {
-					truncated = true
-					break
-				}
-				depthOf[r.ID] = d
-				records = append(records, r)
-				next = append(next, r.ID)
-			}
-			if truncated || int64(page*eoMaxPageLimit) >= total || len(rows) == 0 {
-				break
-			}
-		}
-		level = next
-	}
-	if !truncated && len(level) > 0 {
-		f := models.EORecordFilter{ParentIDs: level, Page: 1, Limit: 1}
-		eoScopeFilter(&f, user)
-		if _, total, err := h.records.List(ctx, &f); err != nil {
-			return nil, err
-		} else if total > 0 {
-			truncated = true
-		}
+	records, depthOf, truncated, err := h.collectDescendants(ctx, root, user, maxDepth, eoTreeMaxNodes)
+	if err != nil {
+		return nil, err
 	}
 
 	types, err := h.types.List(ctx)
@@ -130,6 +93,51 @@ func (h *EORecordHandler) buildTree(ctx context.Context, root *models.EORecord, 
 		MaxDepth:   maxDepth,
 		Truncated:  truncated,
 	}, nil
+}
+
+func (h *EORecordHandler) collectDescendants(ctx context.Context, root *models.EORecord, user *models.User, maxDepth, maxNodes int) ([]models.EORecord, map[uuid.UUID]int, bool, error) {
+	records := []models.EORecord{*root}
+	depthOf := map[uuid.UUID]int{root.ID: 0}
+	truncated := false
+	level := []uuid.UUID{root.ID}
+
+	for d := 1; d <= maxDepth && len(level) > 0 && !truncated; d++ {
+		var next []uuid.UUID
+		for page := 1; ; page++ {
+			f := models.EORecordFilter{ParentIDs: level, Page: page, Limit: eoMaxPageLimit, SortBy: "created_at", SortDir: "asc"}
+			eoScopeFilter(&f, user)
+			rows, total, err := h.records.List(ctx, &f)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			for _, r := range rows {
+				if _, seen := depthOf[r.ID]; seen {
+					continue
+				}
+				if len(records) >= maxNodes {
+					truncated = true
+					break
+				}
+				depthOf[r.ID] = d
+				records = append(records, r)
+				next = append(next, r.ID)
+			}
+			if truncated || int64(page*eoMaxPageLimit) >= total || len(rows) == 0 {
+				break
+			}
+		}
+		level = next
+	}
+	if !truncated && len(level) > 0 {
+		f := models.EORecordFilter{ParentIDs: level, Page: 1, Limit: 1}
+		eoScopeFilter(&f, user)
+		if _, total, err := h.records.List(ctx, &f); err != nil {
+			return nil, nil, false, err
+		} else if total > 0 {
+			truncated = true
+		}
+	}
+	return records, depthOf, truncated, nil
 }
 
 func eoTreeNode(r models.EORecord, t models.EORecordType, states map[uuid.UUID][2]string, depth int) models.EORecordTreeNode {

@@ -174,6 +174,7 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOUniqueValuesCapability())
 	RegisterCapability(NewEOPlanGateCapability())
 	RegisterCapability(NewEOPlanRouteCapability())
+	RegisterCapability(NewEOPlanAlignmentCapability())
 	eoDefaultCapabilities.seal()
 }
 

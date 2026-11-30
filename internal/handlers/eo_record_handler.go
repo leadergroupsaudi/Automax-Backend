@@ -113,6 +113,7 @@ func (h *EORecordHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddle
 	r.Post("/", perm("eo:create"), typePerm(create), h.Create)
 	r.Get("/", perm("eo:view"), h.List)
 	r.Get("/my-assigned", perm("eo:view"), h.MyAssigned)
+	r.Get("/tracker", perm("eo:view"), h.TrackerList)
 	// Search is the only list route that binds a BODY. It is a literal path
 	// and registers before /:id for the same reason my-assigned does.
 	r.Post("/search", perm("eo:view"), h.Search)
@@ -126,6 +127,7 @@ func (h *EORecordHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddle
 	r.Post("/:id/transition", perm("eo:transition"), typePerm(update), h.Transition)
 	r.Get("/:id/children", perm("eo:view"), typePerm(view), h.Children)
 	r.Get("/:id/tree", perm("eo:view"), typePerm(view), h.Tree)
+	r.Get("/:id/tracker", perm("eo:view"), typePerm(view), h.Tracker)
 	// The audit trail is the record read in full, so it carries exactly the
 	// guards GET /:id carries — and, inside the handler, the same
 	// record-level gate: these two codes are TYPE-scoped and say nothing

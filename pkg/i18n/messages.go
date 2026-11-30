@@ -1250,4 +1250,11 @@ var messages = map[string][2]string{
 	"eo_link_endpoints_malformed":        {"Endpoints must be a list of record type ids, or Any record type", "يجب أن تكون النهايات قائمة بمعرّفات أنواع السجلات، أو أي نوع سجل"},
 	"eo_link_endpoint_unknown":           {"Record type does not exist", "نوع السجل غير موجود"},
 	"eo_link_endpoint_abstract":          {"Record type is abstract and holds no records, so a link to it can never resolve", "نوع السجل مجرّد ولا يحتفظ بسجلات، لذا لا يمكن ربط أي سجل به"},
+
+	"eo_tracker_loaded":               {"Execution tracker retrieved", "تم جلب متتبع التنفيذ"},
+	"eo_task_plan_not_approved":       {"The execution plan %s is not approved yet. Tasks can be added once it is approved.", "خطة التنفيذ %s لم تعتمد بعد. يمكن إضافة المهام بعد اعتمادها."},
+	"eo_task_due_after_assignment":    {"The due date must not be later than the assignment's due date (%s).", "يجب ألا يتجاوز تاريخ الاستحقاق تاريخ استحقاق التكليف (%s)."},
+	"eo_task_outside_plan":            {"The date must fall within the approved plan (%s to %s).", "يجب أن يقع التاريخ ضمن الخطة المعتمدة (من %s إلى %s)."},
+	"eo_task_start_before_assignment": {"The start date must not be earlier than the assignment's start date (%s).", "يجب ألا يسبق تاريخ البدء تاريخ بدء التكليف (%s)."},
+	"eo_task_start_after_due":         {"The start date must not be later than the due date.", "يجب ألا يتجاوز تاريخ البدء تاريخ الاستحقاق."},
 }

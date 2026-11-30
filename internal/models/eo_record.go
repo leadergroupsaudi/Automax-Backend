@@ -426,3 +426,102 @@ type EORecordTree struct {
 	MaxDepth   int              `json:"max_depth"`
 	Truncated  bool             `json:"truncated"`
 }
+
+type EOTrackerPerson struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+type EOTrackerBody struct {
+	ID     uuid.UUID `json:"id"`
+	Name   string    `json:"name"`
+	NameAr string    `json:"name_ar"`
+}
+
+type EOTrackerItem struct {
+	ID             uuid.UUID        `json:"id"`
+	Reference      string           `json:"reference"`
+	RecordTypeKey  string           `json:"record_type_key"`
+	SubjectAr      string           `json:"subject_ar"`
+	SubjectEn      string           `json:"subject_en"`
+	Description    string           `json:"description"`
+	StateID        *uuid.UUID       `json:"state_id"`
+	StateCode      string           `json:"state_code"`
+	StateName      string           `json:"state_name"`
+	StateNameAr    string           `json:"state_name_ar"`
+	Body           *EOTrackerBody   `json:"body"`
+	Responsible    *EOTrackerPerson `json:"responsible"`
+	StartDate      *string          `json:"start_date"`
+	DueDate        *time.Time       `json:"due_date"`
+	ClosedAt       *time.Time       `json:"closed_at"`
+	CompletionRate *float64         `json:"completion_rate"`
+	Overdue        bool             `json:"overdue"`
+	Tasks          []EOTrackerItem  `json:"tasks,omitempty"`
+}
+
+type EOTrackerStage struct {
+	ID          uuid.UUID       `json:"id"`
+	Reference   string          `json:"reference"`
+	Order       int             `json:"order"`
+	Stage       string          `json:"stage"`
+	Weeks       *float64        `json:"weeks"`
+	Output      string          `json:"output"`
+	Body        *EOTrackerBody  `json:"body"`
+	StartDate   *string         `json:"start_date"`
+	EndDate     *string         `json:"end_date"`
+	Assignments []EOTrackerItem `json:"assignments"`
+}
+
+type EOTrackerPlan struct {
+	ID           uuid.UUID        `json:"id"`
+	Reference    string           `json:"reference"`
+	StateCode    string           `json:"state_code"`
+	StateName    string           `json:"state_name"`
+	StateNameAr  string           `json:"state_name_ar"`
+	Approved     bool             `json:"approved"`
+	PlanStart    *string          `json:"plan_start"`
+	PlanEnd      *string          `json:"plan_end"`
+	ApprovedBy   *EOTrackerPerson `json:"approved_by"`
+	ApprovalDate *string          `json:"approval_date"`
+}
+
+type EOTrackerSummary struct {
+	Assignments        int `json:"assignments"`
+	Tasks              int `json:"tasks"`
+	ClosedTasks        int `json:"closed_tasks"`
+	OverdueTasks       int `json:"overdue_tasks"`
+	OverdueAssignments int `json:"overdue_assignments"`
+}
+
+type EOExecutionTracker struct {
+	Record                  EOTrackerItem    `json:"record"`
+	Plan                    *EOTrackerPlan   `json:"plan"`
+	Stages                  []EOTrackerStage `json:"stages"`
+	AssignmentsWithoutStage []EOTrackerItem  `json:"assignments_without_stage"`
+	DirectTasks             []EOTrackerItem  `json:"direct_tasks"`
+	Summary                 EOTrackerSummary `json:"summary"`
+	Truncated               bool             `json:"truncated"`
+}
+
+type EOTrackerSource struct {
+	RecordID   uuid.UUID `json:"record_id"`
+	Reference  string    `json:"reference"`
+	TypeKey    string    `json:"type_key"`
+	TypeName   string    `json:"type_name"`
+	TypeNameAr string    `json:"type_name_ar"`
+}
+
+type EOTrackerStageRef struct {
+	ID    uuid.UUID `json:"id"`
+	Order int       `json:"order"`
+	Name  string    `json:"name"`
+}
+
+type EOTrackerRow struct {
+	EOTrackerItem
+	RecordTypeName   string             `json:"record_type_name"`
+	RecordTypeNameAr string             `json:"record_type_name_ar"`
+	Stage            *EOTrackerStageRef `json:"stage"`
+	ComesFrom        *EOTrackerSource   `json:"comes_from"`
+	Status           string             `json:"status"`
+}
