@@ -549,7 +549,8 @@ func main() {
 	// skips a nil option, so the default deployment creates records with no
 	// folder rather than with a fabricated one.
 	eoRecordService := services.NewEORecordServiceWithSLA(eoRecordRepo, eoTypeRepo, eoSequenceRepo, workflowRepo, escalationPolicyRepo,
-		eoFolderOption, services.EOWithAssignmentNotifier(services.NewEOAssignmentNotifier(userRepo, departmentRepo, notificationService)))
+		eoFolderOption)
+	services.EOSetAssignmentNotifier(eoRecordService, services.NewEOAssignmentNotifier(userRepo, departmentRepo, notificationService))
 	eoActionExecutor := services.NewEOActionExecutor(eoRecordService, eoRecordRepo, eoTypeRepo, userRepo, departmentRepo, notificationService)
 	eoTransitionService := services.NewEOTransitionServiceWithSLA(eoRecordRepo, eoTypeRepo, workflowRepo, eoActionExecutor, escalationPolicyRepo)
 	// Closes the construction cycle the two services make: the transition

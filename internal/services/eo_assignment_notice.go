@@ -56,11 +56,9 @@ func NewEOAssignmentNotifier(users repository.UserRepository, depts repository.D
 	return &eoAssignmentNotifier{users: users, depts: depts, sender: sender}
 }
 
-func EOWithAssignmentNotifier(n EOAssignmentNotifier) EORecordOption {
-	return func(s *eoRecordService) {
-		if n != nil {
-			s.notices = n
-		}
+func EOSetAssignmentNotifier(svc EORecordService, n EOAssignmentNotifier) {
+	if s, ok := svc.(*eoRecordService); ok && n != nil {
+		s.notices = n
 	}
 }
 

@@ -39,3 +39,7 @@ func T(ctx context.Context, key string) string {
 func Tf(ctx context.Context, key string, args ...interface{}) string {
 	return fmt.Sprintf(T(ctx, key), args...)
 }
+
+func IsArabic(ctx context.Context) bool {
+	return langIndex(ctx) == langAR
+}

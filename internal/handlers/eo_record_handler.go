@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"strings"
@@ -216,6 +217,83 @@ func eoFieldErrorSummary(c *fiber.Ctx, fields map[string]string) string {
 	return i18n.Tf(c.UserContext(), "validation_failed_detail", strings.Join(parts, "; "))
 }
 
+func eoDuplicateSummary(ctx context.Context, invalid *services.EOValidationError) string {
+	dup := i18n.T(ctx, "eo_value_not_unique")
+	for _, m := range invalid.Fields {
+		if m != dup {
+			return ""
+		}
+	}
+	name := strings.TrimSpace(invalid.TypeName)
+	if i18n.IsArabic(ctx) {
+		if ar := strings.TrimSpace(invalid.TypeNameAr); ar != "" {
+			name = ar
+		}
+		if name == "" {
+			return i18n.T(ctx, "eo_record_duplicate")
+		}
+		return i18n.Tf(ctx, "eo_record_type_duplicate", name)
+	}
+	if name == "" {
+		return i18n.T(ctx, "eo_record_duplicate")
+	}
+	return i18n.Tf(ctx, "eo_record_type_duplicate", strings.ToLower(name))
+}
+
+func eoLabelledFieldErrors(c *fiber.Ctx, invalid *services.EOValidationError) error {
+	ctx := c.UserContext()
+	name := func(k string) string {
+		if i18n.IsArabic(ctx) {
+			if l := strings.TrimSpace(invalid.LabelsAr[k]); l != "" {
+				return l
+			}
+		}
+		if l := strings.TrimSpace(invalid.Labels[k]); l != "" {
+			return l
+		}
+		return k
+	}
+	if summary := eoDuplicateSummary(ctx, invalid); summary != "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"errors":  invalid.Fields,
+			"error":   summary,
+		})
+	}
+	keys := make([]string, 0, len(invalid.Fields))
+	for k := range invalid.Fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var messages []string
+	groups := map[string][]string{}
+	for _, k := range keys {
+		m := invalid.Fields[k]
+		if _, ok := groups[m]; !ok {
+			messages = append(messages, m)
+		}
+		groups[m] = append(groups[m], name(k))
+	}
+	parts := make([]string, 0, eoFieldErrorSummaryMax)
+	for i, m := range messages {
+		if i == eoFieldErrorSummaryMax {
+			parts = append(parts, i18n.Tf(ctx, "eo_and_n_more_fields", len(messages)-eoFieldErrorSummaryMax))
+			break
+		}
+		names := groups[m]
+		joined := names[len(names)-1]
+		if len(names) > 1 {
+			joined = strings.Join(names[:len(names)-1], ", ") + i18n.T(ctx, "eo_fields_and") + joined
+		}
+		parts = append(parts, joined+": "+m)
+	}
+	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+		"success": false,
+		"errors":  invalid.Fields,
+		"error":   i18n.Tf(ctx, "eo_validation_summary", strings.Join(parts, " ")),
+	})
+}
+
 // eoServiceError maps a service refusal to its status explicitly. A validation
 // failure is never a 500, and a configuration failure is never a 400: a record
 // type naming an unregistered capability (services.ErrEOUnknownCapability)
@@ -225,6 +303,9 @@ func eoServiceError(c *fiber.Ctx, err error) error {
 	var invalid *services.EOValidationError
 	switch {
 	case errors.As(err, &invalid):
+		if len(invalid.Labels) > 0 {
+			return eoLabelledFieldErrors(c, invalid)
+		}
 		return eoFieldErrors(c, invalid.Fields)
 	case errors.Is(err, services.ErrEORecordNotFound):
 		return utils.ErrorResponse(c, fiber.StatusNotFound, i18n.T(c.UserContext(), "eo_record_not_found"))
