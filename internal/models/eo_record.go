@@ -326,15 +326,16 @@ func PersonDisplayName(firstName, middleName, lastName, username string) string 
 // record that is restricted to a body (§7.11).
 type EORecordFilter struct {
 	// Search matches reference, subject_ar and subject_en, case-insensitively.
-	Search       string   `query:"search" json:"search" validate:"omitempty,max=200"`
-	RecordTypeID []string `query:"record_type_id" json:"record_type_id" validate:"omitempty,dive,uuid"`
-	StateID      []string `query:"state_id" json:"state_id" validate:"omitempty,dive,uuid"`
-	OwningBodyID []string `query:"owning_body_id" json:"owning_body_id" validate:"omitempty,dive,uuid"`
-	AssignedUser []string `query:"assigned_user_id" json:"assigned_user_id" validate:"omitempty,dive,uuid"`
-	ParentID     *string  `query:"parent_record_id" json:"parent_record_id" validate:"omitempty,uuid"`
-	Priority     []string `query:"priority" json:"priority" validate:"omitempty,dive,max=50"`
-	Sensitivity  []string `query:"sensitivity" json:"sensitivity" validate:"omitempty,dive,max=50"`
-	Source       []string `query:"source" json:"source" validate:"omitempty,dive,max=50"`
+	Search       string      `query:"search" json:"search" validate:"omitempty,max=200"`
+	RecordTypeID []string    `query:"record_type_id" json:"record_type_id" validate:"omitempty,dive,uuid"`
+	StateID      []string    `query:"state_id" json:"state_id" validate:"omitempty,dive,uuid"`
+	OwningBodyID []string    `query:"owning_body_id" json:"owning_body_id" validate:"omitempty,dive,uuid"`
+	AssignedUser []string    `query:"assigned_user_id" json:"assigned_user_id" validate:"omitempty,dive,uuid"`
+	ParentID     *string     `query:"parent_record_id" json:"parent_record_id" validate:"omitempty,uuid"`
+	ParentIDs    []uuid.UUID `query:"-" json:"-"`
+	Priority     []string    `query:"priority" json:"priority" validate:"omitempty,dive,max=50"`
+	Sensitivity  []string    `query:"sensitivity" json:"sensitivity" validate:"omitempty,dive,max=50"`
+	Source       []string    `query:"source" json:"source" validate:"omitempty,dive,max=50"`
 
 	// Values filters on type-specific fields: every key must hold the given
 	// value (jsonb containment, served by the GIN index). Request body only.
@@ -393,4 +394,35 @@ type EORecordFilter struct {
 	// on, so this widens nothing across registers. The zero value is the
 	// restrictive one.
 	ViewAllBodies bool `query:"-" json:"-"`
+}
+
+type EORecordTreeNode struct {
+	ID               uuid.UUID          `json:"id"`
+	Reference        string             `json:"reference"`
+	RecordTypeID     uuid.UUID          `json:"record_type_id"`
+	RecordTypeKey    string             `json:"record_type_key"`
+	RecordTypeName   string             `json:"record_type_name"`
+	RecordTypeNameAr string             `json:"record_type_name_ar"`
+	ParentRecordID   *uuid.UUID         `json:"parent_record_id"`
+	SubjectAr        string             `json:"subject_ar"`
+	SubjectEn        string             `json:"subject_en"`
+	StateID          *uuid.UUID         `json:"state_id"`
+	StateName        string             `json:"state_name"`
+	StateNameAr      string             `json:"state_name_ar"`
+	Priority         string             `json:"priority"`
+	Sensitivity      string             `json:"sensitivity"`
+	OwningBodyID     *uuid.UUID         `json:"owning_body_id"`
+	AssignedUserID   *uuid.UUID         `json:"assigned_user_id"`
+	DueDate          *time.Time         `json:"due_date"`
+	ClosedAt         *time.Time         `json:"closed_at"`
+	CompletionRate   *float64           `json:"completion_rate"`
+	Depth            int                `json:"depth"`
+	Children         []EORecordTreeNode `json:"children"`
+}
+
+type EORecordTree struct {
+	Root       EORecordTreeNode `json:"root"`
+	TotalNodes int              `json:"total_nodes"`
+	MaxDepth   int              `json:"max_depth"`
+	Truncated  bool             `json:"truncated"`
 }

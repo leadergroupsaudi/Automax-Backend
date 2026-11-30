@@ -697,6 +697,7 @@ type eoRecordService struct {
 	// a legible state, not a broken one: documenta_folder_id is NOT NULL
 	// DEFAULT '' and every record made before this existed has it.
 	folders *eoDocumentaFolders
+	notices EOAssignmentNotifier
 }
 
 // EORecordOption configures the record service at construction. It exists so
@@ -989,6 +990,9 @@ func (s *eoRecordService) Create(ctx context.Context, req *models.EORecordCreate
 	if err != nil {
 		return nil, fmt.Errorf("create eo record %q: %w", rec.Reference, err)
 	}
+	if s.notices != nil {
+		s.notices.Notify(ctx, t.Key, nil, rec, actor)
+	}
 	return rec, nil
 }
 
@@ -1095,6 +1099,7 @@ func (s *eoRecordService) Update(ctx context.Context, id uuid.UUID, req *models.
 	// pooled read taken while this transaction holds its connection and a row
 	// lock waits for a free connection indefinitely if the pool is capped.
 	var updated *models.EORecord
+	var stored map[string]any
 	err = s.records.Transaction(ctx, func(r repository.EORecordRepository, rt repository.EORecordTypeRepository, _ repository.EOTimerRepository) error {
 		fresh, err := r.LockForUpdate(ctx, id, rec.RecordTypeID)
 		if err != nil {
@@ -1116,6 +1121,7 @@ func (s *eoRecordService) Update(ctx context.Context, id uuid.UUID, req *models.
 		// is what the database holds and no one else can change it until this
 		// transaction ends.
 		before := eoFlattenStored(fresh)
+		stored = before
 
 		fieldErrs, err := ValidateRecordValues(fields, before, req.Values, fresh.StateID, entered, s.eval)
 		if err != nil {
@@ -1190,6 +1196,9 @@ func (s *eoRecordService) Update(ctx context.Context, id uuid.UUID, req *models.
 			return nil, err
 		}
 		return nil, fmt.Errorf("update eo record %s: %w", id, err)
+	}
+	if s.notices != nil {
+		s.notices.Notify(ctx, t.Key, stored, updated, actor)
 	}
 	return updated, nil
 }

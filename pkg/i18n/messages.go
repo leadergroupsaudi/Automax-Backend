@@ -1193,6 +1193,8 @@ var messages = map[string][2]string{
 	"eo_transitions_retrieved":    {"Transitions retrieved", "تم استرجاع الانتقالات"},
 	"eo_transition_required":      {"A transition is required", "الانتقال مطلوب"},
 	"eo_transition_executed":      {"Transition executed", "تم تنفيذ الانتقال"},
+	"eo_tree_loaded":              {"Record hierarchy retrieved", "تم جلب التسلسل الهرمي للسجل"},
+	"eo_tree_depth_invalid":       {"depth must be a whole number from 1 to %d", "يجب أن يكون العمق رقماً صحيحاً من 1 إلى %d"},
 	"eo_transition_not_available": {"This transition is not available from the record's current stage", "هذا الانتقال غير متاح من المرحلة الحالية للسجل"},
 	"eo_transition_not_permitted": {"You may not run this transition", "لا يسمح لك بتنفيذ هذا الانتقال"},
 	"eo_transition_blocked":       {"An open child record blocks this transition", "يوجد سجل فرعي مفتوح يمنع هذا الانتقال"},

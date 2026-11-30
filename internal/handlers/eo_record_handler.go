@@ -124,6 +124,7 @@ func (h *EORecordHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddle
 	// to demand and inventing one would name a code no role has ever held.
 	r.Post("/:id/transition", perm("eo:transition"), typePerm(update), h.Transition)
 	r.Get("/:id/children", perm("eo:view"), typePerm(view), h.Children)
+	r.Get("/:id/tree", perm("eo:view"), typePerm(view), h.Tree)
 	// The audit trail is the record read in full, so it carries exactly the
 	// guards GET /:id carries — and, inside the handler, the same
 	// record-level gate: these two codes are TYPE-scoped and say nothing

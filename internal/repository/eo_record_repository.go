@@ -65,6 +65,7 @@ type EORecordRepository interface {
 	// "drafting", …), in one query. An id that names no state is absent from
 	// the map. Retired states are included: a record may still sit in one.
 	StateCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	StateNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
 	// List is the register query: filtered, row-level-visible, sorted and
 	// paged. It returns the page and the total across all pages. filter is
 	// not modified. An unknown filter.SortBy is an error.
@@ -464,6 +465,18 @@ func (r *eoRecordRepository) eoStateNames(ctx context.Context, ids []uuid.UUID) 
 	return out, nil
 }
 
+func (r *eoRecordRepository) StateNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error) {
+	pairs, err := r.eoStateNames(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID][2]string, len(pairs))
+	for id, p := range pairs {
+		out[id] = [2]string{p.Name, p.NameAr}
+	}
+	return out, nil
+}
+
 func (r *eoRecordRepository) StateCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
 	out := map[uuid.UUID]string{}
 	if len(ids) == 0 {
@@ -641,6 +654,9 @@ func applyEORecordFilters(q *gorm.DB, f *models.EORecordFilter) (*gorm.DB, error
 	}
 	if f.ParentID != nil {
 		q = q.Where("eo_records.parent_record_id = ?", *f.ParentID)
+	}
+	if len(f.ParentIDs) > 0 {
+		q = q.Where("eo_records.parent_record_id IN ?", f.ParentIDs)
 	}
 	if len(f.Priority) > 0 {
 		q = q.Where("eo_records.priority IN ?", f.Priority)
