@@ -12,7 +12,7 @@ import (
 
 const eoPlanInheritsDirectiveStepKey = "plan_inherits_directive_fields"
 
-var eoPlanInheritedFromDirective = []string{"priority", "sensitivity", "owning_body_id", "assigned_user_id", "due_date"}
+var eoPlanInheritedFromDirective = []string{"priority", "sensitivity", "owning_body_id", "due_date"}
 
 func eoPlanInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 	var plan, dir models.EORecordType
@@ -41,12 +41,13 @@ func eoPlanInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 			log.Printf("EO pilot: %s already defines its own %q (provenance %q); left as it is", eoExecutionPlanTypeKey, key, own.Provenance)
 			continue
 		}
-		var base models.EOFieldDef
-		if err := tx.Where("record_type_id = ? AND key = ?", *plan.ParentTypeID, key).Limit(1).Find(&base).Error; err != nil {
-			return false, fmt.Errorf("read the inherited %q definition: %w", key, err)
+		base, err := eoPlanSourceDef(tx, key, *plan.ParentTypeID)
+		if err != nil {
+			return false, err
 		}
 		if base.ID == uuid.Nil {
-			return false, fmt.Errorf("the parent of %s defines no %q field to derive", eoExecutionPlanTypeKey, key)
+			log.Printf("EO pilot: the parent of %s defines no %q (removed); %s.%s is not derived", eoExecutionPlanTypeKey, key, eoExecutionPlanTypeKey, key)
+			continue
 		}
 		def := models.EOFieldDef{
 			RecordTypeID:   plan.ID,
@@ -73,7 +74,6 @@ func eoPlanInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 		SET priority = d.priority,
 		    sensitivity = d.sensitivity,
 		    owning_body_id = d.owning_body_id,
-		    assigned_user_id = d.assigned_user_id,
 		    due_date = d.due_date
 		FROM eo_records d
 		WHERE p.parent_record_id = d.id
@@ -83,7 +83,7 @@ func eoPlanInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 	if res.Error != nil {
 		return false, fmt.Errorf("copy directive details onto existing execution plans: %w", res.Error)
 	}
-	log.Printf("EO pilot: %s now takes priority, classification, owning body, assigned user and due date from its directive (%d existing plan(s) updated)", eoExecutionPlanTypeKey, res.RowsAffected)
+	log.Printf("EO pilot: %s now takes priority, classification, owning body and due date from its directive (%d existing plan(s) updated)", eoExecutionPlanTypeKey, res.RowsAffected)
 	return true, nil
 }
 
@@ -146,12 +146,13 @@ func eoPlanInheritsDirectiveSubjectAndSource(tx *gorm.DB) (bool, error) {
 			log.Printf("EO pilot: %s already defines its own %q (provenance %q); left as it is", eoExecutionPlanTypeKey, s.key, own.Provenance)
 			continue
 		}
-		var src models.EOFieldDef
-		if err := tx.Where("record_type_id = ? AND key = ?", s.typeID, s.key).Limit(1).Find(&src).Error; err != nil {
-			return false, fmt.Errorf("read the %q definition to copy: %w", s.key, err)
+		src, err := eoPlanSourceDef(tx, s.key, s.typeID)
+		if err != nil {
+			return false, err
 		}
 		if src.ID == uuid.Nil {
-			return false, fmt.Errorf("no %q definition to derive %s.%s from", s.key, eoExecutionPlanTypeKey, s.key)
+			log.Printf("EO pilot: no %q definition to derive %s.%s from; left as it is", s.key, eoExecutionPlanTypeKey, s.key)
+			continue
 		}
 		def := eoPlanDerivedFrom(plan.ID, src, s.key)
 		if s.order != nil {
@@ -179,4 +180,17 @@ func eoPlanInheritsDirectiveSubjectAndSource(tx *gorm.DB) (bool, error) {
 	}
 	log.Printf("EO pilot: %s now takes its subjects and directive source from its directive (%d existing plan(s) updated)", eoExecutionPlanTypeKey, res.RowsAffected)
 	return true, nil
+}
+
+func eoPlanSourceDef(tx *gorm.DB, key string, typeIDs ...uuid.UUID) (models.EOFieldDef, error) {
+	for _, id := range typeIDs {
+		var def models.EOFieldDef
+		if err := tx.Where("record_type_id = ? AND key = ?", id, key).Limit(1).Find(&def).Error; err != nil {
+			return models.EOFieldDef{}, fmt.Errorf("read the %q definition to copy: %w", key, err)
+		}
+		if def.ID != uuid.Nil {
+			return def, nil
+		}
+	}
+	return models.EOFieldDef{}, nil
 }

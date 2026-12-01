@@ -194,7 +194,6 @@ var eoClientRulingOverrides = []eoClientRulingOverride{
 	{eoExecutionPlanTypeKey, "priority", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
 	{eoExecutionPlanTypeKey, "sensitivity", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
 	{eoExecutionPlanTypeKey, "owning_body_id", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
-	{eoExecutionPlanTypeKey, "assigned_user_id", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
 	{eoExecutionPlanTypeKey, "due_date", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
 	{eoExecutionPlanTypeKey, "subject_ar", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsSubjectSourceStepKey},
 	{eoExecutionPlanTypeKey, "subject_en", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsSubjectSourceStepKey},
