@@ -468,6 +468,7 @@ var eoPilotSteps = []eoPilotStep{
 	{key: eoRemoveInheritedSourceStepKey, run: eoRemoveInheritedSource},
 	{key: eoGrantClassificationClearanceStepKey, run: eoGrantClassificationClearance},
 	{key: eoPlanInheritsDirectiveStepKey, run: eoPlanInheritsDirectiveFields},
+	{key: eoPlanInheritsSubjectSourceStepKey, run: eoPlanInheritsDirectiveSubjectAndSource},
 	// Client's 2026-11-27 Arabic sign-off. CONVERGENT, and placed LAST so it
 	// reads the catalogue as every step above has shaped it: overwrites
 	// label_ar only where it still equals the English placeholder, so a
@@ -2204,6 +2205,18 @@ type eoEngineKeyDecision struct {
 // eoEngineKeyDecisions is the registry, total over the pilot — Task A2's
 // `sender_deadline` included, so that the inventory is in one place.
 var eoEngineKeyDecisions = []eoEngineKeyDecision{
+	{eoExecutionPlanTypeKey, "subject_ar", "subject_ar", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_subject_ar; services.eoApplyValues stores it",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan carries its directive's subjects and directive source, locked. Derived from the parent Directive by eoPlanInheritsDirectiveSubjectAndSource."},
+	{eoExecutionPlanTypeKey, "subject_en", "subject_en", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_subject_en; services.eoApplyValues stores it",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan carries its directive's subjects and directive source, locked. Derived from the parent Directive by eoPlanInheritsDirectiveSubjectAndSource."},
+	{eoExecutionPlanTypeKey, "directive_origin", "directive_origin", false, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_directive_origin; services.eoApplyValues stores it",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan carries its directive's subjects and directive source, locked. Derived from the parent Directive by eoPlanInheritsDirectiveSubjectAndSource."},
 	{eoExecutionPlanTypeKey, "priority", "priority", true, "Inherited",
 		"services.RecomputeDerived reads ancestor_eo_directive_priority; services.eoRecordColumnWriters writes the column",
 		models.EORequiredNever, models.EOProvenanceDerived,
