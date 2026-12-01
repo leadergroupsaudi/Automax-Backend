@@ -191,6 +191,11 @@ type eoClientRulingOverride struct {
 
 var eoClientRulingOverrides = []eoClientRulingOverride{
 	{eoDirectiveTypeKey, eoAssignedUserKey, models.EORequiredAlways, models.EOProvenanceUser, eoDirectiveAssigneeStepKey},
+	{eoExecutionPlanTypeKey, "priority", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
+	{eoExecutionPlanTypeKey, "sensitivity", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
+	{eoExecutionPlanTypeKey, "owning_body_id", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
+	{eoExecutionPlanTypeKey, "assigned_user_id", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
+	{eoExecutionPlanTypeKey, "due_date", models.EORequiredNever, models.EOProvenanceDerived, eoPlanInheritsDirectiveStepKey},
 }
 
 // eoClientRulingRemovals is a type's own field a client ruling removed. Each

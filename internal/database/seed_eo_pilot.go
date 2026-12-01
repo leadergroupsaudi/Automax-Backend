@@ -467,6 +467,7 @@ var eoPilotSteps = []eoPilotStep{
 	// eoRemoveInheritedSource.
 	{key: eoRemoveInheritedSourceStepKey, run: eoRemoveInheritedSource},
 	{key: eoGrantClassificationClearanceStepKey, run: eoGrantClassificationClearance},
+	{key: eoPlanInheritsDirectiveStepKey, run: eoPlanInheritsDirectiveFields},
 	// Client's 2026-11-27 Arabic sign-off. CONVERGENT, and placed LAST so it
 	// reads the catalogue as every step above has shaped it: overwrites
 	// label_ar only where it still equals the English placeholder, so a
@@ -2203,6 +2204,26 @@ type eoEngineKeyDecision struct {
 // eoEngineKeyDecisions is the registry, total over the pilot — Task A2's
 // `sender_deadline` included, so that the inventory is in one place.
 var eoEngineKeyDecisions = []eoEngineKeyDecision{
+	{eoExecutionPlanTypeKey, "priority", "priority", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_priority; services.eoRecordColumnWriters writes the column",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan shows its directive's details and they are locked. The plan's own field is derived from the parent Directive by eoPlanInheritsDirectiveFields; only the subjects are the plan's own."},
+	{eoExecutionPlanTypeKey, "classification", "sensitivity", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_sensitivity; services.eoRecordColumnWriters writes the column",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan shows its directive's details and they are locked. The plan's own field is derived from the parent Directive by eoPlanInheritsDirectiveFields; only the subjects are the plan's own."},
+	{eoExecutionPlanTypeKey, "owner_department", "owning_body_id", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_owning_body_id; services.eoRecordColumnWriters writes the column",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan shows its directive's details and they are locked. The plan's own field is derived from the parent Directive by eoPlanInheritsDirectiveFields; only the subjects are the plan's own."},
+	{eoExecutionPlanTypeKey, "assigned_user", "assigned_user_id", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_assigned_user_id; services.eoRecordColumnWriters writes the column",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan shows its directive's details and they are locked. The plan's own field is derived from the parent Directive by eoPlanInheritsDirectiveFields; only the subjects are the plan's own."},
+	{eoExecutionPlanTypeKey, "due_date", "due_date", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_due_date; services.eoRecordColumnWriters writes the column",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Execution Plan shows its directive's details and they are locked. The plan's own field is derived from the parent Directive by eoPlanInheritsDirectiveFields; only the subjects are the plan's own."},
 	{eoIncomingTypeKey, "sender_deadline", "due_date", true, "Yes",
 		"the clerk types it; services.eoRecordColumnWriters writes rec.DueDate",
 		models.EORequiredAlways, models.EOProvenanceUser,
