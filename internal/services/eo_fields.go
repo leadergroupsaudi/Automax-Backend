@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/internal/services/eoformula"
@@ -188,6 +189,12 @@ func ValidateRecordValues(
 		// the honest answer: it is asking for that value to be written again.
 		if has {
 			if msg := eoFileValueError(f.Kind, name, submitted); msg != "" {
+				errs[f.Key] = msg
+				continue
+			}
+		}
+		if has && f.Kind == models.EOKindDate {
+			if msg := eoDateRuleError(f.Key, name, submitted, stored[f.Key]); msg != "" {
 				errs[f.Key] = msg
 				continue
 			}
@@ -497,4 +504,65 @@ func eoValuesEqual(a, b any) bool {
 	ja, errA := json.Marshal(a)
 	jb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ja, jb)
+}
+
+var eoNotFutureDateKeys = map[string]bool{"approval_date": true, "verified_on": true}
+
+var eoNotPastDateKeys = map[string]bool{"start_date": true, "plan_start": true, "plan_end": true}
+
+var eoDateRuleLocation = func() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Riyadh"); err == nil {
+		return loc
+	}
+	return time.FixedZone("AST", 3*60*60)
+}()
+
+func eoDateRuleDay(v any) string {
+	var t time.Time
+	switch x := v.(type) {
+	case time.Time:
+		t = x
+	case *time.Time:
+		if x == nil {
+			return ""
+		}
+		t = *x
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return ""
+		}
+		if len(s) >= 10 {
+			if _, err := time.Parse("2006-01-02", s[:10]); err == nil {
+				return s[:10]
+			}
+		}
+		p, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return ""
+		}
+		t = p
+	default:
+		return ""
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
+func eoDateRuleError(key, name string, submitted, stored any) string {
+	notFuture, notPast := eoNotFutureDateKeys[key], eoNotPastDateKeys[key]
+	if !notFuture && !notPast {
+		return ""
+	}
+	day := eoDateRuleDay(submitted)
+	if day == "" || day == eoDateRuleDay(stored) {
+		return ""
+	}
+	today := time.Now().In(eoDateRuleLocation).Format("2006-01-02")
+	if notFuture && day > today {
+		return fmt.Sprintf("%s cannot be in the future", name)
+	}
+	if notPast && day < today {
+		return fmt.Sprintf("%s cannot be in the past", name)
+	}
+	return ""
 }
