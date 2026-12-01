@@ -89,7 +89,7 @@ func eoPlanInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 
 const eoPlanInheritsSubjectSourceStepKey = "plan_inherits_directive_subject_and_source"
 
-var eoPlanInheritedSubjects = []string{"subject_ar", "subject_en"}
+var eoPlanEditableSubjects = []string{"subject_ar", "subject_en"}
 
 func eoPlanDerivedFrom(planID uuid.UUID, src models.EOFieldDef, key string) models.EOFieldDef {
 	return models.EOFieldDef{
@@ -131,11 +131,7 @@ func eoPlanInheritsDirectiveSubjectAndSource(tx *gorm.DB) (bool, error) {
 		order  *int
 	}
 	zero := 0
-	sources := []source{}
-	for _, k := range eoPlanInheritedSubjects {
-		sources = append(sources, source{key: k, typeID: *plan.ParentTypeID})
-	}
-	sources = append(sources, source{key: eoDirectiveSourceFormula, typeID: dir.ID, order: &zero})
+	sources := []source{{key: eoDirectiveSourceFormula, typeID: dir.ID, order: &zero}}
 
 	for _, s := range sources {
 		var own models.EOFieldDef
@@ -164,9 +160,7 @@ func eoPlanInheritsDirectiveSubjectAndSource(tx *gorm.DB) (bool, error) {
 	}
 
 	res := tx.Exec(`UPDATE eo_records p
-		SET subject_ar = d.subject_ar,
-		    subject_en = d.subject_en,
-		    "values" = CASE WHEN d."values" -> CAST(? AS text) IS NOT NULL
+		SET "values" = CASE WHEN d."values" -> CAST(? AS text) IS NOT NULL
 		                    THEN jsonb_set(COALESCE(p."values", '{}'::jsonb), ARRAY[CAST(? AS text)], d."values" -> CAST(? AS text))
 		                    ELSE p."values" END
 		FROM eo_records d
@@ -178,7 +172,7 @@ func eoPlanInheritsDirectiveSubjectAndSource(tx *gorm.DB) (bool, error) {
 	if res.Error != nil {
 		return false, fmt.Errorf("copy directive subjects and source onto existing execution plans: %w", res.Error)
 	}
-	log.Printf("EO pilot: %s now takes its subjects and directive source from its directive (%d existing plan(s) updated)", eoExecutionPlanTypeKey, res.RowsAffected)
+	log.Printf("EO pilot: %s now takes its directive source from its directive (%d existing plan(s) updated)", eoExecutionPlanTypeKey, res.RowsAffected)
 	return true, nil
 }
 
@@ -193,4 +187,26 @@ func eoPlanSourceDef(tx *gorm.DB, key string, typeIDs ...uuid.UUID) (models.EOFi
 		}
 	}
 	return models.EOFieldDef{}, nil
+}
+
+const eoPlanSubjectsEditableStepKey = "plan_subjects_editable"
+
+func eoPlanSubjectsEditable(tx *gorm.DB) (bool, error) {
+	var plan models.EORecordType
+	if err := tx.Where("key = ?", eoExecutionPlanTypeKey).Limit(1).Find(&plan).Error; err != nil {
+		return false, fmt.Errorf("find record type %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if plan.ID == uuid.Nil {
+		return false, fmt.Errorf("record type %q is not seeded", eoExecutionPlanTypeKey)
+	}
+	res := tx.Where("record_type_id = ? AND key IN ? AND provenance = ? AND formula LIKE ?",
+		plan.ID, eoPlanEditableSubjects, models.EOProvenanceDerived, "ancestor_%").
+		Delete(&models.EOFieldDef{})
+	if res.Error != nil {
+		return false, fmt.Errorf("make the %s subjects editable: %w", eoExecutionPlanTypeKey, res.Error)
+	}
+	if res.RowsAffected > 0 {
+		log.Printf("EO pilot: %s subjects are editable again (%d derived definition(s) removed)", eoExecutionPlanTypeKey, res.RowsAffected)
+	}
+	return true, nil
 }
