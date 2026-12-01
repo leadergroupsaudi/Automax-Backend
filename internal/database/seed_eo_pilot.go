@@ -470,6 +470,7 @@ var eoPilotSteps = []eoPilotStep{
 	{key: eoPlanInheritsDirectiveStepKey, run: eoPlanInheritsDirectiveFields},
 	{key: eoPlanInheritsSubjectSourceStepKey, run: eoPlanInheritsDirectiveSubjectAndSource},
 	{key: eoPlanSubjectsEditableStepKey, run: eoPlanSubjectsEditable},
+	{key: eoAssignmentInheritsDirectiveStepKey, run: eoAssignmentInheritsDirectiveFields},
 	// Client's 2026-11-27 Arabic sign-off. CONVERGENT, and placed LAST so it
 	// reads the catalogue as every step above has shaped it: overwrites
 	// label_ar only where it still equals the English placeholder, so a
@@ -2206,6 +2207,26 @@ type eoEngineKeyDecision struct {
 // eoEngineKeyDecisions is the registry, total over the pilot — Task A2's
 // `sender_deadline` included, so that the inventory is in one place.
 var eoEngineKeyDecisions = []eoEngineKeyDecision{
+	{eoAssignmentTypeKey, "due_date", "due_date", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_due_date; the value is stored on the record",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Assignment carries its directive's due date, locked; the clock that escalates it is the Directive's. Derived by eoAssignmentInheritsDirectiveFields."},
+	{eoAssignmentTypeKey, "priority", "priority", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_priority; the value is stored on the record",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Assignment carries its directive's details, locked, as the Execution Plan does. Derived from the Directive (parent or grandparent) by eoAssignmentInheritsDirectiveFields."},
+	{eoAssignmentTypeKey, "classification", "sensitivity", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_sensitivity; the value is stored on the record",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Assignment carries its directive's details, locked, as the Execution Plan does. Derived from the Directive (parent or grandparent) by eoAssignmentInheritsDirectiveFields."},
+	{eoAssignmentTypeKey, "owner_department", "owning_body_id", true, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_owning_body_id; the value is stored on the record",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Assignment carries its directive's details, locked, as the Execution Plan does. Derived from the Directive (parent or grandparent) by eoAssignmentInheritsDirectiveFields."},
+	{eoAssignmentTypeKey, "directive_origin", "directive_origin", false, "Inherited",
+		"services.RecomputeDerived reads ancestor_eo_directive_directive_origin; the value is stored on the record",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: an Assignment carries its directive's details, locked, as the Execution Plan does. Derived from the Directive (parent or grandparent) by eoAssignmentInheritsDirectiveFields."},
 	{eoExecutionPlanTypeKey, "directive_origin", "directive_origin", false, "Inherited",
 		"services.RecomputeDerived reads ancestor_eo_directive_directive_origin; services.eoApplyValues stores it",
 		models.EORequiredNever, models.EOProvenanceDerived,
