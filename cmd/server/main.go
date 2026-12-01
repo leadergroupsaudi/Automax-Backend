@@ -550,6 +550,7 @@ func main() {
 	// folder rather than with a fabricated one.
 	eoRecordService := services.NewEORecordServiceWithSLA(eoRecordRepo, eoTypeRepo, eoSequenceRepo, workflowRepo, escalationPolicyRepo,
 		eoFolderOption)
+	services.EOSetAssignmentNotifier(eoRecordService, services.NewEOAssignmentNotifier(userRepo, departmentRepo, notificationService))
 	eoActionExecutor := services.NewEOActionExecutor(eoRecordService, eoRecordRepo, eoTypeRepo, userRepo, departmentRepo, notificationService)
 	eoTransitionService := services.NewEOTransitionServiceWithSLA(eoRecordRepo, eoTypeRepo, workflowRepo, eoActionExecutor, escalationPolicyRepo)
 	// Closes the construction cycle the two services make: the transition

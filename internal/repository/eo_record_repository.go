@@ -65,6 +65,10 @@ type EORecordRepository interface {
 	// "drafting", …), in one query. An id that names no state is absent from
 	// the map. Retired states are included: a record may still sit in one.
 	StateCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	StateNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
+	UserNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	BodyNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
+	StateTypes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	// List is the register query: filtered, row-level-visible, sorted and
 	// paged. It returns the page and the total across all pages. filter is
 	// not modified. An unknown filter.SortBy is an error.
@@ -464,6 +468,18 @@ func (r *eoRecordRepository) eoStateNames(ctx context.Context, ids []uuid.UUID) 
 	return out, nil
 }
 
+func (r *eoRecordRepository) StateNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error) {
+	pairs, err := r.eoStateNames(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID][2]string, len(pairs))
+	for id, p := range pairs {
+		out[id] = [2]string{p.Name, p.NameAr}
+	}
+	return out, nil
+}
+
 func (r *eoRecordRepository) StateCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
 	out := map[uuid.UUID]string{}
 	if len(ids) == 0 {
@@ -642,6 +658,9 @@ func applyEORecordFilters(q *gorm.DB, f *models.EORecordFilter) (*gorm.DB, error
 	if f.ParentID != nil {
 		q = q.Where("eo_records.parent_record_id = ?", *f.ParentID)
 	}
+	if len(f.ParentIDs) > 0 {
+		q = q.Where("eo_records.parent_record_id IN ?", f.ParentIDs)
+	}
 	if len(f.Priority) > 0 {
 		q = q.Where("eo_records.priority IN ?", f.Priority)
 	}
@@ -797,3 +816,52 @@ func applyEORecordTypePermissions(q *gorm.DB, f *models.EORecordFilter) *gorm.DB
 
 // eoLikeEscaper makes a search term match literally inside ILIKE.
 var eoLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (r *eoRecordRepository) UserNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	return r.eoActorNames(ctx, ids)
+}
+
+func (r *eoRecordRepository) BodyNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error) {
+	out := map[uuid.UUID][2]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ID     uuid.UUID
+		Name   string
+		NameAr string
+	}
+	if err := r.db.WithContext(ctx).
+		Table("departments").
+		Select("id, name, name_ar").
+		Where("id IN ?", ids).
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read body names: %w", err)
+	}
+	for _, row := range rows {
+		out[row.ID] = [2]string{row.Name, row.NameAr}
+	}
+	return out, nil
+}
+
+func (r *eoRecordRepository) StateTypes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ID        uuid.UUID
+		StateType string
+	}
+	if err := r.db.WithContext(ctx).
+		Table("workflow_states").
+		Select("id, state_type").
+		Where("id IN ?", ids).
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read state types: %w", err)
+	}
+	for _, row := range rows {
+		out[row.ID] = row.StateType
+	}
+	return out, nil
+}

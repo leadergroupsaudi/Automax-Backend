@@ -3385,7 +3385,8 @@ const (
 	// eoPlanGateCapabilityKey is services.EOPlanGateKey.
 	eoPlanGateCapabilityKey = "plan_gate"
 	// eoPlanRouteCapabilityKey is services.EOPlanRouteKey.
-	eoPlanRouteCapabilityKey = "plan_route"
+	eoPlanRouteCapabilityKey     = "plan_route"
+	eoPlanAlignmentCapabilityKey = "plan_alignment"
 	// eoApprovalCapabilityKey is services.EOApprovalKey. Nothing enables it;
 	// it is named so the decision below can be grepped from the key.
 	eoApprovalCapabilityKey = "approval"
@@ -3467,6 +3468,15 @@ var eoPilotCapabilities = []eoCapabilityEnablement{
 		CapabilityKey: eoPlanRouteCapabilityKey,
 		Config:        eoDirectivePlanRouteConfig,
 		Why:           "EO-DIR Q1 and step 2.2: the Directive's own `plan_required` answer chooses its route, and the plan branch leads to execution only through an approved plan. `require_plan` runs only when `plan_required` is yes and `assign_directly` only when it is no; `plan_approved` runs only when the directive has an Execution Plan in `approved`. Before this the three transitions were offered and run regardless, so a directive needing a plan could be assigned directly, and one whose plan was still in drafting could enter execution. The Directive was configured before this entry existed, so existing databases receive it from the one-shot step eoEnableDirectivePlanRoute.",
+	},
+	{
+		TypeKey:       eoTaskTypeKey,
+		CapabilityKey: eoPlanAlignmentCapabilityKey,
+		Config: `{"assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+			`"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+			`"approved_states":["approved"],` +
+			`"plan_start_key":"plan_start","plan_end_key":"plan_end","start_key":"start_date"}`,
+		Why: "AMAX-4709 / AC-08.3: tasks an assignment is broken into follow the approved plan. A Task issued under an Assignment whose Execution Plan is not approved is refused, and its dates must fall inside the approved plan's start and end and not after the Assignment's own due date. Task had no capabilities configured, so this entry reaches existing databases at the next boot.",
 	},
 }
 

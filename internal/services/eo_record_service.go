@@ -29,7 +29,11 @@ var ErrEORecordNotFound = errors.New("eo record not found")
 // should show field by field; everything else is a configuration or storage
 // failure and belongs in a 500.
 type EOValidationError struct {
-	Fields map[string]string
+	Fields     map[string]string
+	Labels     map[string]string
+	LabelsAr   map[string]string
+	TypeName   string
+	TypeNameAr string
 }
 
 func (e *EOValidationError) Error() string {
@@ -697,6 +701,7 @@ type eoRecordService struct {
 	// a legible state, not a broken one: documenta_folder_id is NOT NULL
 	// DEFAULT '' and every record made before this existed has it.
 	folders *eoDocumentaFolders
+	notices EOAssignmentNotifier
 }
 
 // EORecordOption configures the record service at construction. It exists so
@@ -767,6 +772,38 @@ func NewEORecordServiceWithSLA(
 }
 
 func (s *eoRecordService) Create(ctx context.Context, req *models.EORecordCreateRequest, actor *models.User) (*models.EORecord, error) {
+	rec, err := s.create(ctx, req, actor)
+	if err != nil && req != nil {
+		return nil, s.labelFieldErrors(ctx, req.RecordTypeID, err)
+	}
+	return rec, err
+}
+
+func (s *eoRecordService) labelFieldErrors(ctx context.Context, typeID uuid.UUID, err error) error {
+	var invalid *EOValidationError
+	if !errors.As(err, &invalid) || len(invalid.Labels) > 0 {
+		return err
+	}
+	t, terr := s.types.GetByID(ctx, typeID)
+	if terr != nil || t == nil {
+		return err
+	}
+	fields, ferr := s.effectiveFields(ctx, t)
+	if ferr != nil {
+		return err
+	}
+	invalid.TypeName, invalid.TypeNameAr = t.Name, t.NameAr
+	invalid.Labels, invalid.LabelsAr = map[string]string{}, map[string]string{}
+	for _, f := range fields {
+		if _, ok := invalid.Fields[f.Key]; ok {
+			invalid.Labels[f.Key] = f.Label
+			invalid.LabelsAr[f.Key] = f.LabelAr
+		}
+	}
+	return err
+}
+
+func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreateRequest, actor *models.User) (*models.EORecord, error) {
 	if req == nil {
 		return nil, errors.New("create eo record: no request")
 	}
@@ -989,6 +1026,9 @@ func (s *eoRecordService) Create(ctx context.Context, req *models.EORecordCreate
 	if err != nil {
 		return nil, fmt.Errorf("create eo record %q: %w", rec.Reference, err)
 	}
+	if s.notices != nil {
+		s.notices.Notify(ctx, t.Key, nil, rec, actor)
+	}
 	return rec, nil
 }
 
@@ -1035,6 +1075,14 @@ func eoFolderFailureComment(rec *models.EORecord, err error) string {
 }
 
 func (s *eoRecordService) Update(ctx context.Context, id uuid.UUID, req *models.EORecordUpdateRequest, actor *models.User) (*models.EORecord, error) {
+	rec, err := s.update(ctx, id, req, actor)
+	if err != nil && req != nil {
+		return nil, s.labelFieldErrors(ctx, req.RecordTypeID, err)
+	}
+	return rec, err
+}
+
+func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.EORecordUpdateRequest, actor *models.User) (*models.EORecord, error) {
 	if req == nil {
 		return nil, errors.New("update eo record: no request")
 	}
@@ -1095,6 +1143,7 @@ func (s *eoRecordService) Update(ctx context.Context, id uuid.UUID, req *models.
 	// pooled read taken while this transaction holds its connection and a row
 	// lock waits for a free connection indefinitely if the pool is capped.
 	var updated *models.EORecord
+	var stored map[string]any
 	err = s.records.Transaction(ctx, func(r repository.EORecordRepository, rt repository.EORecordTypeRepository, _ repository.EOTimerRepository) error {
 		fresh, err := r.LockForUpdate(ctx, id, rec.RecordTypeID)
 		if err != nil {
@@ -1116,6 +1165,7 @@ func (s *eoRecordService) Update(ctx context.Context, id uuid.UUID, req *models.
 		// is what the database holds and no one else can change it until this
 		// transaction ends.
 		before := eoFlattenStored(fresh)
+		stored = before
 
 		fieldErrs, err := ValidateRecordValues(fields, before, req.Values, fresh.StateID, entered, s.eval)
 		if err != nil {
@@ -1190,6 +1240,9 @@ func (s *eoRecordService) Update(ctx context.Context, id uuid.UUID, req *models.
 			return nil, err
 		}
 		return nil, fmt.Errorf("update eo record %s: %w", id, err)
+	}
+	if s.notices != nil {
+		s.notices.Notify(ctx, t.Key, stored, updated, actor)
 	}
 	return updated, nil
 }

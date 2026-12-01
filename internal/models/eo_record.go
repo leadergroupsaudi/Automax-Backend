@@ -326,15 +326,16 @@ func PersonDisplayName(firstName, middleName, lastName, username string) string 
 // record that is restricted to a body (§7.11).
 type EORecordFilter struct {
 	// Search matches reference, subject_ar and subject_en, case-insensitively.
-	Search       string   `query:"search" json:"search" validate:"omitempty,max=200"`
-	RecordTypeID []string `query:"record_type_id" json:"record_type_id" validate:"omitempty,dive,uuid"`
-	StateID      []string `query:"state_id" json:"state_id" validate:"omitempty,dive,uuid"`
-	OwningBodyID []string `query:"owning_body_id" json:"owning_body_id" validate:"omitempty,dive,uuid"`
-	AssignedUser []string `query:"assigned_user_id" json:"assigned_user_id" validate:"omitempty,dive,uuid"`
-	ParentID     *string  `query:"parent_record_id" json:"parent_record_id" validate:"omitempty,uuid"`
-	Priority     []string `query:"priority" json:"priority" validate:"omitempty,dive,max=50"`
-	Sensitivity  []string `query:"sensitivity" json:"sensitivity" validate:"omitempty,dive,max=50"`
-	Source       []string `query:"source" json:"source" validate:"omitempty,dive,max=50"`
+	Search       string      `query:"search" json:"search" validate:"omitempty,max=200"`
+	RecordTypeID []string    `query:"record_type_id" json:"record_type_id" validate:"omitempty,dive,uuid"`
+	StateID      []string    `query:"state_id" json:"state_id" validate:"omitempty,dive,uuid"`
+	OwningBodyID []string    `query:"owning_body_id" json:"owning_body_id" validate:"omitempty,dive,uuid"`
+	AssignedUser []string    `query:"assigned_user_id" json:"assigned_user_id" validate:"omitempty,dive,uuid"`
+	ParentID     *string     `query:"parent_record_id" json:"parent_record_id" validate:"omitempty,uuid"`
+	ParentIDs    []uuid.UUID `query:"-" json:"-"`
+	Priority     []string    `query:"priority" json:"priority" validate:"omitempty,dive,max=50"`
+	Sensitivity  []string    `query:"sensitivity" json:"sensitivity" validate:"omitempty,dive,max=50"`
+	Source       []string    `query:"source" json:"source" validate:"omitempty,dive,max=50"`
 
 	// Values filters on type-specific fields: every key must hold the given
 	// value (jsonb containment, served by the GIN index). Request body only.
@@ -393,4 +394,134 @@ type EORecordFilter struct {
 	// on, so this widens nothing across registers. The zero value is the
 	// restrictive one.
 	ViewAllBodies bool `query:"-" json:"-"`
+}
+
+type EORecordTreeNode struct {
+	ID               uuid.UUID          `json:"id"`
+	Reference        string             `json:"reference"`
+	RecordTypeID     uuid.UUID          `json:"record_type_id"`
+	RecordTypeKey    string             `json:"record_type_key"`
+	RecordTypeName   string             `json:"record_type_name"`
+	RecordTypeNameAr string             `json:"record_type_name_ar"`
+	ParentRecordID   *uuid.UUID         `json:"parent_record_id"`
+	SubjectAr        string             `json:"subject_ar"`
+	SubjectEn        string             `json:"subject_en"`
+	StateID          *uuid.UUID         `json:"state_id"`
+	StateName        string             `json:"state_name"`
+	StateNameAr      string             `json:"state_name_ar"`
+	Priority         string             `json:"priority"`
+	Sensitivity      string             `json:"sensitivity"`
+	OwningBodyID     *uuid.UUID         `json:"owning_body_id"`
+	AssignedUserID   *uuid.UUID         `json:"assigned_user_id"`
+	DueDate          *time.Time         `json:"due_date"`
+	ClosedAt         *time.Time         `json:"closed_at"`
+	CompletionRate   *float64           `json:"completion_rate"`
+	Depth            int                `json:"depth"`
+	Children         []EORecordTreeNode `json:"children"`
+}
+
+type EORecordTree struct {
+	Root       EORecordTreeNode `json:"root"`
+	TotalNodes int              `json:"total_nodes"`
+	MaxDepth   int              `json:"max_depth"`
+	Truncated  bool             `json:"truncated"`
+}
+
+type EOTrackerPerson struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+type EOTrackerBody struct {
+	ID     uuid.UUID `json:"id"`
+	Name   string    `json:"name"`
+	NameAr string    `json:"name_ar"`
+}
+
+type EOTrackerItem struct {
+	ID             uuid.UUID        `json:"id"`
+	Reference      string           `json:"reference"`
+	RecordTypeKey  string           `json:"record_type_key"`
+	SubjectAr      string           `json:"subject_ar"`
+	SubjectEn      string           `json:"subject_en"`
+	Description    string           `json:"description"`
+	StateID        *uuid.UUID       `json:"state_id"`
+	StateCode      string           `json:"state_code"`
+	StateName      string           `json:"state_name"`
+	StateNameAr    string           `json:"state_name_ar"`
+	Body           *EOTrackerBody   `json:"body"`
+	Responsible    *EOTrackerPerson `json:"responsible"`
+	StartDate      *string          `json:"start_date"`
+	DueDate        *time.Time       `json:"due_date"`
+	ClosedAt       *time.Time       `json:"closed_at"`
+	CompletionRate *float64         `json:"completion_rate"`
+	Overdue        bool             `json:"overdue"`
+	Tasks          []EOTrackerItem  `json:"tasks,omitempty"`
+}
+
+type EOTrackerStage struct {
+	ID          uuid.UUID       `json:"id"`
+	Reference   string          `json:"reference"`
+	Order       int             `json:"order"`
+	Stage       string          `json:"stage"`
+	Weeks       *float64        `json:"weeks"`
+	Output      string          `json:"output"`
+	Body        *EOTrackerBody  `json:"body"`
+	StartDate   *string         `json:"start_date"`
+	EndDate     *string         `json:"end_date"`
+	Assignments []EOTrackerItem `json:"assignments"`
+}
+
+type EOTrackerPlan struct {
+	ID           uuid.UUID        `json:"id"`
+	Reference    string           `json:"reference"`
+	StateCode    string           `json:"state_code"`
+	StateName    string           `json:"state_name"`
+	StateNameAr  string           `json:"state_name_ar"`
+	Approved     bool             `json:"approved"`
+	PlanStart    *string          `json:"plan_start"`
+	PlanEnd      *string          `json:"plan_end"`
+	ApprovedBy   *EOTrackerPerson `json:"approved_by"`
+	ApprovalDate *string          `json:"approval_date"`
+}
+
+type EOTrackerSummary struct {
+	Assignments        int `json:"assignments"`
+	Tasks              int `json:"tasks"`
+	ClosedTasks        int `json:"closed_tasks"`
+	OverdueTasks       int `json:"overdue_tasks"`
+	OverdueAssignments int `json:"overdue_assignments"`
+}
+
+type EOExecutionTracker struct {
+	Record                  EOTrackerItem    `json:"record"`
+	Plan                    *EOTrackerPlan   `json:"plan"`
+	Stages                  []EOTrackerStage `json:"stages"`
+	AssignmentsWithoutStage []EOTrackerItem  `json:"assignments_without_stage"`
+	DirectTasks             []EOTrackerItem  `json:"direct_tasks"`
+	Summary                 EOTrackerSummary `json:"summary"`
+	Truncated               bool             `json:"truncated"`
+}
+
+type EOTrackerSource struct {
+	RecordID   uuid.UUID `json:"record_id"`
+	Reference  string    `json:"reference"`
+	TypeKey    string    `json:"type_key"`
+	TypeName   string    `json:"type_name"`
+	TypeNameAr string    `json:"type_name_ar"`
+}
+
+type EOTrackerStageRef struct {
+	ID    uuid.UUID `json:"id"`
+	Order int       `json:"order"`
+	Name  string    `json:"name"`
+}
+
+type EOTrackerRow struct {
+	EOTrackerItem
+	RecordTypeName   string             `json:"record_type_name"`
+	RecordTypeNameAr string             `json:"record_type_name_ar"`
+	Stage            *EOTrackerStageRef `json:"stage"`
+	ComesFrom        *EOTrackerSource   `json:"comes_from"`
+	Status           string             `json:"status"`
 }

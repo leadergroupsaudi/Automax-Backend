@@ -8,13 +8,13 @@ import (
 	"strings"
 
 	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/pkg/i18n"
 
 	"gorm.io/datatypes"
 )
 
 // EOUniqueValuesKey is the registry key of the unique-values capability.
 const EOUniqueValuesKey = "unique_values"
-
 
 type eoUniqueValuesCapability struct {
 	eoReservesNoKeys
@@ -129,7 +129,7 @@ func (c *eoUniqueValuesCapability) Validate(ctx context.Context, read EOCapabili
 				continue
 			}
 			if eoUniqueNormalize(theirs[k]) == v {
-				errs[k] = "a record of this type with the same value already exists; it must be unique"
+				errs[k] = i18n.T(ctx, "eo_value_not_unique")
 			}
 		}
 		if len(errs) == len(want) {
