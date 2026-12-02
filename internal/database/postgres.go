@@ -1220,6 +1220,7 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	// Office's real record types. After the platform seed, because it removes
 	// what that seed wrote. Same gate.
 	seedEOPilotWhenEnabled(db, cfg.EOPlatform.Enabled)
+	seedEOSupportRequestWhenEnabled(db, cfg.EOPlatform.Enabled)
 
 	// KPI Owner and L1 Reviewer — global roles used by the KPI Workflow's
 	// Draft→Reviewed→Approved→Active→Closed lifecycle transitions

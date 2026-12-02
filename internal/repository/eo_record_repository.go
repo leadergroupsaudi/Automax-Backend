@@ -69,6 +69,9 @@ type EORecordRepository interface {
 	UserNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	BodyNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
 	StateTypes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+	UserBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+	BodyManagers(ctx context.Context, bodyIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	// List is the register query: filtered, row-level-visible, sorted and
 	// paged. It returns the page and the total across all pages. filter is
 	// not modified. An unknown filter.SortBy is an error.
@@ -708,8 +711,9 @@ func applyEORecordClassification(q *gorm.DB, f *models.EORecordFilter) *gorm.DB 
 	if f.UserID != uuid.Nil {
 		id := f.UserID.String()
 		mine = `(eo_records.assigned_user_id = ? OR eo_records.created_by_id = ?` +
-			` OR eo_records."values"->>'owner' = ? OR eo_records."values"->>'assignment_owner' = ?)`
-		mineArgs = []any{f.UserID, f.UserID, id, id}
+			` OR eo_records."values"->>'owner' = ? OR eo_records."values"->>'assignment_owner' = ?` +
+			` OR jsonb_exists(CASE WHEN jsonb_typeof(eo_records."values"->'assistants') = 'array' THEN eo_records."values"->'assistants' ELSE '[]'::jsonb END, ?))`
+		mineArgs = []any{f.UserID, f.UserID, id, id, id}
 	}
 	body, bodyArgs := "FALSE", []any(nil)
 	if len(f.VisibleToDepartmentIDs) > 0 {
@@ -862,6 +866,53 @@ func (r *eoRecordRepository) StateTypes(ctx context.Context, ids []uuid.UUID) (m
 	}
 	for _, row := range rows {
 		out[row.ID] = row.StateType
+	}
+	return out, nil
+}
+
+func (r *eoRecordRepository) HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	if err := r.db.WithContext(ctx).
+		Table("departments").
+		Where("manager_id = ? AND deleted_at IS NULL", userID).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("read the bodies user %s heads: %w", userID, err)
+	}
+	return ids, nil
+}
+
+func (r *eoRecordRepository) UserBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	if err := r.db.WithContext(ctx).Raw(`
+		SELECT department_id FROM users WHERE id = ? AND department_id IS NOT NULL AND deleted_at IS NULL
+		UNION
+		SELECT department_id FROM user_departments WHERE user_id = ?`, userID, userID).
+		Scan(&ids).Error; err != nil {
+		return nil, fmt.Errorf("read the bodies of user %s: %w", userID, err)
+	}
+	return ids, nil
+}
+
+func (r *eoRecordRepository) BodyManagers(ctx context.Context, bodyIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	out := map[uuid.UUID]uuid.UUID{}
+	if len(bodyIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ID        uuid.UUID
+		ManagerID *uuid.UUID
+	}
+	if err := r.db.WithContext(ctx).
+		Table("departments").
+		Select("id, manager_id").
+		Where("id IN ? AND deleted_at IS NULL", bodyIDs).
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read body managers: %w", err)
+	}
+	for _, row := range rows {
+		if row.ManagerID != nil {
+			out[row.ID] = *row.ManagerID
+		}
 	}
 	return out, nil
 }

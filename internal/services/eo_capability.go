@@ -175,6 +175,7 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOPlanGateCapability())
 	RegisterCapability(NewEOPlanRouteCapability())
 	RegisterCapability(NewEOPlanAlignmentCapability())
+	RegisterCapability(NewEOSupportRequestCapability())
 	eoDefaultCapabilities.seal()
 }
 
@@ -331,6 +332,8 @@ type EOCapabilityReader interface {
 	// a nil id or one that names no state. Configuration names states by
 	// code because their ids differ on every database.
 	StateCode(ctx context.Context, stateID *uuid.UUID) (string, error)
+	HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+	ReportsTo(ctx context.Context, userID, managerID uuid.UUID) (bool, error)
 }
 
 // eoCapabilityReader binds the interface above to one pair of repository
@@ -397,6 +400,27 @@ func (d *eoCapabilityReader) StateCode(ctx context.Context, stateID *uuid.UUID) 
 		return "", err
 	}
 	return codes[*stateID], nil
+}
+
+func (d *eoCapabilityReader) HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	return d.records.HeadedBodies(ctx, userID)
+}
+
+func (d *eoCapabilityReader) ReportsTo(ctx context.Context, userID, managerID uuid.UUID) (bool, error) {
+	bodies, err := d.records.UserBodies(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	managers, err := d.records.BodyManagers(ctx, bodies)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range managers {
+		if m == managerID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ── embeddable no-ops ───────────────────────────────────────────────────────

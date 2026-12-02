@@ -508,7 +508,7 @@ func eoValuesEqual(a, b any) bool {
 
 var eoNotFutureDateKeys = map[string]bool{"approval_date": true, "verified_on": true}
 
-var eoNotPastDateKeys = map[string]bool{"start_date": true, "plan_start": true, "plan_end": true}
+var eoNotPastDateKeys = map[string]bool{"start_date": true, "plan_start": true, "plan_end": true, "needed_by": true}
 
 var eoDateRuleLocation = func() *time.Location {
 	if loc, err := time.LoadLocation("Asia/Riyadh"); err == nil {

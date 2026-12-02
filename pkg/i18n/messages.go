@@ -1257,4 +1257,11 @@ var messages = map[string][2]string{
 	"eo_task_outside_plan":            {"The date must fall within the approved plan (%s to %s).", "يجب أن يقع التاريخ ضمن الخطة المعتمدة (من %s إلى %s)."},
 	"eo_task_start_before_assignment": {"The start date must not be earlier than the assignment's start date (%s).", "يجب ألا يسبق تاريخ البدء تاريخ بدء التكليف (%s)."},
 	"eo_task_start_after_due":         {"The start date must not be later than the due date.", "يجب ألا يتجاوز تاريخ البدء تاريخ الاستحقاق."},
+
+	"eo_support_needs_task":          {"A support request can only be raised on a task.", "لا يمكن رفع طلب الدعم إلا على مهمة."},
+	"eo_support_assistant_self":      {"You can't ask yourself for support. Choose the head of another department.", "لا يمكنك طلب الدعم من نفسك. اختر رئيس إدارة أخرى."},
+	"eo_support_assistant_not_head":  {"Choose the head of another department as the assistant.", "اختر رئيس إدارة أخرى كمساعد."},
+	"eo_support_assistant_reports":   {"This person reports to the task owner. Choose the head of another department.", "هذا الشخص يتبع مالك المهمة. اختر رئيس إدارة أخرى."},
+	"eo_support_assistant_same_body": {"This person heads the same department as the task owner. Choose the head of another department.", "هذا الشخص يرأس نفس إدارة مالك المهمة. اختر رئيس إدارة أخرى."},
+	"eo_support_needed_after_task":   {"The needed-by date can't be later than the task's due date (%s).", "لا يمكن أن يتجاوز تاريخ الحاجة تاريخ استحقاق المهمة (%s)."},
 }
