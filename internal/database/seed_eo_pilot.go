@@ -471,6 +471,7 @@ var eoPilotSteps = []eoPilotStep{
 	{key: eoPlanInheritsSubjectSourceStepKey, run: eoPlanInheritsDirectiveSubjectAndSource},
 	{key: eoPlanSubjectsEditableStepKey, run: eoPlanSubjectsEditable},
 	{key: eoAssignmentInheritsDirectiveStepKey, run: eoAssignmentInheritsDirectiveFields},
+	{key: eoTaskInheritsDirectiveStepKey, run: eoTaskInheritsDirectiveFields},
 	// Client's 2026-11-27 Arabic sign-off. CONVERGENT, and placed LAST so it
 	// reads the catalogue as every step above has shaped it: overwrites
 	// label_ar only where it still equals the English placeholder, so a
@@ -2278,9 +2279,9 @@ var eoEngineKeyDecisions = []eoEngineKeyDecision{
 		"The matrix marks it Yes — \"Hangs off anything, including across subsystems\" — and the key is the parent_record_id COLUMN, whose base definition is provenance `auto` because the client chooses the parent on the create REQUEST, not as a value. services.ValidateRecordValues EXEMPTS auto fields from requiredness entirely (it rejects a submitted value and moves on before the required check), so `always` here would be configuration that looks like enforcement and can never refuse anything — this programme's signature defect. It is seeded `never` and the requirement is recorded here instead. WHAT DOES ENFORCE IT: the four parent-derived types and the stage type cannot be created without a parent at all, because services.RenderReference refuses a parent-derived pattern with no parent reference (TestEoPilotReferencePatternsRenderAndRefuse pins this). Task takes its OWN sequence, so that refusal does not apply to it: nothing today stops a parentless Task. CLOSING IT NEEDS A CREATE-PATH RULE, AND A LINK TYPE CANNOT DO IT: EOLinkType.Cardinality is an UPPER bound (services.ValidateLink reads it as \"at most one outgoing link of this type\"), and ValidateLink is only reached when a parent was supplied at all — eoRecordService.applyLinkRules returns early on a nil parent. So Task A4 should seed Task's polymorphic link type and leave this item OPEN; the work is a rule in the create path, and whoever writes it owns the Task question, whose parent may be of any type in any subsystem."},
 
 	{eoTaskTypeKey, "due_date", "due_date", true, "Yes",
-		"the clerk types it; services.eoRecordColumnWriters writes rec.DueDate",
-		models.EORequiredAlways, models.EOProvenanceUser,
-		"\"The clock that drives reminders and escalation\" (matrix:526). An ordinary narrowing of the inherited column to `always`: the clock really does watch a Task, so the inherited Conditional holds unconditionally here."},
+		"services.RecomputeDerived reads ancestor_eo_directive_due_date; the value is stored on the record",
+		models.EORequiredNever, models.EOProvenanceDerived,
+		"Client ruling: a Task carries its directive's details, locked, as the Assignment does, except its owning body. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
 
 	{eoTaskTypeKey, "owner_department", "owning_body_id", true, "Yes",
 		"the clerk types it; services.eoRecordColumnWriters writes rec.OwningBodyID",

@@ -103,6 +103,10 @@ func eoRemoveInheritedSource(tx *gorm.DB) (bool, error) {
 // eoDropSpawnMapKey removes key from the stored field map of spec's action(s)
 // and re-checks what is left against the configuration as it now stands.
 func eoDropSpawnMapKey(tx *gorm.DB, spec eoSpawnSpec, key string) error {
+	return eoDropSpawnMapKeys(tx, spec, []string{key})
+}
+
+func eoDropSpawnMapKeys(tx *gorm.DB, spec eoSpawnSpec, keys []string) error {
 	var actions []models.TransitionAction
 	if err := tx.Joins("JOIN workflow_transitions tr ON tr.id = transition_actions.transition_id").
 		Joins("JOIN workflows w ON w.id = tr.workflow_id").
@@ -116,8 +120,13 @@ func eoDropSpawnMapKey(tx *gorm.DB, spec eoSpawnSpec, key string) error {
 		if err := json.Unmarshal([]byte(a.Config), &cfg); err != nil {
 			return fmt.Errorf("decode action %s config: %w", a.ID, err)
 		}
-		_, had := cfg.FieldMap[key]
-		delete(cfg.FieldMap, key)
+		had := false
+		for _, key := range keys {
+			if _, ok := cfg.FieldMap[key]; ok {
+				had = true
+			}
+			delete(cfg.FieldMap, key)
+		}
 
 		check := spec
 		check.fieldMap = make(map[string]string, len(cfg.FieldMap))
@@ -141,7 +150,7 @@ func eoDropSpawnMapKey(tx *gorm.DB, spec eoSpawnSpec, key string) error {
 		if err := tx.Model(&models.TransitionAction{}).Where("id = ?", a.ID).Update("config", string(blob)).Error; err != nil {
 			return fmt.Errorf("store action %s config: %w", a.ID, err)
 		}
-		log.Printf("EO pilot: the %q action no longer writes %q", spec.name, key)
+		log.Printf("EO pilot: the %q action no longer writes %v", spec.name, keys)
 	}
 	return nil
 }

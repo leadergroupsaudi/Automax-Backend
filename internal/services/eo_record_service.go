@@ -894,6 +894,7 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	}
 	fieldErrs = eoMergeFieldErrors(fieldErrs, eoUnknownFieldErrors(fields, req.Values))
 	fieldErrs = eoMergeFieldErrors(fieldErrs, eoStampedFieldErrors(fields, eoFlattenStored(rec), req.Values))
+	fieldErrs = eoMergeFieldErrors(fieldErrs, eoNotOnCreateErrors(t.Key, fields, req.Values))
 	if err := eoValidationError(fieldErrs); err != nil {
 		return nil, err
 	}
