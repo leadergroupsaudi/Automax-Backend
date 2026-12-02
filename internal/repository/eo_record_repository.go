@@ -701,7 +701,31 @@ func applyEORecordFilters(q *gorm.DB, f *models.EORecordFilter) (*gorm.DB, error
 		// fragment, so it is quoted by hand.
 		q = q.Where(`eo_records."values" @> ?::jsonb`, string(want))
 	}
-	return q, nil
+	return applyEOTrackerFilters(q, f), nil
+}
+
+// Same rules as trackerRows and eoTrackerLookup.item, so a filter matches what the row shows.
+const (
+	eoTrackerStatusSQL = `(CASE
+		WHEN eo_records.closed_at IS NOT NULL OR (SELECT s.state_type FROM workflow_states s WHERE s.id = eo_records.state_id) = 'terminal' THEN 'done'
+		WHEN eo_records.due_date < NOW() AND COALESCE((SELECT s.code FROM workflow_states s WHERE s.id = eo_records.state_id), '') <> 'closed' THEN 'overdue'
+		WHEN eo_records.state_id IS NULL OR (SELECT s.state_type FROM workflow_states s WHERE s.id = eo_records.state_id) = 'initial' THEN 'not_started'
+		ELSE 'in_progress' END)`
+	eoTrackerBodySQL        = `COALESCE(NULLIF(eo_records."values"->>'assigned_body', ''), eo_records.owning_body_id::text)`
+	eoTrackerResponsibleSQL = `COALESCE(NULLIF(eo_records."values"->>'assignment_owner', ''), NULLIF(eo_records."values"->>'owner', ''), eo_records.assigned_user_id::text)`
+)
+
+func applyEOTrackerFilters(q *gorm.DB, f *models.EORecordFilter) *gorm.DB {
+	if len(f.TrackerStatus) > 0 {
+		q = q.Where(eoTrackerStatusSQL+" IN ?", f.TrackerStatus)
+	}
+	if len(f.TrackerBody) > 0 {
+		q = q.Where(eoTrackerBodySQL+" IN ?", f.TrackerBody)
+	}
+	if len(f.TrackerResponsible) > 0 {
+		q = q.Where(eoTrackerResponsibleSQL+" IN ?", f.TrackerResponsible)
+	}
+	return q
 }
 
 func applyEORecordClassification(q *gorm.DB, f *models.EORecordFilter) *gorm.DB {

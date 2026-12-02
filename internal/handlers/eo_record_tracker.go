@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/pkg/i18n"
 	"github.com/automax/backend/pkg/utils"
+	"github.com/automax/backend/pkg/validation"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
@@ -405,6 +407,13 @@ func (h *EORecordHandler) TrackerList(c *fiber.Ctx) error {
 			limit = n
 		}
 	}
+	var tf models.EOTrackerFilter
+	if err := c.QueryParser(&tf); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, i18n.T(ctx, "invalid_request_body"))
+	}
+	if fieldErrs := validation.ValidateStruct(ctx, &tf); len(fieldErrs) > 0 {
+		return eoFieldErrors(c, fieldErrs)
+	}
 
 	types, err := h.types.List(ctx)
 	if err != nil {
@@ -417,7 +426,9 @@ func (h *EORecordHandler) TrackerList(c *fiber.Ctx) error {
 		typeByID[t.ID] = t
 		switch t.Key {
 		case eoTrackerAssignmentType, eoTrackerTaskType:
-			itemTypes = append(itemTypes, t.ID.String())
+			if len(tf.RecordTypeKey) == 0 || slices.Contains(tf.RecordTypeKey, t.Key) {
+				itemTypes = append(itemTypes, t.ID.String())
+			}
 		case eoTrackerStageType:
 			id := t.ID
 			stageTypeID = &id
@@ -428,6 +439,15 @@ func (h *EORecordHandler) TrackerList(c *fiber.Ctx) error {
 	}
 
 	f := models.EORecordFilter{RecordTypeID: itemTypes, Search: c.Query("search"), Page: page, Limit: limit, SortBy: "due_date", SortDir: "asc"}
+	f.TrackerStatus = tf.Status
+	f.TrackerBody = tf.BodyID
+	f.TrackerResponsible = tf.ResponsibleID
+	f.DueFrom = eoTrackerParseDate(eoTrackerStringPtr(tf.DueFrom))
+	if to := eoTrackerParseDate(eoTrackerStringPtr(tf.DueTo)); to != nil {
+		// due_to includes the whole day
+		end := to.AddDate(0, 0, 1).Add(-time.Microsecond)
+		f.DueTo = &end
+	}
 	eoScopeFilter(&f, user)
 	rows, total, err := h.records.List(ctx, &f)
 	if err != nil {

@@ -347,6 +347,11 @@ type EORecordFilter struct {
 	DueFrom     *time.Time `query:"-" json:"due_from"`
 	DueTo       *time.Time `query:"-" json:"due_to"`
 
+	// Set by the tracker list only.
+	TrackerStatus      []string `query:"-" json:"-"`
+	TrackerBody        []string `query:"-" json:"-"`
+	TrackerResponsible []string `query:"-" json:"-"`
+
 	// SortBy is one of the repository's allow-listed keys; any other value is
 	// rejected. SortDir is "asc" or "desc" (default desc).
 	SortBy  string `query:"sort_by" json:"sort_by" validate:"omitempty,max=50"`
@@ -503,6 +508,16 @@ type EOExecutionTracker struct {
 	DirectTasks             []EOTrackerItem  `json:"direct_tasks"`
 	Summary                 EOTrackerSummary `json:"summary"`
 	Truncated               bool             `json:"truncated"`
+}
+
+// EOTrackerFilter is the query of GET /eo-records/tracker, besides page, limit and search.
+type EOTrackerFilter struct {
+	Status        []string `query:"status" validate:"omitempty,dive,oneof=not_started in_progress overdue done"`
+	RecordTypeKey []string `query:"record_type_key" validate:"omitempty,dive,oneof=eo_assignment eo_task"`
+	BodyID        []string `query:"body_id" validate:"omitempty,dive,uuid"`
+	ResponsibleID []string `query:"responsible_id" validate:"omitempty,dive,uuid"`
+	DueFrom       string   `query:"due_from" validate:"omitempty,datetime=2006-01-02"`
+	DueTo         string   `query:"due_to" validate:"omitempty,datetime=2006-01-02"`
 }
 
 type EOTrackerSource struct {
