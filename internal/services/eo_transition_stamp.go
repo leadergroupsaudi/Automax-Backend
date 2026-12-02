@@ -37,7 +37,7 @@ func eoStampedFieldErrors(fields []models.EOFieldDef, stored, submitted map[stri
 			continue
 		}
 		v, has := submitted[f.Key]
-		if !has || eoValuesEqual(v, stored[f.Key]) {
+		if !has || eoValuesEqual(v, stored[f.Key]) || (eoIsEmpty(v) && eoIsEmpty(stored[f.Key])) {
 			continue
 		}
 		name := f.Label

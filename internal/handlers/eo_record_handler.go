@@ -117,6 +117,9 @@ func (h *EORecordHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddle
 	// Search is the only list route that binds a BODY. It is a literal path
 	// and registers before /:id for the same reason my-assigned does.
 	r.Post("/search", perm("eo:view"), h.Search)
+	r.Post("/names", perm("eo:view"), h.Names)
+	r.Get("/directory", perm("eo:view"), h.Directory)
+	r.Get("/workflow-states/:workflow_id", perm("eo:view"), h.WorkflowStates)
 	r.Get("/:id", perm("eo:view"), typePerm(view), h.Get)
 	r.Put("/:id", perm("eo:update"), typePerm(update), h.Update)
 	r.Get("/:id/transitions", perm("eo:view"), typePerm(view), h.AvailableTransitions)

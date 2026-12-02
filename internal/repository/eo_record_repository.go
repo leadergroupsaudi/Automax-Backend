@@ -69,6 +69,9 @@ type EORecordRepository interface {
 	UserNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	BodyNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
 	StateTypes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	DirectoryUsers(ctx context.Context) ([]EODirectoryUser, error)
+	DirectoryBodies(ctx context.Context) ([]EODirectoryBody, error)
+	EOWorkflowStates(ctx context.Context, workflowID uuid.UUID) ([]models.WorkflowState, error)
 	HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	UserBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	BodyManagers(ctx context.Context, bodyIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
@@ -915,4 +918,61 @@ func (r *eoRecordRepository) BodyManagers(ctx context.Context, bodyIDs []uuid.UU
 		}
 	}
 	return out, nil
+}
+
+type EODirectoryUser struct {
+	ID        uuid.UUID `json:"id"`
+	FirstName string    `json:"first_name"`
+	LastName  string    `json:"last_name"`
+	Username  string    `json:"username"`
+	Email     string    `json:"email"`
+	IsActive  bool      `json:"is_active"`
+}
+
+type EODirectoryBody struct {
+	ID        uuid.UUID  `json:"id"`
+	Name      string     `json:"name"`
+	NameAr    string     `json:"name_ar"`
+	Code      string     `json:"code"`
+	Type      string     `json:"type"`
+	ParentID  *uuid.UUID `json:"parent_id"`
+	SortOrder int        `json:"sort_order"`
+	IsActive  bool       `json:"is_active"`
+}
+
+func (r *eoRecordRepository) DirectoryUsers(ctx context.Context) ([]EODirectoryUser, error) {
+	var rows []EODirectoryUser
+	if err := r.db.WithContext(ctx).
+		Table("users").
+		Select("id, COALESCE(first_name, '') AS first_name, COALESCE(last_name, '') AS last_name, username, email, COALESCE(is_active, true) AS is_active").
+		Where("deleted_at IS NULL").
+		Order("first_name, last_name, username").
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the EO user directory: %w", err)
+	}
+	return rows, nil
+}
+
+func (r *eoRecordRepository) DirectoryBodies(ctx context.Context) ([]EODirectoryBody, error) {
+	var rows []EODirectoryBody
+	if err := r.db.WithContext(ctx).
+		Table("departments").
+		Select("id, name, COALESCE(name_ar, '') AS name_ar, COALESCE(code, '') AS code, COALESCE(type, 'internal') AS type, parent_id, COALESCE(sort_order, 0) AS sort_order, COALESCE(is_active, true) AS is_active").
+		Where("deleted_at IS NULL").
+		Order("sort_order, name").
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the EO body directory: %w", err)
+	}
+	return rows, nil
+}
+
+func (r *eoRecordRepository) EOWorkflowStates(ctx context.Context, workflowID uuid.UUID) ([]models.WorkflowState, error) {
+	var states []models.WorkflowState
+	if err := r.db.WithContext(ctx).
+		Where("workflow_id = ? AND EXISTS (SELECT 1 FROM eo_record_types t WHERE t.workflow_id = ? AND t.deleted_at IS NULL)", workflowID, workflowID).
+		Order("sort_order, name").
+		Find(&states).Error; err != nil {
+		return nil, fmt.Errorf("read the states of workflow %s: %w", workflowID, err)
+	}
+	return states, nil
 }
