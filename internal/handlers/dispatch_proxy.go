@@ -188,6 +188,59 @@ func (h *DispatchProxy) FetchUnitIncidentIDs(ctx context.Context, unitID string)
 	return out.Data.IncidentIDs, nil
 }
 
+// AcceptedDriver is the driver who accepted one incident.
+type AcceptedDriver struct {
+	IncidentID   string `json:"incident_id"`
+	DriverUserID string `json:"driver_user_id"`
+	DriverName   string `json:"driver_name"`
+}
+
+// FetchAcceptedDrivers asks Registry which driver accepted each incident.
+func (h *DispatchProxy) FetchAcceptedDrivers(ctx context.Context, incidentIDs []string) (map[string]AcceptedDriver, error) {
+	if h == nil || h.base == "" {
+		return nil, fmt.Errorf("dispatch service is not configured")
+	}
+	if len(incidentIDs) == 0 {
+		return map[string]AcceptedDriver{}, nil
+	}
+	payload, err := json.Marshal(map[string][]string{"incident_ids": incidentIDs})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.base+"/dispatch/incidents/accepted-drivers", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	req.Header.Set(fiber.HeaderAccept, fiber.MIMEApplicationJSON)
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("dispatch returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		Data []AcceptedDriver `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
+	found := make(map[string]AcceptedDriver, len(out.Data))
+	for _, row := range out.Data {
+		if row.IncidentID == "" {
+			continue
+		}
+		found[row.IncidentID] = row
+	}
+	return found, nil
+}
+
 // ErrUnitDriverNotFound means Registry has no unit with that id, or the unit has no driver.
 var ErrUnitDriverNotFound = errors.New("unit or driver not found")
 

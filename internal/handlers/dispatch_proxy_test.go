@@ -127,6 +127,48 @@ func TestFetchUnitIncidentIDs(t *testing.T) {
 	}
 }
 
+func TestFetchAcceptedDrivers(t *testing.T) {
+	incidentID := uuid.New()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.Method != http.MethodPost || r.URL.Path != "/dispatch/incidents/accepted-drivers" || !strings.Contains(string(body), incidentID.String()) {
+			t.Errorf("unexpected request %s %s %s", r.Method, r.URL.Path, body)
+		}
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"incident_id":"` + incidentID.String() + `","driver_user_id":"","driver_name":"Khalid Noor"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	found, err := NewDispatchProxy(upstream.URL).FetchAcceptedDrivers(context.Background(), []string{incidentID.String()})
+	if err != nil || found[incidentID.String()].DriverName != "Khalid Noor" {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	if _, err := NewDispatchProxy("").FetchAcceptedDrivers(context.Background(), []string{incidentID.String()}); err == nil {
+		t.Fatal("expected error for unconfigured base")
+	}
+}
+
+func TestStampAcceptedDriversKeepsTheAgentAndAddsTheDriver(t *testing.T) {
+	incidentID := uuid.New()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"incident_id":"` + incidentID.String() + `","driver_name":"Khalid Noor"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	handler := &IncidentHandler{dispatch: NewDispatchProxy(upstream.URL)}
+	incidents := []models.IncidentResponse{{
+		ID:       incidentID,
+		Assignee: &models.UserResponse{FirstName: "Agent"},
+	}}
+	handler.stampAcceptedDrivers(context.Background(), incidents)
+	if incidents[0].Assignee == nil || incidents[0].Assignee.FirstName != "Agent" {
+		t.Fatalf("assignee %#v", incidents[0].Assignee)
+	}
+	if incidents[0].DriverName == nil || *incidents[0].DriverName != "Khalid Noor" {
+		t.Fatalf("driver %#v", incidents[0].DriverName)
+	}
+	handler.stampAcceptedDrivers(context.Background(), nil)
+}
+
 type fakePusher struct {
 	mu   sync.Mutex
 	reqs []*models.PushRequest

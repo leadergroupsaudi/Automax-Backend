@@ -919,6 +919,8 @@ func (h *IncidentHandler) listIncidentsCore(c *fiber.Ctx, filter *models.Inciden
 		})
 	}
 
+	h.stampAcceptedDrivers(c.UserContext(), incidents)
+
 	return c.JSON(fiber.Map{
 		"success":     true,
 		"data":        incidents,
@@ -927,6 +929,81 @@ func (h *IncidentHandler) listIncidentsCore(c *fiber.Ctx, filter *models.Inciden
 		"total_items": total,
 		"total_pages": totalPages,
 	})
+}
+
+// stampAcceptedDrivers sets driver_name from the unit driver who accepted the incident.
+// The incident assignee stays the agent. A registry miss leaves the list unchanged.
+func (h *IncidentHandler) stampAcceptedDrivers(ctx context.Context, incidents []models.IncidentResponse) {
+	if h == nil || h.dispatch == nil || len(incidents) == 0 {
+		return
+	}
+	ids := make([]string, len(incidents))
+	for i := range incidents {
+		ids[i] = incidents[i].ID.String()
+	}
+	found, err := h.dispatch.FetchAcceptedDrivers(ctx, ids)
+	if err != nil {
+		log.Printf("accepted drivers lookup failed: %v", err)
+		return
+	}
+	missing := make([]uuid.UUID, 0)
+	seen := map[uuid.UUID]struct{}{}
+	for i := range incidents {
+		row, ok := found[incidents[i].ID.String()]
+		if !ok {
+			continue
+		}
+		if name := strings.TrimSpace(row.DriverName); name != "" {
+			incidents[i].DriverName = &name
+			continue
+		}
+		id, parseErr := uuid.Parse(strings.TrimSpace(row.DriverUserID))
+		if parseErr != nil || id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		missing = append(missing, id)
+	}
+	if h.userRepo == nil || len(missing) == 0 {
+		return
+	}
+	users, err := h.userRepo.FindByIDs(ctx, missing)
+	if err != nil {
+		log.Printf("accepted driver names lookup failed: %v", err)
+		return
+	}
+	names := make(map[string]string, len(users))
+	for i := range users {
+		if name := driverDisplayName(&users[i]); name != "" {
+			names[users[i].ID.String()] = name
+		}
+	}
+	for i := range incidents {
+		if incidents[i].DriverName != nil {
+			continue
+		}
+		row, ok := found[incidents[i].ID.String()]
+		if !ok {
+			continue
+		}
+		if name := names[strings.TrimSpace(row.DriverUserID)]; name != "" {
+			incidents[i].DriverName = &name
+		}
+	}
+}
+
+func driverDisplayName(user *models.User) string {
+	if user == nil {
+		return ""
+	}
+	name := strings.TrimSpace(strings.TrimSpace(user.FirstName) + " " + strings.TrimSpace(user.LastName))
+	if name == "" {
+		name = strings.TrimSpace(user.Username)
+	}
+	return name
 }
 func (h *IncidentHandler) FindByIDWithLast6DigitValidation(c *fiber.Ctx) error {
 	clientCode := strings.TrimSpace(h.cfg.ClientCode)
