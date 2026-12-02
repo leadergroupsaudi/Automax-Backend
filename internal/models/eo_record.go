@@ -413,6 +413,8 @@ type EORecordTreeNode struct {
 	Sensitivity      string             `json:"sensitivity"`
 	OwningBodyID     *uuid.UUID         `json:"owning_body_id"`
 	AssignedUserID   *uuid.UUID         `json:"assigned_user_id"`
+	Body             *EOTrackerBody     `json:"body"`
+	Responsible      *EOTrackerPerson   `json:"responsible"`
 	DueDate          *time.Time         `json:"due_date"`
 	ClosedAt         *time.Time         `json:"closed_at"`
 	CompletionRate   *float64           `json:"completion_rate"`

@@ -262,6 +262,8 @@ func (e *eoActionExecutor) dispatch(ctx context.Context, action *models.Transiti
 		return e.executeFieldUpdate(ctx, action, rec, performedBy)
 	case "spawn_record":
 		return e.executeSpawnRecord(ctx, action, rec, transition, performedBy)
+	case eoActionTypeSupportRequest:
+		return e.executeSupportRequest(ctx, action, rec, performedBy)
 	case eoActionTypeCloseParent:
 		return e.executeCloseParent(ctx, action, rec, transition, performedBy)
 	default:
