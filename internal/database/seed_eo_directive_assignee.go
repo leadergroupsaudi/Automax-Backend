@@ -201,6 +201,10 @@ var eoClientRulingOverrides = []eoClientRulingOverride{
 	{eoAssignmentTypeKey, "owning_body_id", models.EORequiredNever, models.EOProvenanceDerived, eoAssignmentInheritsDirectiveStepKey},
 	{eoAssignmentTypeKey, "due_date", models.EORequiredNever, models.EOProvenanceDerived, eoAssignmentInheritsDirectiveStepKey},
 	{eoAssignmentTypeKey, eoDirectiveSourceFormula, models.EORequiredNever, models.EOProvenanceDerived, eoAssignmentInheritsDirectiveStepKey},
+	{eoTaskTypeKey, "priority", models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
+	{eoTaskTypeKey, "sensitivity", models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
+	{eoTaskTypeKey, "due_date", models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
+	{eoTaskTypeKey, eoDirectiveSourceFormula, models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
 }
 
 // eoClientRulingRemovals is a type's own field a client ruling removed. Each
@@ -233,6 +237,11 @@ func eoEffectiveSpawnSpec(spec eoSpawnSpec) eoSpawnSpec {
 	for key, rw := range eoDirectiveTaskFieldMapRewrites {
 		if out.fieldMap[key] == rw[0] {
 			out.fieldMap[key] = rw[1]
+		}
+	}
+	if spec.targetTypeKey == eoTaskTypeKey {
+		for _, key := range eoTaskSpawnKeysDroppedByInheritance {
+			delete(out.fieldMap, key)
 		}
 	}
 	return out
