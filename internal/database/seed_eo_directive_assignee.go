@@ -203,7 +203,6 @@ var eoClientRulingOverrides = []eoClientRulingOverride{
 	{eoAssignmentTypeKey, eoDirectiveSourceFormula, models.EORequiredNever, models.EOProvenanceDerived, eoAssignmentInheritsDirectiveStepKey},
 	{eoTaskTypeKey, "priority", models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
 	{eoTaskTypeKey, "sensitivity", models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
-	{eoTaskTypeKey, "due_date", models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
 	{eoTaskTypeKey, eoDirectiveSourceFormula, models.EORequiredNever, models.EOProvenanceDerived, eoTaskInheritsDirectiveStepKey},
 }
 
