@@ -893,6 +893,7 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 		return nil, fmt.Errorf("create eo record: %w", err)
 	}
 	fieldErrs = eoMergeFieldErrors(fieldErrs, eoUnknownFieldErrors(fields, req.Values))
+	fieldErrs = eoMergeFieldErrors(fieldErrs, eoStampedFieldErrors(fields, eoFlattenStored(rec), req.Values))
 	if err := eoValidationError(fieldErrs); err != nil {
 		return nil, err
 	}
@@ -1172,6 +1173,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 			return err
 		}
 		fieldErrs = eoMergeFieldErrors(fieldErrs, eoUnknownFieldErrors(fields, req.Values))
+		fieldErrs = eoMergeFieldErrors(fieldErrs, eoStampedFieldErrors(fields, before, req.Values))
 		if err := eoValidationError(fieldErrs); err != nil {
 			return err
 		}
