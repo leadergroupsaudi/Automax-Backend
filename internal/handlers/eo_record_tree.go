@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/pkg/i18n"
@@ -71,10 +72,18 @@ func (h *EORecordHandler) buildTree(ctx context.Context, root *models.EORecord, 
 		return nil, err
 	}
 
+	people, err := h.treeBodyAndResponsible(ctx, records, typeByID)
+	if err != nil {
+		return nil, err
+	}
+
 	nodes := make(map[uuid.UUID]*models.EORecordTreeNode, len(records))
 	order := make([]uuid.UUID, 0, len(records))
 	for _, r := range records {
 		n := eoTreeNode(r, typeByID[r.RecordTypeID], states, depthOf[r.ID])
+		if it, ok := people[r.ID]; ok {
+			n.Body, n.Responsible = it.Body, it.Responsible
+		}
 		nodes[r.ID] = &n
 		order = append(order, r.ID)
 	}
@@ -175,4 +184,46 @@ func eoTreeNode(r models.EORecord, t models.EORecordType, states map[uuid.UUID][
 		}
 	}
 	return n
+}
+
+func (h *EORecordHandler) treeBodyAndResponsible(ctx context.Context, records []models.EORecord, typeByID map[uuid.UUID]models.EORecordType) (map[uuid.UUID]models.EOTrackerItem, error) {
+	lk := &eoTrackerLookup{typeKey: map[uuid.UUID]string{}, now: time.Now()}
+	for id, t := range typeByID {
+		lk.typeKey[id] = t.Key
+	}
+	values := make(map[uuid.UUID]map[string]any, len(records))
+	var userIDs, bodyIDs []uuid.UUID
+	for _, r := range records {
+		v := map[string]any{}
+		if len(r.Values) > 0 {
+			_ = json.Unmarshal(r.Values, &v)
+		}
+		values[r.ID] = v
+		if r.AssignedUserID != nil {
+			userIDs = append(userIDs, *r.AssignedUserID)
+		}
+		if r.OwningBodyID != nil {
+			bodyIDs = append(bodyIDs, *r.OwningBodyID)
+		}
+		for _, k := range []string{"assignment_owner", "owner"} {
+			if id := eoTrackerUUID(v[k]); id != nil {
+				userIDs = append(userIDs, *id)
+			}
+		}
+		if id := eoTrackerUUID(v["assigned_body"]); id != nil {
+			bodyIDs = append(bodyIDs, *id)
+		}
+	}
+	var err error
+	if lk.users, err = h.records.UserNames(ctx, userIDs); err != nil {
+		return nil, err
+	}
+	if lk.bodies, err = h.records.BodyNames(ctx, bodyIDs); err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]models.EOTrackerItem, len(records))
+	for i := range records {
+		out[records[i].ID] = lk.item(&records[i], values[records[i].ID])
+	}
+	return out, nil
 }
