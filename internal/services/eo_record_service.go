@@ -900,6 +900,7 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	if err := eoValidationError(eoApplyValues(rec, req.Values)); err != nil {
 		return nil, err
 	}
+	eoSyncAssignee(t.Key, nil, rec)
 	// The capabilities' save-time checks, over the record as it will be saved.
 	// The capabilities' read path. This is the one place it is built on the
 	// POOLED handles, and it is safe because no transaction is open yet: the
@@ -1180,6 +1181,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if err := eoValidationError(eoApplyValues(fresh, req.Values)); err != nil {
 			return err
 		}
+		eoSyncAssignee(t.Key, before, fresh)
 		// The capability hooks' read path, built on the TRANSACTION's handles
 		// for the same reason the dependency loader below is: a pooled read
 		// taken here would take a second connection while this transaction
