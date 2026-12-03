@@ -82,7 +82,8 @@ func eoEnsureSpawnMapKey(tx *gorm.DB, spec eoSpawnSpec, key, value string) error
 			check.fieldMap[k] = s
 		}
 		if err := eoCheckSpawnFieldMap(tx, check); err != nil {
-			return err
+			log.Printf("EO pilot: WARNING: the %q action was left as it is, because adding %q fails its check on this database: %v", spec.name, key, err)
+			continue
 		}
 		blob, err := json.Marshal(cfg)
 		if err != nil {
@@ -137,15 +138,17 @@ func eoScheduleDueDates(tx *gorm.DB) (bool, error) {
 			}
 			continue
 		}
-		if t.ParentTypeID == nil {
-			return false, fmt.Errorf("record type %q has no parent type to copy due_date from", key)
-		}
-		base, err := eoPlanSourceDef(tx, "due_date", *t.ParentTypeID)
-		if err != nil {
-			return false, err
+		var base models.EOFieldDef
+		if t.ParentTypeID != nil {
+			b, err := eoPlanSourceDef(tx, "due_date", *t.ParentTypeID)
+			if err != nil {
+				return false, err
+			}
+			base = b
 		}
 		if base.ID == uuid.Nil {
-			return false, fmt.Errorf("the parent of %s defines no due_date", key)
+			base = models.EOFieldDef{Label: "Due date", LabelAr: "تاريخ الاستحقاق", Kind: models.EOKindDate}
+			log.Printf("EO pilot: neither %s nor its parent type defines due_date; creating it", key)
 		}
 		def := models.EOFieldDef{
 			RecordTypeID:   t.ID,
