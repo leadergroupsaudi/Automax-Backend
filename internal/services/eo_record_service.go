@@ -329,8 +329,29 @@ func (d *eoRecordDeps) Children(ctx context.Context, parentID uuid.UUID, recordT
 	if t == nil {
 		return nil, fmt.Errorf("no record type with key %q", recordTypeKey)
 	}
-	return d.records.Children(ctx, parentID, &t.ID)
+	var out []models.EORecord
+	frontier := []uuid.UUID{parentID}
+	for depth := 0; depth < eoChildSearchDepth && len(frontier) > 0; depth++ {
+		var next []uuid.UUID
+		for _, id := range frontier {
+			kids, err := d.records.Children(ctx, id, nil)
+			if err != nil {
+				return nil, err
+			}
+			for _, k := range kids {
+				if k.RecordTypeID == t.ID {
+					out = append(out, k)
+					continue
+				}
+				next = append(next, k.ID)
+			}
+		}
+		frontier = next
+	}
+	return out, nil
 }
+
+const eoChildSearchDepth = 3
 
 // Ancestor returns the NEAREST ancestor of the named type, walking
 // parent_record_id upwards. parent_record_id carries no record type, so the
@@ -894,7 +915,6 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	}
 	fieldErrs = eoMergeFieldErrors(fieldErrs, eoUnknownFieldErrors(fields, req.Values))
 	fieldErrs = eoMergeFieldErrors(fieldErrs, eoStampedFieldErrors(fields, eoFlattenStored(rec), req.Values))
-	fieldErrs = eoMergeFieldErrors(fieldErrs, eoNotOnCreateErrors(t.Key, fields, req.Values))
 	if err := eoValidationError(fieldErrs); err != nil {
 		return nil, err
 	}
@@ -902,6 +922,15 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 		return nil, err
 	}
 	eoSyncAssignee(t.Key, nil, rec)
+	eoStampStateCompletion(t.Key, initial.Code, fields, rec)
+	eoSchedulePlanDue(t.Key, rec)
+	planErrs, err := eoPlanEndErrors(ctx, s.deps, t.Key, rec)
+	if err != nil {
+		return nil, fmt.Errorf("create eo record: %w", err)
+	}
+	if err := eoValidationError(planErrs); err != nil {
+		return nil, err
+	}
 	// The capabilities' save-time checks, over the record as it will be saved.
 	// The capabilities' read path. This is the one place it is built on the
 	// POOLED handles, and it is safe because no transaction is open yet: the
@@ -1028,6 +1057,10 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create eo record %q: %w", rec.Reference, err)
+	}
+	eoRefreshAncestorRollups(ctx, s.records, rec)
+	if eoScheduledTypes[t.Key] {
+		eoRefreshSchedule(ctx, s.records, rec)
 	}
 	if s.notices != nil {
 		s.notices.Notify(ctx, t.Key, nil, rec, actor)
@@ -1183,6 +1216,14 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 			return err
 		}
 		eoSyncAssignee(t.Key, before, fresh)
+		eoSchedulePlanDue(t.Key, fresh)
+		planErrs, err := eoPlanEndErrors(ctx, &eoRecordDeps{records: r, types: rt}, t.Key, fresh)
+		if err != nil {
+			return err
+		}
+		if err := eoValidationError(planErrs); err != nil {
+			return err
+		}
 		// The capability hooks' read path, built on the TRANSACTION's handles
 		// for the same reason the dependency loader below is: a pooled read
 		// taken here would take a second connection while this transaction
@@ -1245,6 +1286,10 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 			return nil, err
 		}
 		return nil, fmt.Errorf("update eo record %s: %w", id, err)
+	}
+	eoRefreshAncestorRollups(ctx, s.records, updated)
+	if eoScheduledTypes[t.Key] {
+		eoRefreshSchedule(ctx, s.records, updated)
 	}
 	if s.notices != nil {
 		s.notices.Notify(ctx, t.Key, stored, updated, actor)

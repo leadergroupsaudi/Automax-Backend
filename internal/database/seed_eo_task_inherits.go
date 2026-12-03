@@ -12,9 +12,9 @@ import (
 
 const eoTaskInheritsDirectiveStepKey = "task_inherits_directive_fields"
 
-var eoTaskInheritedFromBase = []string{"priority", "sensitivity", "due_date"}
+var eoTaskInheritedFromBase = []string{"priority", "sensitivity"}
 
-var eoTaskSpawnKeysDroppedByInheritance = []string{"priority", "sensitivity", "due_date", eoDirectiveSourceFormula}
+var eoTaskSpawnKeysDroppedByInheritance = []string{"priority", "sensitivity", eoDirectiveSourceFormula}
 
 func eoTaskInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 	var task, dir models.EORecordType
@@ -102,7 +102,6 @@ func eoTaskInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 		UPDATE eo_records p
 		SET priority = d.priority,
 		    sensitivity = d.sensitivity,
-		    due_date = d.due_date,
 		    "values" = CASE WHEN d."values" -> CAST(? AS text) IS NOT NULL
 		                    THEN jsonb_set(COALESCE(p."values", '{}'::jsonb), ARRAY[CAST(? AS text)], d."values" -> CAST(? AS text))
 		                    ELSE p."values" END
@@ -112,6 +111,6 @@ func eoTaskInheritsDirectiveFields(tx *gorm.DB) (bool, error) {
 	if res.Error != nil {
 		return false, fmt.Errorf("copy directive details onto existing tasks: %w", res.Error)
 	}
-	log.Printf("EO pilot: %s now takes priority, classification, due date and directive source from its directive (%d existing task(s) updated)", eoTaskTypeKey, res.RowsAffected)
+	log.Printf("EO pilot: %s now takes priority, classification and directive source from its directive (%d existing task(s) updated)", eoTaskTypeKey, res.RowsAffected)
 	return true, nil
 }
