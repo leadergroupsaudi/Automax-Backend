@@ -29,7 +29,27 @@ func eoAssignmentCompletionFromTasks(tx *gorm.DB) (bool, error) {
 		return false, fmt.Errorf("read %s.%s: %w", eoAssignmentTypeKey, eoCompletionRateKey, err)
 	}
 	if own.ID == uuid.Nil {
-		return false, fmt.Errorf("%s has no %q field to derive", eoAssignmentTypeKey, eoCompletionRateKey)
+		var model models.EOFieldDef
+		if err := tx.Where("record_type_id = ? AND key = ?", task.ID, eoCompletionRateKey).Limit(1).Find(&model).Error; err != nil {
+			return false, fmt.Errorf("read %s.%s: %w", eoTaskTypeKey, eoCompletionRateKey, err)
+		}
+		own = models.EOFieldDef{
+			RecordTypeID: asg.ID,
+			Key:          eoCompletionRateKey,
+			Label:        "Completion rate",
+			LabelAr:      "نسبة الإنجاز",
+			Kind:         models.EOKindPercent,
+			Provenance:   models.EOProvenanceDerived,
+			RequiredMode: models.EORequiredNever,
+		}
+		if model.ID != uuid.Nil {
+			own.Label, own.LabelAr, own.Kind, own.Config, own.SortOrder, own.ArUntranslated =
+				model.Label, model.LabelAr, model.Kind, model.Config, model.SortOrder, model.ArUntranslated
+		}
+		if err := tx.Create(&own).Error; err != nil {
+			return false, fmt.Errorf("create %s.%s: %w", eoAssignmentTypeKey, eoCompletionRateKey, err)
+		}
+		log.Printf("EO pilot: %s had no %q field; created it as the average of its tasks", eoAssignmentTypeKey, eoCompletionRateKey)
 	}
 	if err := tx.Model(&models.EOFieldDef{}).Where("id = ?", own.ID).Updates(map[string]any{
 		"provenance":    models.EOProvenanceDerived,
