@@ -204,7 +204,7 @@ func (h *EORecordHandler) buildTracker(ctx context.Context, root *models.EORecor
 	}
 	for i := range records {
 		r := &records[i]
-		if lk.typeKey[r.RecordTypeID] != eoTrackerTaskType || r.ID == root.ID {
+		if lk.typeKey[r.RecordTypeID] != eoTrackerTaskType {
 			continue
 		}
 		it := lk.item(r, values[r.ID])
