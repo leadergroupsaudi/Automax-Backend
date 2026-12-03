@@ -141,7 +141,7 @@ func (c *eoPlanAlignmentCapability) Validate(ctx context.Context, read EOCapabil
 		planStart, planEnd = eoParseDay(pv[conf.PlanStartKey]), eoParseDay(pv[conf.PlanEndKey])
 	}
 
-	if due != nil && !(assignmentDue != nil && due.Equal(*assignmentDue)) {
+	if due != nil {
 		switch {
 		case assignmentDue != nil && due.After(*assignmentDue):
 			errs["due_date"] = i18n.Tf(ctx, "eo_task_due_after_assignment", eoDay(assignmentDue))

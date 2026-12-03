@@ -474,6 +474,8 @@ var eoPilotSteps = []eoPilotStep{
 	{key: eoTaskInheritsDirectiveStepKey, run: eoTaskInheritsDirectiveFields},
 	{key: eoTaskCompletionFromStateStepKey, run: eoTaskCompletionFromState},
 	{key: eoAssignmentCompletionFromTasksStepKey, run: eoAssignmentCompletionFromTasks},
+	{key: eoTaskDueDateEnteredStepKey, run: eoTaskDueDateEntered},
+	{key: eoScheduleDueDatesStepKey, run: eoScheduleDueDates},
 	// Client's 2026-11-27 Arabic sign-off. CONVERGENT, and placed LAST so it
 	// reads the catalogue as every step above has shaped it: overwrites
 	// label_ar only where it still equals the English placeholder, so a
@@ -2211,8 +2213,8 @@ type eoEngineKeyDecision struct {
 // `sender_deadline` included, so that the inventory is in one place.
 var eoEngineKeyDecisions = []eoEngineKeyDecision{
 	{eoAssignmentTypeKey, "due_date", "due_date", true, "Inherited",
-		"services.RecomputeDerived reads ancestor_eo_directive_due_date; the value is stored on the record",
-		models.EORequiredNever, models.EOProvenanceDerived,
+		"services.eoRefreshSchedule writes it: the end of its from_stage, else the directive's due date",
+		models.EORequiredNever, models.EOProvenanceAuto,
 		"Client ruling: an Assignment carries its directive's due date, locked; the clock that escalates it is the Directive's. Derived by eoAssignmentInheritsDirectiveFields."},
 	{eoAssignmentTypeKey, "priority", "priority", true, "Inherited",
 		"services.RecomputeDerived reads ancestor_eo_directive_priority; the value is stored on the record",
@@ -2247,8 +2249,8 @@ var eoEngineKeyDecisions = []eoEngineKeyDecision{
 		models.EORequiredNever, models.EOProvenanceDerived,
 		"Client ruling: an Execution Plan shows its directive's details and they are locked. The plan's own field is derived from the parent Directive by eoPlanInheritsDirectiveFields; only the subjects are the plan's own."},
 	{eoExecutionPlanTypeKey, "due_date", "due_date", true, "Inherited",
-		"services.RecomputeDerived reads ancestor_eo_directive_due_date; services.eoRecordColumnWriters writes the column",
-		models.EORequiredNever, models.EOProvenanceDerived,
+		"services.eoSchedulePlanDue writes plan_end into the column on every save",
+		models.EORequiredNever, models.EOProvenanceAuto,
 		"Client ruling: an Execution Plan shows its directive's details and they are locked. The plan's own field is derived from the parent Directive by eoPlanInheritsDirectiveFields; only the subjects are the plan's own."},
 	{eoIncomingTypeKey, "sender_deadline", "due_date", true, "Yes",
 		"the clerk types it; services.eoRecordColumnWriters writes rec.DueDate",
@@ -2281,9 +2283,9 @@ var eoEngineKeyDecisions = []eoEngineKeyDecision{
 		"The matrix marks it Yes — \"Hangs off anything, including across subsystems\" — and the key is the parent_record_id COLUMN, whose base definition is provenance `auto` because the client chooses the parent on the create REQUEST, not as a value. services.ValidateRecordValues EXEMPTS auto fields from requiredness entirely (it rejects a submitted value and moves on before the required check), so `always` here would be configuration that looks like enforcement and can never refuse anything — this programme's signature defect. It is seeded `never` and the requirement is recorded here instead. WHAT DOES ENFORCE IT: the four parent-derived types and the stage type cannot be created without a parent at all, because services.RenderReference refuses a parent-derived pattern with no parent reference (TestEoPilotReferencePatternsRenderAndRefuse pins this). Task takes its OWN sequence, so that refusal does not apply to it: nothing today stops a parentless Task. CLOSING IT NEEDS A CREATE-PATH RULE, AND A LINK TYPE CANNOT DO IT: EOLinkType.Cardinality is an UPPER bound (services.ValidateLink reads it as \"at most one outgoing link of this type\"), and ValidateLink is only reached when a parent was supplied at all — eoRecordService.applyLinkRules returns early on a nil parent. So Task A4 should seed Task's polymorphic link type and leave this item OPEN; the work is a rule in the create path, and whoever writes it owns the Task question, whose parent may be of any type in any subsystem."},
 
 	{eoTaskTypeKey, "due_date", "due_date", true, "Yes",
-		"services.RecomputeDerived reads ancestor_eo_directive_due_date; the value is stored on the record",
-		models.EORequiredNever, models.EOProvenanceDerived,
-		"Client ruling: a Task carries its directive's details, locked, as the Assignment does, except its owning body. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
+		"the clerk types it; services.eoRecordColumnWriters writes rec.DueDate",
+		models.EORequiredAlways, models.EOProvenanceUser,
+		"\"The clock that drives reminders and escalation\" (matrix:526). An ordinary narrowing of the inherited column to `always`: the clock really does watch a Task, so the inherited Conditional holds unconditionally here. Client ruling: only the Task has its own entered due date; everything above it flows down from the plan."},
 	{eoAssignmentTypeKey, "completion_rate", "completion_rate", false, "Yes",
 		"services.RecomputeDerived reads children_eo_task_avg_completion_rate; eoRefreshAncestorRollups recalculates it when a task changes",
 		models.EORequiredNever, models.EOProvenanceDerived,
@@ -2295,15 +2297,15 @@ var eoEngineKeyDecisions = []eoEngineKeyDecision{
 	{eoTaskTypeKey, "priority", "priority", true, "Inherited",
 		"services.RecomputeDerived reads ancestor_eo_directive_priority; the value is stored on the record",
 		models.EORequiredNever, models.EOProvenanceDerived,
-		"Client ruling: a Task carries its directive's details, locked, except its owning body. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
+		"Client ruling: a Task carries its directive's details, locked, except its owning body and its own entered due date. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
 	{eoTaskTypeKey, "classification", "sensitivity", true, "Inherited",
 		"services.RecomputeDerived reads ancestor_eo_directive_sensitivity; the value is stored on the record",
 		models.EORequiredNever, models.EOProvenanceDerived,
-		"Client ruling: a Task carries its directive's details, locked, except its owning body. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
+		"Client ruling: a Task carries its directive's details, locked, except its owning body and its own entered due date. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
 	{eoTaskTypeKey, "directive_origin", "directive_origin", false, "Inherited",
 		"services.RecomputeDerived reads ancestor_eo_directive_directive_origin; the value is stored on the record",
 		models.EORequiredNever, models.EOProvenanceDerived,
-		"Client ruling: a Task carries its directive's details, locked, except its owning body. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
+		"Client ruling: a Task carries its directive's details, locked, except its owning body and its own entered due date. Derived from the Directive above it by eoTaskInheritsDirectiveFields."},
 
 	{eoTaskTypeKey, "owner_department", "owning_body_id", true, "Yes",
 		"the clerk types it; services.eoRecordColumnWriters writes rec.OwningBodyID",
@@ -2876,8 +2878,8 @@ func eoChildConditionalDecisions() []eoConditionalDecision {
 			"The reply's date is `sent_on`, Required Yes, and it is measured against the PARENT letter's deadline (\"two days inside the Ministry's deadline\"). A due date of its own would be a second deadline beside the one the letter already carries."},
 		{eoTaskTypeKey, "due_date",
 			"Required on any type the clock watches.",
-			models.EORequiredNever,
-			"Client ruling: the Task's due date is its directive's, derived and locked (eoTaskInheritsDirectiveFields), so nobody types it and a requiredness on it could never refuse anything. The clock still watches the Task through that inherited date."},
+			models.EORequiredAlways,
+			"The clock watches a Task explicitly: the matrix's own table marks `due_date` Required Yes and calls it \"the clock that drives reminders and escalation\". The inherited condition therefore holds unconditionally for this type, and the narrowing says so."},
 
 		// ── the sub types' own Conditional cells, all five `never` ───────
 		{eoExecutionPlanTypeKey, "supersedes",

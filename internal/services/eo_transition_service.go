@@ -541,6 +541,9 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 	// logged rather than returned: the state change is durable and a
 	// notification that did not go out must not undo it.
 	eoRefreshAncestorRollups(ctx, s.records, updated)
+	if eoScheduledTypes[recType.Key] {
+		eoRefreshSchedule(ctx, s.records, updated)
+	}
 	if s.actions != nil {
 		if err := s.actions.ExecuteActions(ctx, updated, transition, actor); err != nil {
 			log.Printf("eo: record %s: actions of transition %q failed after commit: %v", updated.Reference, transition.Code, err)

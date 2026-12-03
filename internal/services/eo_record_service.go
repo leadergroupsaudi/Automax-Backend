@@ -923,6 +923,14 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	}
 	eoSyncAssignee(t.Key, nil, rec)
 	eoStampStateCompletion(t.Key, initial.Code, fields, rec)
+	eoSchedulePlanDue(t.Key, rec)
+	planErrs, err := eoPlanEndErrors(ctx, s.deps, t.Key, rec)
+	if err != nil {
+		return nil, fmt.Errorf("create eo record: %w", err)
+	}
+	if err := eoValidationError(planErrs); err != nil {
+		return nil, err
+	}
 	// The capabilities' save-time checks, over the record as it will be saved.
 	// The capabilities' read path. This is the one place it is built on the
 	// POOLED handles, and it is safe because no transaction is open yet: the
@@ -1051,6 +1059,9 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 		return nil, fmt.Errorf("create eo record %q: %w", rec.Reference, err)
 	}
 	eoRefreshAncestorRollups(ctx, s.records, rec)
+	if eoScheduledTypes[t.Key] {
+		eoRefreshSchedule(ctx, s.records, rec)
+	}
 	if s.notices != nil {
 		s.notices.Notify(ctx, t.Key, nil, rec, actor)
 	}
@@ -1205,6 +1216,14 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 			return err
 		}
 		eoSyncAssignee(t.Key, before, fresh)
+		eoSchedulePlanDue(t.Key, fresh)
+		planErrs, err := eoPlanEndErrors(ctx, &eoRecordDeps{records: r, types: rt}, t.Key, fresh)
+		if err != nil {
+			return err
+		}
+		if err := eoValidationError(planErrs); err != nil {
+			return err
+		}
 		// The capability hooks' read path, built on the TRANSACTION's handles
 		// for the same reason the dependency loader below is: a pooled read
 		// taken here would take a second connection while this transaction
@@ -1269,6 +1288,9 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		return nil, fmt.Errorf("update eo record %s: %w", id, err)
 	}
 	eoRefreshAncestorRollups(ctx, s.records, updated)
+	if eoScheduledTypes[t.Key] {
+		eoRefreshSchedule(ctx, s.records, updated)
+	}
 	if s.notices != nil {
 		s.notices.Notify(ctx, t.Key, stored, updated, actor)
 	}
