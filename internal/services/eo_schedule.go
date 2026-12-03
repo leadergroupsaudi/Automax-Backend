@@ -87,7 +87,7 @@ func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepositor
 		stageEnd := map[uuid.UUID]*time.Time{}
 		for _, plan := range byType[ids[eoSchedulePlanKey]] {
 			pv := eoDecodeValues(plan.Values)
-			if err := eoScheduleSetDue(ctx, r, plan, eoParseDay(pv["plan_end"])); err != nil {
+			if err := eoScheduleSetDue(ctx, r, rec, plan, eoParseDay(pv["plan_end"])); err != nil {
 				return err
 			}
 			stages, err := r.Children(ctx, plan.ID, ptrUUID(ids[eoScheduleStageKey]))
@@ -105,7 +105,7 @@ func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepositor
 					cursor = &e
 				}
 				stageEnd[stages[i].ID] = end
-				if err := eoScheduleSetDue(ctx, r, stages[i], end); err != nil {
+				if err := eoScheduleSetDue(ctx, r, rec, stages[i], end); err != nil {
 					return err
 				}
 			}
@@ -118,7 +118,7 @@ func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepositor
 					due = end
 				}
 			}
-			if err := eoScheduleSetDue(ctx, r, asg, due); err != nil {
+			if err := eoScheduleSetDue(ctx, r, rec, asg, due); err != nil {
 				return err
 			}
 		}
@@ -170,7 +170,10 @@ func eoScheduleDescendants(ctx context.Context, r repository.EORecordRepository,
 	return out, nil
 }
 
-func eoScheduleSetDue(ctx context.Context, r repository.EORecordRepository, rec models.EORecord, due *time.Time) error {
+func eoScheduleSetDue(ctx context.Context, r repository.EORecordRepository, target *models.EORecord, rec models.EORecord, due *time.Time) error {
+	if target != nil && target.ID == rec.ID {
+		target.DueDate = due
+	}
 	if eoSameDay(rec.DueDate, due) {
 		return nil
 	}
