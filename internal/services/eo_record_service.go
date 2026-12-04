@@ -1266,6 +1266,10 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if err != nil {
 			return fmt.Errorf("encode new values: %w", err)
 		}
+		commentKind := ""
+		if _, changed := newValues["change_reason"]; changed {
+			commentKind = models.EOCommentKindChangeReason
+		}
 		return r.CreateHistory(ctx, &models.EORecordHistory{
 			RecordID:      fresh.ID,
 			RecordTypeID:  fresh.RecordTypeID,
@@ -1273,6 +1277,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 			Comment:       fresh.ChangeReason,
 			OldValues:     oldJSON,
 			NewValues:     newJSON,
+			CommentKind:   commentKind,
 		})
 	})
 	if err != nil {

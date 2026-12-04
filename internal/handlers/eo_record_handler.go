@@ -136,6 +136,9 @@ func (h *EORecordHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddle
 	// record-level gate: these two codes are TYPE-scoped and say nothing
 	// about THIS record.
 	r.Get("/:id/history", perm("eo:view"), typePerm(view), h.History)
+	r.Get("/:id/revisions", perm("eo:view"), typePerm(view), h.Revisions)
+	r.Get("/:id/comments", perm("eo:view"), typePerm(view), h.Comments)
+	r.Post("/:id/comments", perm("eo:update"), typePerm(update), h.AddComment)
 	r.Post("/:id/links", perm("eo:update"), typePerm(update), h.CreateLink)
 }
 

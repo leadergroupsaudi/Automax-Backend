@@ -101,6 +101,10 @@ type EORecordRepository interface {
 	// disclose every state change, actor and timestamp of a record §7.11
 	// conceals — and the record's existence with it.
 	History(ctx context.Context, recordID, recordTypeID uuid.UUID, page, limit int) ([]models.EORecordHistoryEntry, int64, error)
+	Revisions(ctx context.Context, recordID, recordTypeID uuid.UUID, fields []models.EOFieldDef, page, limit int) ([]models.EORecordRevision, int64, error)
+	Comments(ctx context.Context, recordID, recordTypeID uuid.UUID) ([]models.EORecordCommentEntry, error)
+	CreateComment(ctx context.Context, c *models.EORecordComment) error
+	HistoryBelongsTo(ctx context.Context, historyID, recordID, recordTypeID uuid.UUID) (bool, error)
 	// EnteredStateIDs is every state the record has ever entered, from
 	// eo_record_history. It is not the current state: is_locked_after asks
 	// whether a record has ever been in a state, and EO workflows have return
@@ -304,7 +308,18 @@ func (r *eoRecordRepository) CreateHistory(ctx context.Context, entry *models.EO
 	if err := r.db.WithContext(ctx).Create(entry).Error; err != nil {
 		return fmt.Errorf("create eo record history for %s: %w", entry.RecordID, err)
 	}
-	return nil
+	if entry.CommentKind == "" || strings.TrimSpace(entry.Comment) == "" {
+		return nil
+	}
+	historyID := entry.ID
+	return r.CreateComment(ctx, &models.EORecordComment{
+		RecordID:     entry.RecordID,
+		RecordTypeID: entry.RecordTypeID,
+		HistoryID:    &historyID,
+		Kind:         entry.CommentKind,
+		Body:         strings.TrimSpace(entry.Comment),
+		AuthorID:     entry.PerformedByID,
+	})
 }
 
 // eoHistoryOrder is the audit trail's TOTAL order.

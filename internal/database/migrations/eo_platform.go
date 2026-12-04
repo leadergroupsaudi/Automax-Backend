@@ -232,6 +232,33 @@ func MigrateEOPlatform(db *gorm.DB) error {
 		return err
 	}
 
+	commentsSQL := `
+	CREATE TABLE IF NOT EXISTS eo_record_comments (
+		id             UUID NOT NULL,
+		record_id      UUID NOT NULL,
+		record_type_id UUID NOT NULL,
+		history_id     UUID,
+		kind           VARCHAR(30) NOT NULL DEFAULT 'comment',
+		body           TEXT NOT NULL,
+		author_id      UUID,
+		created_at     TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+		updated_at     TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+		deleted_at     TIMESTAMP WITH TIME ZONE,
+		CONSTRAINT pk_eo_record_comments PRIMARY KEY (id),
+		CONSTRAINT fk_eo_record_comments_record FOREIGN KEY (record_id, record_type_id)
+			REFERENCES eo_records (id, record_type_id) ON DELETE RESTRICT,
+		CONSTRAINT fk_eo_record_comments_history FOREIGN KEY (history_id)
+			REFERENCES eo_record_history (id) ON DELETE SET NULL
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_eo_record_comments_record ON eo_record_comments (record_id, created_at);
+	CREATE INDEX IF NOT EXISTS idx_eo_record_comments_history ON eo_record_comments (history_id);
+	CREATE INDEX IF NOT EXISTS idx_eo_record_comments_deleted_at ON eo_record_comments (deleted_at);
+	`
+	if err := db.Exec(commentsSQL).Error; err != nil {
+		return fmt.Errorf("eo platform: create eo_record_comments: %w", err)
+	}
+
 	// One row per numbering scope (see services.EOSequenceScope). The counter
 	// only ever moves forward and is never derived from eo_records, so
 	// soft-deleting a record can never free its number for reuse.

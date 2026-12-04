@@ -493,6 +493,7 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 			Comment:       strings.TrimSpace(input.Comment),
 			OldValues:     oldJSON,
 			NewValues:     newJSON,
+			CommentKind:   models.EOCommentKindTransition,
 		}); err != nil {
 			return err
 		}
