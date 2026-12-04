@@ -211,3 +211,7 @@ func eoTrackerFloat(v any) (float64, bool) {
 }
 
 func ptrUUID(id uuid.UUID) *uuid.UUID { return &id }
+
+func EOEffectiveFieldsOf(ctx context.Context, types repository.EORecordTypeRepository, t *models.EORecordType) ([]models.EOFieldDef, error) {
+	return eoEffectiveFields(ctx, types, t)
+}

@@ -1253,6 +1253,11 @@ var messages = map[string][2]string{
 
 	"eo_tracker_loaded":               {"Execution tracker retrieved", "تم جلب متتبع التنفيذ"},
 	"eo_names_loaded":                 {"Names retrieved", "تم جلب الأسماء"},
+	"eo_comments_loaded":              {"Comments retrieved", "تم جلب التعليقات"},
+	"eo_comment_created":              {"Comment added", "تمت إضافة التعليق"},
+	"eo_comment_body_required":        {"Comment text is required", "نص التعليق مطلوب"},
+	"eo_comment_too_long":             {"Comment is too long (maximum 5000 characters)", "التعليق طويل جداً (الحد الأقصى 5000 حرف)"},
+	"eo_comment_revision_unknown":     {"This revision does not belong to the record", "هذه المراجعة لا تخص هذا السجل"},
 	"eo_task_plan_not_approved":       {"The execution plan %s is not approved yet. Tasks can be added once it is approved.", "خطة التنفيذ %s لم تعتمد بعد. يمكن إضافة المهام بعد اعتمادها."},
 	"eo_task_due_after_assignment":    {"The due date must not be later than the assignment's due date (%s).", "يجب ألا يتجاوز تاريخ الاستحقاق تاريخ استحقاق التكليف (%s)."},
 	"eo_task_outside_plan":            {"The date must fall within the approved plan (%s to %s).", "يجب أن يقع التاريخ ضمن الخطة المعتمدة (من %s إلى %s)."},

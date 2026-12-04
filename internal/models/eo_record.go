@@ -196,6 +196,8 @@ type EORecordHistory struct {
 	IsSystemAction bool           `gorm:"not null;default:false" json:"is_system_action"`
 
 	CreatedAt time.Time `json:"created_at"`
+
+	CommentKind string `gorm:"-" json:"-"`
 }
 
 func (EORecordHistory) TableName() string { return "eo_record_history" }

@@ -8,6 +8,7 @@ import (
 
 type Config struct {
 	Env                         string // env: APP_ENV ("development" | "staging" | "production"). Default: "production".
+	APIDocsEnabled              bool
 	Server                      ServerConfig
 	Database                    DatabaseConfig
 	Redis                       RedisConfig
@@ -435,6 +436,7 @@ func Load() *Config {
 	eoTimerSeconds, eoTimerUnparsed := eoTimerIntervalFromEnv()
 	return &Config{
 		Env: getEnv("APP_ENV", "production"),
+		APIDocsEnabled: getEnvAsBool("API_DOCS_ENABLED", getEnv("APP_ENV", "production") != "production"),
 		Server: ServerConfig{
 			Port:         getEnv("SERVER_PORT", "8080"),
 			Host:         getEnv("SERVER_HOST", "0.0.0.0"),

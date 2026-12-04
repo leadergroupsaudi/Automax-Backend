@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/automax/backend/internal/apidocs"
 	"github.com/automax/backend/internal/config"
 	"github.com/automax/backend/internal/database"
 	"github.com/automax/backend/internal/handlers"
@@ -659,6 +660,10 @@ func main() {
 	app.Use(middleware.ValidationMiddleware())
 
 	// Public SSO routes (no auth required — browser redirect landing points)
+	if cfg.APIDocsEnabled {
+		apidocs.RegisterRoutes(app)
+		log.Println("API docs: EO Swagger UI at /api/docs/eo (API_DOCS_ENABLED=false to turn off)")
+	}
 	app.Get("/.well-known/jwks.json", jwksHandler.GetJWKS)
 	app.Get("/sso/callback", ssoHandler.Callback)
 

@@ -1,0 +1,1357 @@
+openapi: 3.0.3
+info:
+  title: AutoMax EO (Executive Office) API
+  version: "1.0"
+  description: |
+    Every endpoint of the Executive Office (EO) platform, for UI developers.
+
+    **Base URL:** `/api/v1`. All endpoints need a logged-in user (`Authorization: Bearer <token>`)
+    and the `eo_platform` licence feature.
+
+    **Permissions.** Each operation lists what it needs under `x-permissions`:
+    - a module permission such as `eo:view`, `eo:create`, `eo:update`, `eo:transition`, `eo:types:manage`;
+    - and, for record routes, a per-type permission `eo:<type_key>:view|create|update`
+      (for example `eo:eo_directive:view`). Without it the API answers 403.
+    Records the user may not see (classification, owning body) answer **404**, exactly like a record that does not exist.
+
+    **Record values.** A record has fixed columns (`subject_ar`, `priority`, `due_date` …) and a `values`
+    object holding every type-specific field. On create and update, send **every field under `values`**,
+    columns included; on read, use the column for column-backed keys and `values` for the rest.
+    Empty values are sent as `""`, not omitted and not `null`.
+
+    **Field provenance.** `user` fields are typed by the user. `auto`, `derived` and `system` fields are
+    set by the engine and are refused if sent ("… is set by the system and cannot be written").
+
+    **Response envelope.** Success: `{ "success": true, "message": "...", "data": ... }`.
+    Paginated lists: `{ "success": true, "data": [...], "page", "limit", "total_items", "total_pages" }`.
+    Errors: `{ "success": false, "error": "..." }`; field validation errors (400):
+    `{ "success": false, "error": "summary", "errors": { "<field_key>": "message" } }`.
+    Messages follow the `Accept-Language` header (`en` or `ar`).
+
+    **Paging.** `page` starts at 1; `limit` defaults to 20, maximum 100.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Records
+    description: Create, read, update and list EO records.
+  - name: Workflow
+    description: Workflow steps (transitions) on a record.
+  - name: Hierarchy & tracker
+    description: Children, tree and the execution tracker.
+  - name: Revisions & comments
+    description: Audit trail, numbered revisions and comments.
+  - name: Files
+    description: Attachments stored in Documenta.
+  - name: Lookups
+    description: Names, user/department directory and workflow states for EO screens.
+  - name: Type designer
+    description: Record types, field definitions and link types (admin).
+  - name: Sign-off
+    description: Client sign-off markers (admin).
+
+paths:
+  /eo-records:
+    get:
+      tags: [Records]
+      summary: List records (register)
+      description: Newest first by default. Only records the caller may see are returned.
+      x-permissions: ["eo:view"]
+      parameters:
+        - $ref: "#/components/parameters/Search"
+        - { name: record_type_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true, description: Filter by record type id (repeat for several). }
+        - { name: state_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: owning_body_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: assigned_user_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: parent_record_id, in: query, schema: { type: string, format: uuid } }
+        - { name: priority, in: query, schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: sensitivity, in: query, schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: source, in: query, schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - $ref: "#/components/parameters/SortBy"
+        - $ref: "#/components/parameters/SortDir"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/RecordPage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Records]
+      summary: Create a record
+      description: |
+        Starts the record in its workflow's initial state and gives it a reference number.
+        To create a child (plan, assignment, task …) pass `parent_record_id`; fields the child inherits
+        from its parent are filled by the engine and must not be sent.
+      x-permissions: ["eo:create", "eo:<type_key>:create (type from record_type_id)"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordCreateRequest" }
+            example:
+              record_type_id: 3f1c2b6e-0000-0000-0000-000000000001
+              parent_record_id: null
+              values: { subject_ar: "توجيه", subject_en: "Directive", priority: normal, sensitivity: internal, owning_body_id: 195a20b1-5df9-4d99-9758-d2c60d99c3bd, due_date: "2026-12-31T00:00:00Z" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/RecordEnvelope" } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /eo-records/my-assigned:
+    get:
+      tags: [Records]
+      summary: Records assigned to me
+      description: Same as the register, limited to records whose assigned user is the caller.
+      x-permissions: ["eo:view"]
+      parameters:
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/SortBy"
+        - $ref: "#/components/parameters/SortDir"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/RecordPage" }
+
+  /eo-records/search:
+    post:
+      tags: [Records]
+      summary: Search records (advanced filters in the body)
+      description: The only list route that takes a body. Adds filters on type-specific `values` and date ranges.
+      x-permissions: ["eo:view"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordSearchRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/RecordPage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /eo-records/{id}:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Records]
+      summary: Get one record
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RecordEnvelope" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Records]
+      summary: Update a record
+      description: |
+        Send `record_type_id` (must match the stored record) and the full set of writable `values`.
+        Engine-owned keys (`reference`, `state_id`, `created_by_id`, timestamps) and auto/derived fields are refused.
+        A change to `change_reason` is also saved as a `change_reason` comment linked to this revision.
+      x-permissions: ["eo:update", "eo:<type_key>:update"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordUpdateRequest" }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/RecordEnvelope" } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /eo-records/{id}/transitions:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Workflow]
+      summary: Steps available from the record's current state
+      description: |
+        Each transition carries its `requirements` (comment, attachment …) and `field_changes` (fields the step
+        asks for). A step blocked by open child records has `blocked: true` and `blocking_references`.
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Transition" } }
+
+  /eo-records/{id}/transition:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    post:
+      tags: [Workflow]
+      summary: Run a workflow step
+      description: |
+        Moves the record to the step's target state. `values` may only contain the step's declared `field_changes`.
+        Approval/verification stamps (approved_by, approval_date, verified_by, verified_on) are filled in automatically.
+        A non-empty `comment` is also saved as a `transition` comment linked to the new revision.
+      x-permissions: ["eo:transition", "eo:<type_key>:update"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransitionRequest" }
+      responses:
+        "200": { description: The record after the step, content: { application/json: { schema: { $ref: "#/components/schemas/RecordEnvelope" } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { description: Not allowed for this user's role, or blocked by open children, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: The step is no longer available from the record's current state, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } } } }
+
+  /eo-records/{id}/links:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    post:
+      tags: [Records]
+      summary: Link this record to another
+      x-permissions: ["eo:update", "eo:<type_key>:update"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to_record_id, link_type_key]
+              properties:
+                to_record_id: { type: string, format: uuid }
+                link_type_key: { type: string, example: eo_task_parent }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/RecordLink" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /eo-records/{id}/children:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Hierarchy & tracker]
+      summary: Direct children of a record
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      parameters:
+        - { name: record_type_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/RecordPage" }
+
+  /eo-records/{id}/tree:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Hierarchy & tracker]
+      summary: The record and everything under it, as a tree
+      description: Used by the Hierarchy tab. At most 500 nodes; `truncated` says when the tree was cut.
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      parameters:
+        - { name: depth, in: query, schema: { type: integer, minimum: 1, maximum: 10, default: 6 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/RecordTree" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /eo-records/{id}/tracker:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Hierarchy & tracker]
+      summary: Execution tracker of one record
+      description: |
+        Plan, stages with their assignments, assignments without a stage, direct tasks and counts.
+        Items here have no `status`; derive it from `closed_at`, `overdue` and the state type
+        (done / overdue / not_started (initial state) / in_progress). On a Task the task itself is listed in `direct_tasks`.
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ExecutionTracker" } } } ] } } } }
+
+  /eo-records/tracker:
+    get:
+      tags: [Hierarchy & tracker]
+      summary: Executive Tracker (all assignments and tasks)
+      description: Sorted by due date, earliest first. Rows carry a computed `status`.
+      x-permissions: ["eo:view"]
+      parameters:
+        - $ref: "#/components/parameters/Search"
+        - { name: status, in: query, schema: { type: array, items: { type: string, enum: [not_started, in_progress, overdue, done] } }, style: form, explode: true }
+        - { name: record_type_key, in: query, schema: { type: array, items: { type: string, enum: [eo_assignment, eo_task] } }, style: form, explode: true }
+        - { name: body_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: responsible_id, in: query, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: due_from, in: query, schema: { type: string, format: date } }
+        - { name: due_to, in: query, schema: { type: string, format: date }, description: Inclusive (the whole day). }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items: { type: array, items: { $ref: "#/components/schemas/TrackerRow" } }
+                          total: { type: integer }
+                          page: { type: integer }
+                          limit: { type: integer }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /eo-records/{id}/history:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Revisions & comments]
+      summary: Audit trail (compact)
+      description: Newest first. For the full revision view with field changes use `/revisions`.
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PageEnvelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } }
+
+  /eo-records/{id}/revisions:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Revisions & comments]
+      summary: Numbered revisions with field changes and their comments
+      description: |
+        Newest first; `revision_number` 1 is the creation. `changes` lists only fields defined on the type
+        (internal snapshots such as `referral_tree` are omitted). `old`/`new` are raw stored values: ids for
+        user, org-unit, state and link fields — resolve them with `POST /eo-records/names` using `kind`.
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PageEnvelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Revision" } }
+
+  /eo-records/{id}/comments:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Revisions & comments]
+      summary: All comments on a record
+      description: Newest first. Includes general comments and those linked to a revision (`revision_id`).
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Comment" } }
+    post:
+      tags: [Revisions & comments]
+      summary: Add a comment
+      description: General comment on the record, or on one revision when `revision_id` is given (it must belong to this record).
+      x-permissions: ["eo:update", "eo:<type_key>:update"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, maxLength: 5000, example: "Waiting on the finance department." }
+                revision_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Comment" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /eo-records/{id}/files:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    post:
+      tags: [Files]
+      summary: Upload a file to the record
+      description: |
+        Stores the file in Documenta and returns its id. Put that id into the file field's value
+        (or a transition's `attachments`) and save — uploading alone does not attach it to a field.
+        Answers 503 when Documenta is disabled on the server.
+      x-permissions: ["eo:update", "eo:<type_key>:update"]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Uploaded
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          documenta_file_id: { type: string }
+                          file_name: { type: string }
+                          file_size: { type: integer }
+                          mime_type: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /eo-records/{id}/files/{file_id}:
+    parameters:
+      - $ref: "#/components/parameters/RecordId"
+      - { name: file_id, in: path, required: true, schema: { type: string }, description: Documenta file id stored in one of the record's file fields. }
+    get:
+      tags: [Files]
+      summary: Download a file
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200": { description: The file (attachment), content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /eo-records/{id}/files/{file_id}/preview:
+    parameters:
+      - $ref: "#/components/parameters/RecordId"
+      - { name: file_id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Files]
+      summary: Preview a file inline
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200": { description: The file (inline), content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /eo-records/names:
+    post:
+      tags: [Lookups]
+      summary: Resolve user and department ids to names
+      description: Up to 500 ids of each kind. Use it to show names for ids in values, revisions and history.
+      x-permissions: ["eo:view"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                users: { type: array, items: { type: string, format: uuid } }
+                bodies: { type: array, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          users: { type: object, additionalProperties: { type: string }, example: { "0413961a-d78c-411f-9204-e3f66649ea86": "Super Admin" } }
+                          bodies:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties: { name: { type: string }, name_ar: { type: string } }
+
+  /eo-records/directory:
+    get:
+      tags: [Lookups]
+      summary: Users and department tree for EO pickers
+      description: Available to any EO user (no admin permission needed). Includes inactive entries (`is_active`) so old values still resolve; hide them in pickers.
+      x-permissions: ["eo:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          users: { type: array, items: { $ref: "#/components/schemas/DirectoryUser" } }
+                          departments: { type: array, items: { $ref: "#/components/schemas/DirectoryBody" } }
+
+  /eo-records/workflow-states/{workflow_id}:
+    parameters:
+      - { name: workflow_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Lookups]
+      summary: States of an EO workflow
+      description: For state badges and filters. Only workflows bound to an EO record type are served.
+      x-permissions: ["eo:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/WorkflowState" } }
+
+  /admin/eo-record-types:
+    get:
+      tags: [Type designer]
+      summary: List record types
+      x-permissions: ["eo:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/RecordType" } }
+    post:
+      tags: [Type designer]
+      summary: Create a record type
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordTypeRequest" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/RecordType" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/eo-record-types/{id}:
+    parameters: [ { $ref: "#/components/parameters/TypeId" } ]
+    get:
+      tags: [Type designer]
+      summary: Get a record type
+      x-permissions: ["eo:view"]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/RecordType" } } } ] } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Type designer]
+      summary: Update a record type
+      description: A change that would invalidate existing records is refused with 409 unless `confirm_destructive` is sent.
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordTypeRequest" }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/RecordType" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/DestructiveRefusal" }
+    delete:
+      tags: [Type designer]
+      summary: Delete a record type
+      x-permissions: ["eo:types:manage"]
+      responses:
+        "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/Envelope" } } } }
+        "409": { $ref: "#/components/responses/DestructiveRefusal" }
+
+  /admin/eo-record-types/{id}/fields:
+    parameters: [ { $ref: "#/components/parameters/TypeId" } ]
+    get:
+      tags: [Type designer]
+      summary: The type's OWN field definitions
+      description: |
+        Only fields defined on this type. A type also inherits every field of its parent chain; the effective
+        field list is the parents' fields with this type's own definitions overriding them by `key`.
+      x-permissions: ["eo:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/FieldDef" } }
+    post:
+      tags: [Type designer]
+      summary: Add a field definition
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FieldDefRequest" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/FieldDef" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/DestructiveRefusal" }
+
+  /admin/eo-record-types/{id}/fields/{field_id}:
+    parameters:
+      - $ref: "#/components/parameters/TypeId"
+      - { name: field_id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Type designer]
+      summary: Update a field definition
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FieldDefRequest" }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/FieldDef" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/DestructiveRefusal" }
+    delete:
+      tags: [Type designer]
+      summary: Delete a field definition
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm_destructive: { $ref: "#/components/schemas/DestructiveConfirmation" }
+      responses:
+        "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/Envelope" } } } }
+        "409": { $ref: "#/components/responses/DestructiveRefusal" }
+
+  /admin/eo-record-types/link-types:
+    get:
+      tags: [Type designer]
+      summary: List link types
+      x-permissions: ["eo:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/LinkType" } }
+    post:
+      tags: [Type designer]
+      summary: Create a link type
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LinkTypeRequest" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/LinkType" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/eo-record-types/link-types/{link_type_id}:
+    parameters:
+      - { name: link_type_id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Type designer]
+      summary: Update a link type
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LinkTypeRequest" }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/LinkType" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Type designer]
+      summary: Delete a link type
+      x-permissions: ["eo:types:manage"]
+      responses:
+        "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/Envelope" } } } }
+
+  /admin/eo-signoff:
+    get:
+      tags: [Sign-off]
+      summary: Items still awaiting client sign-off
+      description: Field labels awaiting Arabic, and workflow states/transitions awaiting client confirmation.
+      x-permissions: ["eo:types:manage"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SignoffList" }
+
+  /admin/eo-signoff/discharge:
+    post:
+      tags: [Sign-off]
+      summary: Mark items as signed off
+      description: Clears the markers on the given rows, atomically. Ids already clear are reported in `already_clear`.
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                field_def_ids: { type: array, items: { type: string, format: uuid } }
+                state_ids: { type: array, items: { type: string, format: uuid } }
+                transition_ids: { type: array, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          discharged:
+                            type: object
+                            properties: { field_defs: { type: integer }, states: { type: integer }, transitions: { type: integer } }
+                          already_clear: { type: array, items: { type: string } }
+                          remaining: { $ref: "#/components/schemas/SignoffCounts" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    RecordId: { name: id, in: path, required: true, schema: { type: string, format: uuid }, description: Record id. }
+    TypeId: { name: id, in: path, required: true, schema: { type: string, format: uuid }, description: Record type id. }
+    Search: { name: search, in: query, schema: { type: string }, description: Matches reference and subjects. }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    SortBy: { name: sort_by, in: query, schema: { type: string, enum: [created_at, updated_at, due_date, reference], default: created_at } }
+    SortDir: { name: sort_dir, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } } }
+    ValidationError:
+      description: Validation failed; `errors` maps field keys to messages.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/FieldErrorBody" }
+          example: { success: false, error: "Subject (Arabic) is required", errors: { subject_ar: "Subject (Arabic) is required", plan_end: "Plan end cannot be after the directive's due date (2026-12-31)" } }
+    DestructiveRefusal:
+      description: The change would affect existing records. Resend with `confirm_destructive`.
+      content: { application/json: { schema: { $ref: "#/components/schemas/DestructiveRefusalBody" } } }
+    RecordPage:
+      description: A page of records.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/PageEnvelope"
+              - type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Record" } }
+
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string }
+        data: {}
+    PageEnvelope:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        data: { type: array, items: {} }
+        page: { type: integer }
+        limit: { type: integer }
+        total_items: { type: integer }
+        total_pages: { type: integer }
+    ErrorBody:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error: { type: string }
+    FieldErrorBody:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error: { type: string, description: One-line summary. }
+        errors: { type: object, additionalProperties: { type: string } }
+    DestructiveRefusalBody:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error: { type: string }
+        message_key: { type: string }
+        message_args: { type: object, additionalProperties: { type: string } }
+        message_detail_key: { type: string }
+        message_detail_args: { type: object, additionalProperties: { type: string } }
+    DestructiveConfirmation:
+      type: object
+      required: [type_key, field_key, change, reason]
+      properties:
+        type_key: { type: string }
+        field_key: { type: string }
+        change: { type: string, example: field_required }
+        reason: { type: string, description: The backfill rule / reason, audited. }
+
+    Values:
+      type: object
+      additionalProperties: true
+      description: Field key → value. Dates as `YYYY-MM-DDT00:00:00Z`; users, bodies, links as ids; multi kinds as arrays; empty as `""`.
+
+    Record:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        record_type_id: { type: string, format: uuid }
+        reference: { type: string, example: EO-DIR-2026-001-A1 }
+        subject_ar: { type: string }
+        subject_en: { type: string }
+        parent_record_id: { type: string, format: uuid, nullable: true }
+        state_id: { type: string, format: uuid, nullable: true }
+        priority: { type: string, example: normal }
+        sensitivity: { type: string, enum: [public, internal, confidential, highly_confidential] }
+        source: { type: string }
+        owning_body_id: { type: string, format: uuid, nullable: true }
+        assigned_user_id: { type: string, format: uuid, nullable: true, description: For assignments and tasks this follows the owner field. }
+        due_date: { type: string, format: date-time, nullable: true, description: "Plan: plan end. Stage: plan start + weeks so far. Assignment: its stage's end, else the directive's. Task/Directive: typed." }
+        closed_at: { type: string, format: date-time, nullable: true }
+        created_by_id: { type: string, format: uuid }
+        change_reason: { type: string }
+        delay_reason: { type: string }
+        values: { $ref: "#/components/schemas/Values" }
+        documenta_folder_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RecordEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Record" }
+    RecordCreateRequest:
+      type: object
+      required: [record_type_id, values]
+      properties:
+        record_type_id: { type: string, format: uuid }
+        parent_record_id: { type: string, format: uuid, nullable: true }
+        parent_link_type_key: { type: string, description: Optional; which link type ties the child to its parent when more than one could. }
+        values: { $ref: "#/components/schemas/Values" }
+    RecordUpdateRequest:
+      type: object
+      required: [record_type_id, values]
+      properties:
+        record_type_id: { type: string, format: uuid }
+        values: { $ref: "#/components/schemas/Values" }
+    RecordSearchRequest:
+      type: object
+      properties:
+        search: { type: string }
+        record_type_id: { type: array, items: { type: string, format: uuid } }
+        state_id: { type: array, items: { type: string, format: uuid } }
+        owning_body_id: { type: array, items: { type: string, format: uuid } }
+        assigned_user_id: { type: array, items: { type: string, format: uuid } }
+        parent_record_id: { type: string, format: uuid }
+        priority: { type: array, items: { type: string } }
+        sensitivity: { type: array, items: { type: string } }
+        source: { type: array, items: { type: string } }
+        values: { type: object, additionalProperties: true, description: Exact-match filters on type-specific fields. }
+        created_from: { type: string, format: date-time }
+        created_to: { type: string, format: date-time }
+        due_from: { type: string, format: date-time }
+        due_to: { type: string, format: date-time }
+        sort_by: { type: string, enum: [created_at, updated_at, due_date, reference] }
+        sort_dir: { type: string, enum: [asc, desc] }
+        page: { type: integer }
+        limit: { type: integer }
+    RecordLink:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        from_record_id: { type: string, format: uuid }
+        from_record_type_id: { type: string, format: uuid }
+        to_record_id: { type: string, format: uuid }
+        to_record_type_id: { type: string, format: uuid }
+        link_type_key: { type: string }
+        created_by_id: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    TransitionRequest:
+      type: object
+      required: [transition_id]
+      properties:
+        transition_id: { type: string, format: uuid }
+        comment: { type: string, description: Required when the step's requirements include a comment. }
+        attachments: { type: array, items: { type: string }, description: Documenta file ids uploaded first via POST /files. }
+        values: { $ref: "#/components/schemas/Values" }
+    Transition:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workflow_id: { type: string, format: uuid }
+        name: { type: string }
+        name_ar: { type: string }
+        code: { type: string, example: approve }
+        description: { type: string }
+        description_ar: { type: string }
+        from_state_id: { type: string, format: uuid }
+        to_state_id: { type: string, format: uuid }
+        from_state: { $ref: "#/components/schemas/WorkflowState" }
+        to_state: { $ref: "#/components/schemas/WorkflowState" }
+        allowed_roles: { type: array, items: { type: object } }
+        requirements:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              requirement_type: { type: string, example: comment }
+              field_name: { type: string }
+              field_value: { type: string }
+              is_mandatory: { type: boolean }
+              is_multiple: { type: boolean }
+              error_message: { type: string }
+        field_changes:
+          type: array
+          description: Fields this step asks for; only these may be sent in `values`.
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              field_name: { type: string }
+              label: { type: string }
+              label_ar: { type: string }
+              is_required: { type: boolean }
+              sort_order: { type: integer }
+        require_assignee: { type: boolean }
+        is_final_close: { type: boolean }
+        sort_order: { type: integer }
+        blocked: { type: boolean, description: True when open child records block this step. }
+        blocking_references: { type: array, items: { type: string }, description: References of the blocking records the user can see. }
+        blocking_hidden_count: { type: integer, description: Blocking records the user cannot see. }
+    WorkflowState:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workflow_id: { type: string, format: uuid }
+        name: { type: string }
+        name_ar: { type: string }
+        code: { type: string, example: in_progress }
+        state_type: { type: string, enum: [initial, normal, terminal] }
+        color: { type: string }
+        sla_hours: { type: number, nullable: true }
+        sla_unit: { type: string }
+        sort_order: { type: integer }
+        is_active: { type: boolean }
+
+    RecordTree:
+      type: object
+      properties:
+        root: { $ref: "#/components/schemas/TreeNode" }
+        total_nodes: { type: integer }
+        max_depth: { type: integer }
+        truncated: { type: boolean }
+    TreeNode:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        reference: { type: string }
+        record_type_id: { type: string, format: uuid }
+        record_type_key: { type: string }
+        record_type_name: { type: string }
+        record_type_name_ar: { type: string }
+        parent_record_id: { type: string, format: uuid, nullable: true }
+        subject_ar: { type: string }
+        subject_en: { type: string }
+        state_id: { type: string, format: uuid, nullable: true }
+        state_name: { type: string }
+        state_name_ar: { type: string }
+        priority: { type: string }
+        sensitivity: { type: string }
+        owning_body_id: { type: string, format: uuid, nullable: true }
+        assigned_user_id: { type: string, format: uuid, nullable: true }
+        body: { $ref: "#/components/schemas/TrackerBody" }
+        responsible: { $ref: "#/components/schemas/TrackerPerson" }
+        due_date: { type: string, format: date-time, nullable: true }
+        closed_at: { type: string, format: date-time, nullable: true }
+        completion_rate: { type: number, nullable: true }
+        depth: { type: integer }
+        children: { type: array, items: { $ref: "#/components/schemas/TreeNode" } }
+
+    TrackerBody:
+      type: object
+      nullable: true
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        name_ar: { type: string }
+    TrackerPerson:
+      type: object
+      nullable: true
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    TrackerItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        reference: { type: string }
+        record_type_key: { type: string, enum: [eo_assignment, eo_task, eo_directive, eo_execution_plan] }
+        subject_ar: { type: string }
+        subject_en: { type: string }
+        description: { type: string, description: "Assignment: scope. Task: task text." }
+        state_id: { type: string, format: uuid, nullable: true }
+        state_code: { type: string }
+        state_name: { type: string }
+        state_name_ar: { type: string }
+        body: { $ref: "#/components/schemas/TrackerBody" }
+        responsible: { $ref: "#/components/schemas/TrackerPerson" }
+        start_date: { type: string, nullable: true }
+        due_date: { type: string, format: date-time, nullable: true }
+        closed_at: { type: string, format: date-time, nullable: true }
+        completion_rate: { type: number, nullable: true, description: "Task: 0 / 50 / 100 by state. Assignment: average of its tasks. Directive: average of its assignments." }
+        overdue: { type: boolean }
+        tasks: { type: array, items: { $ref: "#/components/schemas/TrackerItem" } }
+    TrackerRow:
+      allOf:
+        - $ref: "#/components/schemas/TrackerItem"
+        - type: object
+          properties:
+            record_type_name: { type: string }
+            record_type_name_ar: { type: string }
+            stage:
+              type: object
+              nullable: true
+              properties: { id: { type: string, format: uuid }, order: { type: integer }, name: { type: string } }
+            comes_from:
+              type: object
+              nullable: true
+              properties:
+                record_id: { type: string, format: uuid }
+                reference: { type: string }
+                type_key: { type: string }
+                type_name: { type: string }
+                type_name_ar: { type: string }
+            status: { type: string, enum: [not_started, in_progress, overdue, done] }
+    ExecutionTracker:
+      type: object
+      properties:
+        record: { $ref: "#/components/schemas/TrackerItem" }
+        plan:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            reference: { type: string }
+            state_code: { type: string }
+            state_name: { type: string }
+            state_name_ar: { type: string }
+            approved: { type: boolean }
+            plan_start: { type: string, nullable: true }
+            plan_end: { type: string, nullable: true }
+            approved_by: { $ref: "#/components/schemas/TrackerPerson" }
+            approval_date: { type: string, nullable: true }
+        stages:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              reference: { type: string }
+              order: { type: integer }
+              stage: { type: string }
+              weeks: { type: number, nullable: true }
+              output: { type: string }
+              body: { $ref: "#/components/schemas/TrackerBody" }
+              start_date: { type: string, nullable: true }
+              end_date: { type: string, nullable: true }
+              assignments: { type: array, items: { $ref: "#/components/schemas/TrackerItem" } }
+        assignments_without_stage: { type: array, items: { $ref: "#/components/schemas/TrackerItem" } }
+        direct_tasks: { type: array, items: { $ref: "#/components/schemas/TrackerItem" } }
+        summary:
+          type: object
+          properties:
+            assignments: { type: integer }
+            tasks: { type: integer }
+            closed_tasks: { type: integer }
+            overdue_tasks: { type: integer }
+            overdue_assignments: { type: integer }
+        truncated: { type: boolean }
+
+    HistoryEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        record_id: { type: string, format: uuid }
+        record_type_id: { type: string, format: uuid }
+        transition_id: { type: string, format: uuid, nullable: true }
+        from_state_id: { type: string, format: uuid, nullable: true }
+        to_state_id: { type: string, format: uuid, nullable: true }
+        performed_by_id: { type: string, format: uuid, nullable: true, description: Null for a system action (timer, escalation). }
+        comment: { type: string }
+        is_system_action: { type: boolean }
+        created_at: { type: string, format: date-time }
+        performed_by_name: { type: string }
+        from_state_name: { type: string }
+        from_state_name_ar: { type: string }
+        to_state_name: { type: string }
+        to_state_name_ar: { type: string }
+    Revision:
+      type: object
+      properties:
+        id: { type: string, format: uuid, description: Revision id; use it as `revision_id` when commenting. }
+        revision_number: { type: integer, example: 2 }
+        action: { type: string, enum: [created, updated, transition, system] }
+        transition_id: { type: string, format: uuid, nullable: true }
+        from_state_id: { type: string, format: uuid, nullable: true }
+        from_state_name: { type: string }
+        from_state_name_ar: { type: string }
+        to_state_id: { type: string, format: uuid, nullable: true }
+        to_state_name: { type: string }
+        to_state_name_ar: { type: string }
+        performed_by_id: { type: string, format: uuid, nullable: true }
+        performed_by_name: { type: string }
+        is_system_action: { type: boolean }
+        comment: { type: string, description: "The step comment, or the change reason of an edit." }
+        created_at: { type: string, format: date-time }
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string, example: due_date }
+              label: { type: string, example: Due date }
+              label_ar: { type: string }
+              kind: { $ref: "#/components/schemas/FieldKind" }
+              old: { nullable: true, description: Previous stored value. }
+              new: { nullable: true, description: New stored value. }
+        comments: { type: array, items: { $ref: "#/components/schemas/Comment" } }
+    Comment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        record_id: { type: string, format: uuid }
+        revision_id: { type: string, format: uuid, nullable: true }
+        kind: { type: string, enum: [comment, change_reason, transition], description: "comment: typed by a user. change_reason: saved from an edit's change reason. transition: saved from a step's comment." }
+        body: { type: string }
+        author_id: { type: string, format: uuid, nullable: true }
+        author_name: { type: string }
+        created_at: { type: string, format: date-time }
+
+    DirectoryUser:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        first_name: { type: string }
+        last_name: { type: string }
+        username: { type: string }
+        email: { type: string }
+        is_active: { type: boolean }
+    DirectoryBody:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        name_ar: { type: string }
+        code: { type: string }
+        type: { type: string, enum: [internal, external] }
+        parent_id: { type: string, format: uuid, nullable: true }
+        sort_order: { type: integer }
+        is_active: { type: boolean }
+        children: { type: array, items: { $ref: "#/components/schemas/DirectoryBody" } }
+
+    FieldKind:
+      type: string
+      enum: [auto_number, text, long_text, dropdown, multi_select, number, percent, yes_no, date, date_time, time, file, multi_file, user, multi_user, user_date, org_unit, multi_org_unit, external_body, email, phone, url, link, multi_link, workflow_state, multi_user_status, multi_user_ack]
+    RecordType:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, example: eo_directive }
+        name: { type: string }
+        name_ar: { type: string }
+        icon: { type: string }
+        parent_type_id: { type: string, format: uuid, nullable: true }
+        is_abstract: { type: boolean, description: The base type; no records of it are created. }
+        reference_prefix: { type: string }
+        reference_mode: { type: string, enum: [own, parent] }
+        reference_pattern: { type: string, example: EO-DIR-YYYY-NNN }
+        workflow_id: { type: string, format: uuid, nullable: true }
+        capabilities: { type: array, items: { type: object }, description: "Behaviours switched on for the type, e.g. plan_gate, support_request." }
+        is_active: { type: boolean }
+        partition_pending: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RecordTypeRequest:
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        name_ar: { type: string }
+        icon: { type: string }
+        parent_type_id: { type: string, format: uuid, nullable: true }
+        is_abstract: { type: boolean }
+        reference_prefix: { type: string }
+        reference_mode: { type: string, enum: [own, parent] }
+        reference_pattern: { type: string }
+        workflow_id: { type: string, format: uuid, nullable: true }
+        capabilities: { type: array, items: { type: object } }
+        is_active: { type: boolean }
+        confirm_destructive: { $ref: "#/components/schemas/DestructiveConfirmation" }
+    FieldDef:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        record_type_id: { type: string, format: uuid }
+        key: { type: string }
+        label: { type: string }
+        label_ar: { type: string }
+        kind: { $ref: "#/components/schemas/FieldKind" }
+        config: { type: object, description: "Kind-specific, e.g. dropdown options or a link's target_type_key." }
+        provenance: { type: string, enum: [user, auto, derived, system], description: "Only `user` fields are typed; the rest are read-only." }
+        required_mode: { type: string, enum: [never, always, conditional, at_state] }
+        required_rule: { type: string, description: Formula used when required_mode is conditional. }
+        required_at_state_ids: { type: array, items: { type: string, format: uuid }, description: States at which the field becomes required (at_state). }
+        formula: { type: string, description: "For derived fields; `ancestor_<type>_<field>` means inherited from that ancestor (shown locked)." }
+        recompute_on: { type: array, items: { type: object } }
+        is_indexed: { type: boolean }
+        is_locked_after_state_id: { type: string, format: uuid, nullable: true }
+        sort_order: { type: integer }
+        help_text: { type: string }
+        help_text_ar: { type: string }
+        ar_untranslated: { type: boolean }
+    FieldDefRequest:
+      type: object
+      required: [key, label, kind]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        label_ar: { type: string }
+        kind: { $ref: "#/components/schemas/FieldKind" }
+        config: { type: object }
+        provenance: { type: string, enum: [user, auto, derived, system] }
+        required_mode: { type: string, enum: [never, always, conditional, at_state] }
+        required_rule: { type: string }
+        required_at_state_ids: { type: array, items: { type: string, format: uuid } }
+        formula: { type: string }
+        recompute_on: { type: array, items: { type: object } }
+        is_indexed: { type: boolean }
+        is_locked_after_state_id: { type: string, format: uuid, nullable: true }
+        sort_order: { type: integer }
+        help_text: { type: string }
+        help_text_ar: { type: string }
+        confirm_destructive: { $ref: "#/components/schemas/DestructiveConfirmation" }
+    LinkType:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        label: { type: string }
+        label_ar: { type: string }
+        source_type_ids: { type: array, items: { type: string, format: uuid } }
+        target_type_ids: { type: array, items: { type: string, format: uuid } }
+        cardinality: { type: string, enum: [one, many] }
+        derive_deadline_from_parent: { type: boolean }
+        deadline_offset_days: { type: integer }
+        blocks_parent_closure: { type: boolean }
+        blocks_parent_transition_key: { type: string }
+        cascade_sensitivity: { type: boolean }
+    LinkTypeRequest:
+      type: object
+      required: [key, label]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        label_ar: { type: string }
+        source_type_ids: { type: array, items: { type: string, format: uuid } }
+        target_type_ids: { type: array, items: { type: string, format: uuid } }
+        cardinality: { type: string, enum: [one, many] }
+        derive_deadline_from_parent: { type: boolean }
+        deadline_offset_days: { type: integer }
+        blocks_parent_closure: { type: boolean }
+        blocks_parent_transition_key: { type: string }
+        cascade_sensitivity: { type: boolean }
+
+    SignoffCounts:
+      type: object
+      properties:
+        untranslated_labels: { type: integer }
+        unconfirmed_states: { type: integer }
+        unconfirmed_transitions: { type: integer }
+    SignoffList:
+      type: object
+      properties:
+        untranslated_labels:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              type_key: { type: string }
+              field_key: { type: string }
+              label: { type: string }
+        unconfirmed_states:
+          type: array
+          items: { $ref: "#/components/schemas/SignoffStep" }
+        unconfirmed_transitions:
+          type: array
+          items: { $ref: "#/components/schemas/SignoffStep" }
+        counts: { $ref: "#/components/schemas/SignoffCounts" }
+    SignoffStep:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workflow_code: { type: string }
+        code: { type: string }
+        name: { type: string }
