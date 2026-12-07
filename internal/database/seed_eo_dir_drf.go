@@ -17,6 +17,7 @@ const (
 	eoDirDrfRetireStepKey = "dir_drf_retire_drafting"
 	eoDirDrfRollupStepKey = "dir_drf_status_rollup"
 	eoDirDrfFixesStepKey  = "dir_drf_cff_fixes"
+	eoDirDrfRegisterStep  = "dir_drf_register"
 )
 
 type eoDirDrfStep struct {
@@ -30,6 +31,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfRetireStepKey, eoDDRetireDrafting, "Draft Decision Study, Decision Record and Objection retired"},
 	{eoDirDrfRollupStepKey, eoDDStatusRollup, "parent status follows obstacles, assignments and the active plan"},
 	{eoDirDrfFixesStepKey, eoDDCFFFixes, "managers, receipt, assignment bodies, task plans and approving entity"},
+	{eoDirDrfRegisterStep, eoDDRegister, "completion roll-up, primary assignment, obstacle log and task defaults"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1209,4 +1211,100 @@ func eoDDReceiptStep(tx *gorm.DB) error {
 		}
 	}
 	return eoDDDeclareFieldChanges(tx, eoAssignmentTypeKey, "confirm_receipt", keys...)
+}
+
+const (
+	eoDDDirectiveCompletion = `{"key":"completion_rollup","config":{"work_type_key":"` + eoAssignmentTypeKey + `","task_type_key":"` + eoTaskTypeKey + `",` +
+		`"plan_type_key":"` + eoExecutionPlanTypeKey + `","actual_key":"completion_rate","weight_key":"time_standard_days","plan_key":"parent_plan",` +
+		`"rollup_key":"completion_rate","plan_progress_key":"progress_percent","completion_date_key":"actual_completion_date",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"]}}`
+	eoDDDirectivePrimary = `{"key":"primary_assignment","config":{"assignment_type_key":"` + eoAssignmentTypeKey + `","link_type_key":"` + eoAssignmentLinkKey + `",` +
+		`"body_key":"owning_body_id","assigned_body_key":"assigned_body","role_key":"role","primary_value":"primary","start_key":"start_date"}}`
+	eoDDTaskPlanDefaults = `[{"key":"task_plan","config":{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"],` +
+		`"sequence_key":"sequence","zero_keys":["planned_percent","completion_rate"]}}]`
+	eoDDObstacleStamp = `[{"key":"stamp_on_create","config":{"date_keys":["raised_on"]}}]`
+)
+
+func eoDDRegister(tx *gorm.DB) error {
+	dirCaps := eoDDAppendCapability(eoDDAppendCapability(eoDDDirective.capabilities, eoDDDirectiveRollup), eoDDDirectiveManager)
+	dirCaps = eoDDAppendCapability(eoDDAppendCapability(dirCaps, eoDDDirectiveCompletion), eoDDDirectivePrimary)
+	if err := eoDDSetCapabilities(tx, eoDirectiveTypeKey, dirCaps); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoTaskTypeKey, eoDDTaskPlanDefaults); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoObstacleTypeKey, eoDDObstacleStamp); err != nil {
+		return err
+	}
+
+	for _, key := range []string{eoDirectiveTypeKey, eoAssignmentTypeKey} {
+		t, err := eoDDTypeByKey(tx, key)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", t.ID, "completion_rate").
+			Updates(map[string]any{"provenance": models.EOProvenanceAuto, "formula": "", "recompute_on": datatypes.JSON(`[]`),
+				"help_text": "Weighted by each task's time standard where set; never typed.", "help_text_ar": "مرجّحة بالمعيار الزمني لكل مهمة إن وُجد؛ لا تُدخل يدوياً."}).Error; err != nil {
+			return fmt.Errorf("roll %s.completion_rate up by weight: %w", key, err)
+		}
+	}
+
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, plan.ID, []eoDDField{{key: "progress_percent", label: "Progress Level / Percentage", labelAr: "مستوى التقدم / النسبة",
+		kind: models.EOKindPercent, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "Rolled up from the plan's tasks; never typed.", helpAr: "محسوبة من مهام الخطة؛ لا تُدخل يدوياً."}}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", plan.ID, "progress_percent").
+		Update("sort_order", 140).Error; err != nil {
+		return fmt.Errorf("order field %q: %w", "progress_percent", err)
+	}
+
+	obs, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	closed, err := eoDDStateIDs(tx, eoObstacleTypeKey, "closed")
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, obs.ID, []eoDDField{
+		{key: "raised_on", label: "Raised on", labelAr: "تاريخ الرفع",
+			kind: models.EOKindDate, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+			help: "Written when the obstacle is recorded.", helpAr: "يُسجل عند تسجيل المعوق."},
+		{key: "resolved_on", label: "Resolved on", labelAr: "تاريخ الحل",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+			help: "Written when the obstacle closes.", helpAr: "يُسجل عند إغلاق المعوق."},
+	}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoObstacleTypeKey, err)
+	}
+	for i, key := range []string{"raised_on", "resolved_on"} {
+		updates := map[string]any{"sort_order": 300 + i}
+		if key == "resolved_on" {
+			updates["required_mode"] = models.EORequiredAtState
+			updates["required_at_state_ids"] = closed
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", obs.ID, key).Updates(updates).Error; err != nil {
+			return fmt.Errorf("configure field %q: %w", key, err)
+		}
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoObstacleTypeKey, "close", "resolved_on"); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EORecordType{}).Where("id = ?", obs.ID).Updates(map[string]any{
+		"reference_mode": models.EOReferenceModeParent, "reference_prefix": "", "reference_pattern": "EO-DIR-YYYY-NNN-O#",
+	}).Error; err != nil {
+		return fmt.Errorf("number obstacles from their decision: %w", err)
+	}
+	return nil
 }

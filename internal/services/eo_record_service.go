@@ -1065,6 +1065,7 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	if s.notices != nil {
 		s.notices.Notify(ctx, t.Key, nil, rec, actor)
 	}
+	s.createPrimaryAssignment(ctx, caps, rec, actor)
 	if s.rollup != nil {
 		s.rollup.AfterCreate(ctx, rec, actor)
 	}
@@ -1301,6 +1302,9 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 	}
 	if s.notices != nil {
 		s.notices.Notify(ctx, t.Key, stored, updated, actor)
+	}
+	if s.rollup != nil {
+		s.rollup.AfterUpdate(ctx, updated, actor)
 	}
 	return updated, nil
 }

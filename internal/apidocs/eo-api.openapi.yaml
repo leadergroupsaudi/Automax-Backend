@@ -52,7 +52,20 @@ info:
       still a draft. Task, Obstacle, Plan and Assignment take priority, classification and owning body
       from the decision.
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
-      an optional `approving_body` (org unit) for an approving entity. Fields required at a state (`required_mode: at_state`) are demanded
+      an optional `approving_body` (org unit) for an approving entity.
+    - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
+      (`start_date` = today).
+    - Completion (rule C): an assignment's `completion_rate` is its tasks' Actual % (`completion_rate`)
+      weighted by `time_standard_days`; when no task has a time standard the tasks count equally, and a
+      task without one carries no weight otherwise. The decision's `completion_rate` is the average of its
+      assignments (an assignment with no tasks counts as 0). A plan's `progress_percent` is the same
+      weighted figure over the tasks whose `parent_plan` is that plan. All three are engine-written and
+      refreshed after every task create, edit or transition.
+    - Where the decision has a plan, `actual_completion_date` is the date the last task closed.
+    - Tasks: `sequence` defaults to the next number on the same plan; `planned_percent` and Actual %
+      default to 0.
+    - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on
+      creation, `actioned_by` / `actioned_on` by `take_action`, `resolved_on` by `close`. Fields required at a state (`required_mode: at_state`) are demanded
     by the transition that enters it, and are declared as that transition's `field_changes`
     (approval and verification stamps are filled in by the engine).
 
@@ -72,8 +85,9 @@ info:
 
     The same transitions run by hand are refused with `400` and a `status` error unless the children
     allow them: `submit_plan`/`resubmit_plan`/`approve_plan`/`reject_plan` need the active plan in the
-    matching state; `start_execution`/`activate` need an active assignment; `report_obstacle` needs an
-    open obstacle and `resume` needs none; `request_closure` needs every assignment completed.
+    matching state; `report_obstacle` needs an open obstacle and `resume` needs none; `request_closure`
+    needs every assignment completed. `activate` ("Assign directly") and `start_execution` may also be
+    run by hand without waiting for an assignment to start.
     An obstacle needs `corrective_action` before it can be actioned or closed, and the Office's
     `office_action` to close.
 
@@ -839,7 +853,7 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/FieldErrorBody" }
-          example: { success: false, error: "Subject (Arabic) is required", errors: { subject_ar: "Subject (Arabic) is required", plan_submission_date: "Cannot be after the decision's due date (2026-12-31)" } }
+          example: { success: false, error: "Subject (Arabic) is required", errors: { subject_ar: "Subject (Arabic) is required", plan_submission_date: "This date cannot be later than the directive's due date (2026-12-31)" } }
     DestructiveRefusal:
       description: The change would affect existing records. Resend with `confirm_destructive`.
       content: { application/json: { schema: { $ref: "#/components/schemas/DestructiveRefusalBody" } } }

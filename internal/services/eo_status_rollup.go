@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/automax/backend/pkg/i18n"
 	"log"
 	"sort"
 	"strings"
@@ -74,6 +75,7 @@ func eoRollupDepth(ctx context.Context) int {
 
 type EOStatusRollup interface {
 	AfterCreate(ctx context.Context, rec *models.EORecord, actor *models.User)
+	AfterUpdate(ctx context.Context, rec *models.EORecord, actor *models.User)
 }
 
 func EOSetStatusRollup(svc EORecordService, r EOTransitionService) {
@@ -277,8 +279,8 @@ func (c *eoStatusRollupCapability) OnTransition(ctx context.Context, read EOCapa
 	if t == nil {
 		return nil
 	}
-	fail := func(format string, args ...any) error {
-		return eoValidationError(map[string]string{eoStatusRollupErrorKey: fmt.Sprintf(format, args...)})
+	fail := func(key string, args ...any) error {
+		return eoValidationError(map[string]string{eoStatusRollupErrorKey: i18n.Tf(ctx, key, args...)})
 	}
 
 	if conf.ObstacleTypeKey != "" && (t.Code == conf.ObstacleTransition || t.Code == conf.ResumeTransition) {
@@ -287,43 +289,29 @@ func (c *eoStatusRollupCapability) OnTransition(ctx context.Context, read EOCapa
 			return err
 		}
 		if t.Code == conf.ObstacleTransition && len(open) == 0 {
-			return fail("%s has no open obstacle; record the obstacle and the status follows it", rec.Reference)
+			return fail("eo_rollup_no_obstacle", rec.Reference)
 		}
 		if t.Code == conf.ResumeTransition && len(open) > 0 {
-			return fail("%s still has open obstacles (%s); each needs a corrective action and must be closed first", rec.Reference, eoRefs(open))
+			return fail("eo_rollup_open_obstacles", rec.Reference, eoRefs(open))
 		}
 	}
 
-	if eoHas(conf.StartTransitions, t.Code) || t.Code == conf.DoneTransition {
+	if t.Code == conf.DoneTransition {
 		work, err := eoChildStates(ctx, read, rec.ID, conf.WorkTypeKey)
 		if err != nil {
 			return err
 		}
-		if eoHas(conf.StartTransitions, t.Code) {
-			started := false
-			for _, w := range work {
-				if eoHas(conf.StartStates, w.code) {
-					started = true
-					break
-				}
-			}
-			if !started {
-				return fail("no assignment of %s is active yet; the record becomes active when the first one starts", rec.Reference)
+		if len(work) == 0 {
+			return fail("eo_rollup_no_assignments", rec.Reference)
+		}
+		var pending []models.EORecord
+		for _, w := range work {
+			if !eoHas(conf.DoneStates, w.code) {
+				pending = append(pending, w.rec)
 			}
 		}
-		if t.Code == conf.DoneTransition {
-			if len(work) == 0 {
-				return fail("%s has no assignments to complete", rec.Reference)
-			}
-			var pending []models.EORecord
-			for _, w := range work {
-				if !eoHas(conf.DoneStates, w.code) {
-					pending = append(pending, w.rec)
-				}
-			}
-			if len(pending) > 0 {
-				return fail("every assignment of %s must be completed first; still open: %s", rec.Reference, eoRefs(pending))
-			}
+		if len(pending) > 0 {
+			return fail("eo_rollup_assignments_open", rec.Reference, eoRefs(pending))
 		}
 	}
 
@@ -336,10 +324,14 @@ func (c *eoStatusRollupCapability) OnTransition(ctx context.Context, read EOCapa
 			return fmt.Errorf("status_rollup: %w", err)
 		}
 		if plan == nil {
-			return fail("%s has no plan yet; this status follows the plan", rec.Reference)
+			return fail("eo_rollup_no_plan", rec.Reference)
 		}
 		if code != state {
-			return fail("the active plan %s is %q, not %q; this status follows the plan", plan.Reference, code, state)
+			key := "eo_rollup_plan_" + state
+			if i18n.T(ctx, key) == key {
+				key = "eo_rollup_plan_wait"
+			}
+			return fail(key, plan.Reference)
 		}
 	}
 	return nil
@@ -424,8 +416,7 @@ func (c *eoPlanVersionCapability) Validate(ctx context.Context, read EOCapabilit
 	if eoHas(conf.RedoStates, code) {
 		return nil, nil
 	}
-	return map[string]string{eoPlanVersionErrorKey: fmt.Sprintf(
-		"plan %s is the active plan (%s); a new version can be created only after it is rejected", latest.Reference, code)}, nil
+	return map[string]string{eoPlanVersionErrorKey: i18n.Tf(ctx, "eo_plan_version_open", latest.Reference)}, nil
 }
 
 func eoNumber(v any) int {
@@ -491,6 +482,7 @@ func (s *eoTransitionService) AfterCreate(ctx context.Context, rec *models.EORec
 			s.retireOlderPlans(ctx, c.Config, rec)
 		}
 	}
+	s.refreshCompletion(ctx, rec)
 	s.reconcileAncestors(eoWithRollupCause(ctx, rec.Reference, ""), rec, actor)
 }
 
@@ -535,6 +527,7 @@ func (s *eoTransitionService) rollupAfterTransition(ctx context.Context, recType
 	if !eoIsSystemRun(ctx) {
 		ctx = eoWithRollupCause(ctx, rec.Reference, comment)
 	}
+	s.refreshCompletion(ctx, rec)
 	if conf, ok := eoStatusRollupOf(caps); ok && !eoIsSystemRun(ctx) &&
 		conf.ChildReopenTransition != "" && t.Code == conf.ReopenTransition {
 		s.reopenFailedWork(ctx, conf, rec, actor, comment)
@@ -617,7 +610,7 @@ func (s *eoTransitionService) rollupMoves(ctx context.Context, read EOCapability
 		}
 		if plan != nil {
 			for _, tc := range conf.PlanTransitions[code] {
-				moves = append(moves, eoRollupMove{tc, fmt.Sprintf("the active plan %s is %s", plan.Reference, code)})
+				moves = append(moves, eoRollupMove{tc, fmt.Sprintf("plan %s was %s", plan.Reference, code)})
 			}
 		}
 	}

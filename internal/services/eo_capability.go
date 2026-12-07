@@ -181,6 +181,9 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOBodyManagerCapability())
 	RegisterCapability(NewEOAssignmentBodiesCapability())
 	RegisterCapability(NewEOTaskPlanCapability())
+	RegisterCapability(NewEOCompletionRollupCapability())
+	RegisterCapability(NewEOPrimaryAssignmentCapability())
+	RegisterCapability(NewEOStampOnCreateCapability())
 	eoDefaultCapabilities.seal()
 }
 

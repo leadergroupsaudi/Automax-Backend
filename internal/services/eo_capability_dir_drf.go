@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/automax/backend/pkg/i18n"
 	"strings"
 
 	"github.com/automax/backend/internal/models"
@@ -237,10 +238,10 @@ func (c *eoAssignmentBodiesCapability) Validate(ctx context.Context, read EOCapa
 
 	if isNew && body != "" && owner != "" {
 		if role == conf.PrimaryValue && body != owner {
-			errs[conf.RoleKey] = fmt.Sprintf("the primary assignment belongs to the owning body of %s; choose Supporting for another department", parent.Reference)
+			errs[conf.RoleKey] = i18n.Tf(ctx, "eo_assignment_primary_other_body", parent.Reference)
 		}
 		if role != conf.PrimaryValue && body == owner {
-			errs[conf.RoleKey] = fmt.Sprintf("the owning body's assignment on %s is the Primary one", parent.Reference)
+			errs[conf.RoleKey] = i18n.Tf(ctx, "eo_assignment_owner_primary", parent.Reference)
 		}
 	}
 	if body != "" {
@@ -249,7 +250,7 @@ func (c *eoAssignmentBodiesCapability) Validate(ctx context.Context, read EOCapa
 				continue
 			}
 			if eoIDString(eoFlattenStored(&siblings[i])[conf.BodyKey]) == body {
-				errs[conf.BodyKey] = fmt.Sprintf("this department already has an assignment on %s (%s)", parent.Reference, siblings[i].Reference)
+				errs[conf.BodyKey] = i18n.Tf(ctx, "eo_assignment_body_taken", parent.Reference, siblings[i].Reference)
 				break
 			}
 		}
@@ -266,6 +267,8 @@ type eoTaskPlanConfig struct {
 	PlanRequiredKey    string   `json:"plan_required_key"`
 	PlanRequiredValues []string `json:"plan_required_values"`
 	RejectedStates     []string `json:"rejected_states"`
+	SequenceKey        string   `json:"sequence_key"`
+	ZeroKeys           []string `json:"zero_keys"`
 }
 
 func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
@@ -299,8 +302,44 @@ func (c *eoTaskPlanCapability) OnTransition(ctx context.Context, read EOCapabili
 }
 
 func (c *eoTaskPlanCapability) Derive(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]any, error) {
-	_, err := eoParseTaskPlan(cfg)
-	return nil, err
+	conf, err := eoParseTaskPlan(cfg)
+	if err != nil || rec.ParentRecordID == nil || (conf.SequenceKey == "" && len(conf.ZeroKeys) == 0) {
+		return nil, err
+	}
+	parent, err := read.Record(ctx, *rec.ParentRecordID)
+	if err != nil || parent == nil {
+		return nil, err
+	}
+	asg, err := read.RecordType(ctx, conf.AssignmentTypeKey)
+	if err != nil || asg == nil || parent.RecordTypeID != asg.ID {
+		return nil, err
+	}
+	siblings, isNew, err := eoIsNewChild(ctx, read, rec, conf.TaskTypeKey)
+	if err != nil || !isNew {
+		return nil, err
+	}
+	values := eoFlattenStored(rec)
+	out := map[string]any{}
+	for _, key := range conf.ZeroKeys {
+		if eoIsEmpty(values[key]) {
+			out[key] = 0
+		}
+	}
+	if conf.SequenceKey != "" && eoIsEmpty(values[conf.SequenceKey]) {
+		plan := eoIDString(values[conf.PlanKey])
+		next := 1
+		for i := range siblings {
+			sv := eoFlattenStored(&siblings[i])
+			if eoIDString(sv[conf.PlanKey]) != plan {
+				continue
+			}
+			if n, ok := eoFloat(sv[conf.SequenceKey]); ok && int(n) >= next {
+				next = int(n) + 1
+			}
+		}
+		out[conf.SequenceKey] = next
+	}
+	return out, nil
 }
 
 func (c *eoTaskPlanCapability) Timers(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) ([]models.EOTimer, error) {
@@ -336,8 +375,7 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 		if !isNew {
 			return nil, nil
 		}
-		return map[string]string{"parent_record_id": fmt.Sprintf(
-			"a task hangs off an assignment of %s, not off the decision itself", parent.Reference)}, nil
+		return map[string]string{"parent_record_id": i18n.Tf(ctx, "eo_task_under_decision", parent.Reference)}, nil
 	}
 	if parent.RecordTypeID != types[conf.AssignmentTypeKey].ID || parent.ParentRecordID == nil {
 		return nil, nil
@@ -351,14 +389,13 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 	if planRef == "" {
 		if isNew && conf.PlanRequiredKey != "" &&
 			eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(decision)[conf.PlanRequiredKey]) {
-			return map[string]string{conf.PlanKey: fmt.Sprintf(
-				"%s works to a plan; choose its plan for this task", decision.Reference)}, nil
+			return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_choose_plan", decision.Reference)}, nil
 		}
 		return nil, nil
 	}
 	planID, err := uuid.Parse(planRef)
 	if err != nil {
-		return map[string]string{conf.PlanKey: "is not a plan reference"}, nil
+		return map[string]string{conf.PlanKey: i18n.T(ctx, "eo_task_plan_invalid")}, nil
 	}
 	plan, err := read.Record(ctx, planID)
 	if err != nil {
@@ -366,7 +403,7 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 	}
 	if plan == nil || plan.RecordTypeID != types[conf.PlanTypeKey].ID ||
 		plan.ParentRecordID == nil || *plan.ParentRecordID != decision.ID {
-		return map[string]string{conf.PlanKey: fmt.Sprintf("choose a plan of %s", decision.Reference)}, nil
+		return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_other_directive", decision.Reference)}, nil
 	}
 	if !isNew {
 		return nil, nil
@@ -377,16 +414,14 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 	}
 	active := eoActivePlan(plans)
 	if active != nil && active.ID != plan.ID {
-		return map[string]string{conf.PlanKey: fmt.Sprintf(
-			"plan %s is superseded; tasks go on the active plan %s", plan.Reference, active.Reference)}, nil
+		return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_replaced", plan.Reference, active.Reference)}, nil
 	}
 	code, err := read.StateCode(ctx, plan.StateID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: read plan state: %w", EOTaskPlanKey, err)
 	}
 	if eoHas(conf.RejectedStates, code) {
-		return map[string]string{conf.PlanKey: fmt.Sprintf(
-			"plan %s was rejected; tasks go on its next version", plan.Reference)}, nil
+		return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_rejected", plan.Reference)}, nil
 	}
 	return nil, nil
 }
