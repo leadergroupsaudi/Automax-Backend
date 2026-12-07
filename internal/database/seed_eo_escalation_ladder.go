@@ -25,7 +25,10 @@ func eoEscalationLadder(tx *gorm.DB) (bool, error) {
 	// top first, so each unit's parent is already there
 	for i := len(codes) - 1; i >= 0; i-- {
 		code := codes[i]
-		names := eoLadderNames[code]
+		names, ok := eoLadderNames[code]
+		if !ok {
+			return false, fmt.Errorf("missing EO ladder names for code %q", code)
+		}
 
 		var d models.Department
 		if err := tx.Unscoped().Where("LOWER(code) = ?", code).Limit(1).Find(&d).Error; err != nil {
