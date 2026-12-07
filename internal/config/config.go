@@ -280,6 +280,11 @@ type EscalationConfig struct {
 	DailyMinute  int
 	WeeklyHour   int
 	WeeklyMinute int
+
+	// EO late records: how many records one email lists, and the days late for each
+	// ladder step (Executive Office, HE Secretaries, H.E.)
+	LateRecordsLimit int
+	LadderDaysLate   []int
 }
 
 // SmsFeedbackConfig controls the delayed SMS fallback sent when the WhatsApp chatbot
@@ -526,6 +531,9 @@ func Load() *Config {
 			DailyMinute:  getEnvAsInt("ESCALATION_DAILY_MINUTE", 0),
 			WeeklyHour:   getEnvAsInt("ESCALATION_WEEKLY_HOUR", 9),
 			WeeklyMinute: getEnvAsInt("ESCALATION_WEEKLY_MINUTE", 0),
+
+			LateRecordsLimit: getEnvAsInt("ESCALATION_LATE_RECORDS_LIMIT", 100),
+			LadderDaysLate:   getEnvAsIntSlice("ESCALATION_LADDER_DAYS_LATE", []int{3, 7, 14}),
 		},
 		Documenta: DocumentaConfig{
 			BaseURL:       getEnv("DOCUMENTA_BASE_URL", "http://localhost:8090"),
@@ -742,6 +750,24 @@ func getEnvAsStringSlice(key string, defaultValue []string) []string {
 		}
 	}
 	return defaultValue
+}
+
+// getEnvAsIntSlice reads a comma separated list of numbers, e.g. "3,7,14".
+// If any part is not a number the default is used.
+func getEnvAsIntSlice(key string, defaultValue []int) []int {
+	parts := getEnvAsStringSlice(key, nil)
+	if len(parts) == 0 {
+		return defaultValue
+	}
+	result := make([]int, 0, len(parts))
+	for _, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return defaultValue
+		}
+		result = append(result, n)
+	}
+	return result
 }
 
 func getEnvAsFloat(key string, defaultValue float64) float64 {
