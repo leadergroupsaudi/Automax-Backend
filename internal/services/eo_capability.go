@@ -178,6 +178,9 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOSupportRequestCapability())
 	RegisterCapability(NewEOStatusRollupCapability())
 	RegisterCapability(NewEOPlanVersionCapability())
+	RegisterCapability(NewEOBodyManagerCapability())
+	RegisterCapability(NewEOAssignmentBodiesCapability())
+	RegisterCapability(NewEOTaskPlanCapability())
 	eoDefaultCapabilities.seal()
 }
 

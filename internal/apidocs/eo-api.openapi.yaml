@@ -36,8 +36,23 @@ info:
     Parent statuses: `draft`, `send_to_plan_adding`, `send_to_approve_plan`, `plan_approved`, `plan_rejected`,
     `active`, `obstacles`, `completed`, `closure_rejected`, `closed`. `send_for_plan` runs only when
     `plan_required` is `plan`, `activate` only when it is not; `approve_plan` and `start_execution` need an
-    approved plan. An assignment's `activate` (assigned → active) is refused until the plan is approved
-    when the decision needs one. Fields required at a state (`required_mode: at_state`) are demanded
+    approved plan. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed`, `verified`.
+    The body runs `confirm_receipt` (assigned → received, with `assignment_owner` and `receipt_date`) at
+    any time, before the plan; `activate` ("Start work", received → active) is refused until the active
+    plan is approved when the decision needs one.
+
+    **Engine-filled and checked values.**
+    - `org_unit_manager` on the decision and `supporting_user` on an assignment are the manager of
+      `owning_body_id` / `assigned_body`, recomputed on every save; empty when the department has none.
+    - Assignments: one per department on a decision (`400`, `assigned_body` error); the owning body's
+      assignment must have `role` = `primary` and only it may (`400`, `role` error).
+    - Tasks hang off an assignment, never the decision itself (`400`, `parent_record_id` error). When the
+      decision needs a plan, a new task must name `parent_plan`: a plan of the same decision that is the
+      active, non-rejected version (`400`, `parent_plan` error). Tasks may be added while the plan is
+      still a draft. Task, Obstacle, Plan and Assignment take priority, classification and owning body
+      from the decision.
+    - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
+      an optional `approving_body` (org unit) for an approving entity. Fields required at a state (`required_mode: at_state`) are demanded
     by the transition that enters it, and are declared as that transition's `field_changes`
     (approval and verification stamps are filled in by the engine).
 

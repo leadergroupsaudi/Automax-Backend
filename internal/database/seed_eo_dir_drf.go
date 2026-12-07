@@ -16,6 +16,7 @@ const (
 	eoDirDrfStepKey       = "dir_drf_rework"
 	eoDirDrfRetireStepKey = "dir_drf_retire_drafting"
 	eoDirDrfRollupStepKey = "dir_drf_status_rollup"
+	eoDirDrfFixesStepKey  = "dir_drf_cff_fixes"
 )
 
 type eoDirDrfStep struct {
@@ -28,6 +29,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfStepKey, eoSeedDirDrf, "record types reshaped to the Directives and Decisions CFF"},
 	{eoDirDrfRetireStepKey, eoDDRetireDrafting, "Draft Decision Study, Decision Record and Objection retired"},
 	{eoDirDrfRollupStepKey, eoDDStatusRollup, "parent status follows obstacles, assignments and the active plan"},
+	{eoDirDrfFixesStepKey, eoDDCFFFixes, "managers, receipt, assignment bodies, task plans and approving entity"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -957,36 +959,8 @@ func eoDDStatusRollup(tx *gorm.DB) error {
 		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": ids}).Error; err != nil {
 		return fmt.Errorf("require %q until the obstacle closes: %w", "corrective_action", err)
 	}
-	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
-	if err != nil {
+	if err := eoDDInheritDecisionFields(tx, obs); err != nil {
 		return err
-	}
-	for _, key := range []string{"priority", "sensitivity", "owning_body_id"} {
-		var own models.EOFieldDef
-		if err := tx.Where("record_type_id = ? AND key = ?", obs.ID, key).Limit(1).Find(&own).Error; err != nil {
-			return fmt.Errorf("read %s.%s: %w", eoObstacleTypeKey, key, err)
-		}
-		if own.ID != uuid.Nil {
-			continue
-		}
-		sources := []uuid.UUID{dir.ID}
-		if obs.ParentTypeID != nil {
-			sources = append(sources, *obs.ParentTypeID)
-		}
-		src, err := eoPlanSourceDef(tx, key, sources...)
-		if err != nil {
-			return err
-		}
-		if src.ID == uuid.Nil {
-			continue
-		}
-		def := eoPlanDerivedFrom(obs.ID, src, key)
-		def.ID = uuid.New()
-		def.HelpText = "Taken from the decision."
-		def.HelpTextAr = "مأخوذ من القرار."
-		if err := tx.Create(&def).Error; err != nil {
-			return fmt.Errorf("derive %s.%s from the decision: %w", eoObstacleTypeKey, key, err)
-		}
 	}
 
 	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoExecutionPlanLinkKey).
@@ -1058,4 +1032,181 @@ func eoDDDeclareFieldChanges(tx *gorm.DB, typeKey, transitionCode string, keys .
 		}
 	}
 	return nil
+}
+
+const (
+	eoDDDirectiveManager = `{"key":"body_manager","config":{"pairs":[{"body_key":"owning_body_id","manager_key":"org_unit_manager"}]}}`
+	eoDDAssignmentExtras = `{"key":"body_manager","config":{"pairs":[{"body_key":"assigned_body","manager_key":"supporting_user"}]}},` +
+		`{"key":"assignment_bodies","config":{"assignment_type_key":"` + eoAssignmentTypeKey + `","decision_type_key":"` + eoDirectiveTypeKey + `",` +
+		`"body_key":"assigned_body","role_key":"role","primary_value":"primary","owner_key":"owning_body_id"}}`
+	eoDDTaskPlan = `[{"key":"task_plan","config":{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"]}}]`
+)
+
+func eoDDInheritDecisionFields(tx *gorm.DB, child models.EORecordType) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	for _, key := range []string{"priority", "sensitivity", "owning_body_id"} {
+		var own models.EOFieldDef
+		if err := tx.Where("record_type_id = ? AND key = ?", child.ID, key).Limit(1).Find(&own).Error; err != nil {
+			return fmt.Errorf("read %s.%s: %w", child.Key, key, err)
+		}
+		if own.ID != uuid.Nil {
+			continue
+		}
+		sources := []uuid.UUID{dir.ID}
+		if child.ParentTypeID != nil {
+			sources = append(sources, *child.ParentTypeID)
+		}
+		src, err := eoPlanSourceDef(tx, key, sources...)
+		if err != nil {
+			return err
+		}
+		if src.ID == uuid.Nil {
+			continue
+		}
+		def := eoPlanDerivedFrom(child.ID, src, key)
+		def.ID = uuid.New()
+		def.HelpText = "Taken from the decision."
+		def.HelpTextAr = "مأخوذ من القرار."
+		if err := tx.Create(&def).Error; err != nil {
+			return fmt.Errorf("derive %s.%s from the decision: %w", child.Key, key, err)
+		}
+	}
+	return nil
+}
+
+func eoDDCFFFixes(tx *gorm.DB) error {
+	dirCaps := eoDDAppendCapability(eoDDAppendCapability(eoDDDirective.capabilities, eoDDDirectiveRollup), eoDDDirectiveManager)
+	if err := eoDDSetCapabilities(tx, eoDirectiveTypeKey, dirCaps); err != nil {
+		return err
+	}
+	asgCaps := eoDDAppendCapability(eoDDAppendCapability(eoDDAssignment.capabilities, eoDDAssignmentRollup), eoDDAssignmentExtras)
+	if err := eoDDSetCapabilities(tx, eoAssignmentTypeKey, asgCaps); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoTaskTypeKey, eoDDTaskPlan); err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDInheritDecisionFields(tx, task); err != nil {
+		return err
+	}
+	if err := eoDDReceiptStep(tx); err != nil {
+		return err
+	}
+
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	approving := []eoDDField{{key: "approving_body", label: "Approving Entity", labelAr: "الجهة المعتمدة",
+		kind: models.EOKindOrgUnit, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The entity that approved the plan, where it was not a person.", helpAr: "الجهة التي اعتمدت الخطة إن لم يعتمدها شخص."}}
+	if err := eoDDApplyFields(tx, plan.ID, approving, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", plan.ID, "approving_body").
+		Update("sort_order", 150).Error; err != nil {
+		return fmt.Errorf("order field %q: %w", "approving_body", err)
+	}
+	return eoDDDeclareFieldChanges(tx, eoExecutionPlanTypeKey, "approve", "approving_body")
+}
+
+func eoDDReceiptStep(tx *gorm.DB) error {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoAssignmentTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoAssignmentTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoAssignmentTypeKey)
+	}
+	received, err := eoSeedPilotState(tx, wf.ID, eoStateSpec{code: "received", name: "Received", stateType: eoStateNormal,
+		why: "2.3: the body named its point of contact and accepted responsibility."}, 1, nil)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.WorkflowState{}).Where("id = ?", received).Updates(map[string]any{
+		"name_ar":               "تم الاستلام",
+		"description":           "2.3: the body named its point of contact and accepted responsibility.",
+		"description_ar":        "2.3: سمّت الجهة منسقها وقبلت المسؤولية.",
+		"eo_client_unconfirmed": false,
+	}).Error; err != nil {
+		return fmt.Errorf("name state %q: %w", "received", err)
+	}
+	var states []models.WorkflowState
+	if err := tx.Where("workflow_id = ?", wf.ID).Order("sort_order").Find(&states).Error; err != nil {
+		return fmt.Errorf("read states of %q: %w", eoAssignmentTypeKey, err)
+	}
+	order := []string{"assigned", "received", "active", "obstacles", "completed", "verified"}
+	ids := map[string]uuid.UUID{}
+	for _, st := range states {
+		ids[st.Code] = st.ID
+	}
+	for i, code := range order {
+		if id, ok := ids[code]; ok {
+			if err := tx.Model(&models.WorkflowState{}).Where("id = ?", id).Updates(map[string]any{
+				"sort_order": i + 1, "position_x": 100 + i*220,
+			}).Error; err != nil {
+				return fmt.Errorf("order state %q: %w", code, err)
+			}
+		}
+	}
+	assigned, ok := ids["assigned"]
+	if !ok {
+		return fmt.Errorf("workflow of %q has no %q state", eoAssignmentTypeKey, "assigned")
+	}
+
+	if err := eoSeedPilotTransition(tx, wf.ID, eoTransitionSpec{code: "confirm_receipt", name: "Confirm receipt",
+		from: "assigned", to: "received", why: "2.3: receipt is per body and comes before the plan."},
+		assigned, received, 0, nil); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "confirm_receipt").
+		Updates(map[string]any{"name_ar": "تأكيد الاستلام", "eo_client_unconfirmed": false,
+			"description": "2.3: receipt is per body and comes before the plan.", "description_ar": "2.3: الاستلام لكل جهة ويسبق الخطة."}).Error; err != nil {
+		return fmt.Errorf("name transition %q: %w", "confirm_receipt", err)
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ? AND from_state_id = ?", wf.ID, "activate", assigned).
+		Updates(map[string]any{"from_state_id": received, "name": "Start work", "name_ar": "بدء العمل",
+			"description":    "4.1 and rule D: work starts once the plan is approved, or at once when none is needed.",
+			"description_ar": "4.1: يبدأ العمل بعد اعتماد الخطة، أو فوراً إن لم تلزم خطة."}).Error; err != nil {
+		return fmt.Errorf("move %q after receipt: %w", "activate", err)
+	}
+
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	receivedIDs, err := eoDDStateIDs(tx, eoAssignmentTypeKey, "received")
+	if err != nil {
+		return err
+	}
+	keys := []string{"assignment_owner", "receipt_date"}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key IN ?", asg.ID, keys).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": receivedIDs}).Error; err != nil {
+		return fmt.Errorf("require receipt fields at %q: %w", "received", err)
+	}
+	var activate []uuid.UUID
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "activate").
+		Pluck("id", &activate).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "activate", err)
+	}
+	if len(activate) > 0 {
+		if err := tx.Where("transition_id IN ? AND field_name IN ?", activate, keys).
+			Delete(&models.TransitionFieldChange{}).Error; err != nil {
+			return fmt.Errorf("move receipt fields off %q: %w", "activate", err)
+		}
+	}
+	return eoDDDeclareFieldChanges(tx, eoAssignmentTypeKey, "confirm_receipt", keys...)
 }
