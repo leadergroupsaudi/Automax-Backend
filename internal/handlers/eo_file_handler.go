@@ -57,10 +57,25 @@ type EOFileHandler struct {
 	// cannot create folders under one set of credentials and upload under
 	// another.
 	documenta storage.DocumentaClient
+
+	// types resolves the record type's effective field definitions for the
+	// file list; files holds upload metadata (eo_record_files). Both are set
+	// by WithFileRegister. Without types the list route answers 500; without
+	// files uploads are not recorded and the list falls back to Documenta.
+	types repository.EORecordTypeRepository
+	files repository.EORecordFileRepository
 }
 
 func NewEOFileHandler(records repository.EORecordRepository, documenta storage.DocumentaClient) *EOFileHandler {
 	return &EOFileHandler{records: records, documenta: documenta}
+}
+
+// WithFileRegister gives the handler what the file list and upload metadata
+// need: the record type repository and the eo_record_files repository.
+func (h *EOFileHandler) WithFileRegister(types repository.EORecordTypeRepository, files repository.EORecordFileRepository) *EOFileHandler {
+	h.types = types
+	h.files = files
+	return h
 }
 
 // RegisterRoutes registers the file routes on r — the same /eo-records group
@@ -84,6 +99,7 @@ func NewEOFileHandler(records repository.EORecordRepository, documenta storage.D
 // swallowed by /:file_id — Fiber matches on segment count first.
 func (h *EOFileHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddleware, typePerm EOTypePermissionMiddleware) {
 	r.Post("/:id/files", perm("eo:update"), typePerm(models.EOTypePermissionUpdate), h.Upload)
+	r.Get("/:id/files", perm("eo:view"), typePerm(models.EOTypePermissionView), h.List)
 	r.Get("/:id/files/:file_id", perm("eo:view"), typePerm(models.EOTypePermissionView), h.Download)
 	r.Get("/:id/files/:file_id/preview", perm("eo:view"), typePerm(models.EOTypePermissionView), h.Preview)
 }
@@ -196,11 +212,31 @@ func (h *EOFileHandler) Upload(c *fiber.Ctx) error {
 			fileID, rec.Reference))
 	}
 
+	mimeType := file.Header.Get("Content-Type")
+
+	// Upload metadata for the Attachments tab. Logged, not fatal: the file is
+	// already in Documenta, and the list falls back to Documenta for an id
+	// with no row.
+	if h.files != nil {
+		uploader := user.ID
+		row := &models.EORecordFile{
+			RecordID:        rec.ID,
+			DocumentaFileID: fileID,
+			FileName:        fileName,
+			MimeType:        mimeType,
+			FileSize:        file.Size,
+			UploadedByID:    &uploader,
+		}
+		if rowErr := h.files.Create(c.UserContext(), row); rowErr != nil {
+			log.Printf("[EO] record %s: could not record upload metadata for file %s: %v", rec.Reference, fileID, rowErr)
+		}
+	}
+
 	return utils.SuccessResponse(c, fiber.StatusCreated, "", fiber.Map{
 		"documenta_file_id": fileID,
 		"file_name":         fileName,
 		"file_size":         file.Size,
-		"mime_type":         file.Header.Get("Content-Type"),
+		"mime_type":         mimeType,
 	})
 }
 
@@ -492,7 +528,27 @@ func (h *EOFileHandler) serveFile(c *fiber.Ctx, disposition string) error {
 		}
 		mime = strings.TrimSpace(info.MimeType)
 	}
-	if mime == "" {
+	// Documenta often declares application/octet-stream (or nothing). Then the
+	// type recorded at upload, or the one the extension implies, is used, so
+	// the browser can preview the file instead of guessing.
+	if services.EOIsGenericMime(mime) {
+		stored := ""
+		if h.files != nil {
+			if row, rowErr := h.files.Get(c.UserContext(), rec.ID, fileID); rowErr != nil {
+				log.Printf("[EO] record %s: reading upload metadata for file %s: %v", rec.Reference, fileID, rowErr)
+			} else if row != nil {
+				stored = row.MimeType
+			}
+		}
+		mime = services.EOResolveMime(name, mime, stored)
+	}
+
+	// HTML, SVG and XML are never rendered inline, whatever they are declared
+	// as: the preview of one is sent as a download. The preview route keeps
+	// its CSP either way.
+	previewRequested := disposition == "inline"
+	if previewRequested && services.EOIsActiveContent(mime, name) {
+		disposition = "attachment"
 		mime = fiber.MIMEOctetStream
 	}
 
@@ -501,7 +557,7 @@ func (h *EOFileHandler) serveFile(c *fiber.Ctx, disposition string) error {
 	// The type Documenta declared is the type the browser must use. Without
 	// nosniff a .txt holding markup is sniffed as HTML and rendered.
 	c.Set("X-Content-Type-Options", "nosniff")
-	if disposition == "inline" {
+	if previewRequested {
 		// An EO attachment is a file an outside correspondent supplied, and
 		// `inline` renders it as a document of THIS origin. default-src
 		// 'none' is what stops an uploaded .html or .svg from running script

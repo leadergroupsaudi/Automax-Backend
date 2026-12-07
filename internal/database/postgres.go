@@ -156,6 +156,8 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		&models.EOFieldDef{},
 		&models.EOLinkType{},
 		&models.EOSeedStep{},
+		// Upload metadata for EO record files (who uploaded, name, type, size).
+		&models.EORecordFile{},
 	)
 	if err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
