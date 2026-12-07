@@ -230,41 +230,7 @@ func main() {
 		log.Println("KPI Documenta stub client (KPI_DOCUMENTA_ENABLED=false)")
 	}
 
-	// EO record folders use a THIRD Documenta client/config, separate from both
-	// above (own credentials, own workspace): without one, EO records would be
-	// filed inside Goals' or KPI's workspace. Disabled by default, in which
-	// case the stub keeps the engine fully runnable with no Documenta at all.
-	//
-	// Consumed by the EO record service below (Task C2): every record gets a
-	// folder of its own under a per-type anchor.
-	// redisClient is deliberately nil: the HTTP client's Redis keys (token and
-	// folder cache) carry no client identity, so sharing Redis would serve this
-	// client another client's token and cached folder ids.
-	//
-	// When EO Documenta is DISABLED — the default, and what the pilot runs
-	// today — NO client is wired and the option stays nil, so every record is
-	// created with an empty documenta_folder_id.
-	//
-	// The STUB IS DELIBERATELY NOT USED HERE, unlike goal_service.go:
-	// StubDocumentaClient.CreateFolder invents "stub-folder-<uuid>", and
-	// persisting that into eo_records would file every record of a disabled
-	// deployment under an id that resolves to nothing. Empty is the register's
-	// documented no-folder value, and together with the history note
-	// (services.eoFolderFailureNote) it is the whole of what identifies a
-	// record whose folder is missing. THERE IS NO EO BACKFILL IN THIS
-	// REPOSITORY: nothing repairs these records today, so the two handles are
-	// what a later repair — or an operator with a SQL prompt — would have to
-	// select on, and a fabricated id would make the affected records LOOK
-	// filed and leave them unfindable by either. Goals has no such contract
-	// to break; this register does.
-	//
-	// The client is held in a variable because TWO things need it: the record
-	// service's folders (Task C2) and the file upload route (Task B1), which
-	// uploads into the folder the service created. One handle means one set
-	// of credentials and one token — a deployment cannot end up creating
-	// folders as one principal and filing documents as another — and it
-	// means the upload route is wired exactly when folders are, so there is
-	// no configuration in which a record has a folder nothing can write to.
+
 	var eoDocumentaClient storage.DocumentaClient
 	var eoFolderOption services.EORecordOption
 	if cfg.EODocumenta.Enabled {
@@ -522,24 +488,7 @@ func main() {
 	// Wire settings repo into user service to gate login token issuance on totp_enabled
 	userService.SetSettingsRepo(settingsRepo)
 
-	// ── Executive Office (EO) platform ──────────────────────────────────
-	//
-	// The construction ORDER is forced by the graph: the action executor takes
-	// the record service and the transition service takes the action executor,
-	// so it is record service -> action executor -> transition service.
-	//
-	// The WithSLA constructors are the ones to use. The plain
-	// services.NewEORecordService / services.NewEOTransitionService delegate
-	// here with a nil escalation-policy repository, which compiles, runs, and
-	// silently never starts an SLA clock. handlers.TestEOWiringUsesSLAConstructors
-	// reads this file as text and fails if they come back.
-	// services.RegisterEOCapabilities() is called once at startup, at the top
-	// of main: it panics on a duplicate key, so it must not be called twice.
-	// It also SEALS the capability registry, so services.RegisterCapability
-	// must not be called here either — a capability built with one of the
-	// repositories below is the pooled-read deadlock, and the seal turns that
-	// mistake into a panic at boot. A capability reads other records through
-	// the services.EOCapabilityReader the engine hands each hook.
+
 	eoEscalationEventRepo := repository.NewEOEscalationEventRepository(db)
 	eoTimerRepo := repository.NewEOTimerRepository(db)
 	eoRecordRepo := repository.NewEORecordRepository(db)
@@ -554,21 +503,12 @@ func main() {
 	services.EOSetAssignmentNotifier(eoRecordService, services.NewEOAssignmentNotifier(userRepo, departmentRepo, notificationService))
 	eoActionExecutor := services.NewEOActionExecutor(eoRecordService, eoRecordRepo, eoTypeRepo, userRepo, departmentRepo, notificationService)
 	eoTransitionService := services.NewEOTransitionServiceWithSLA(eoRecordRepo, eoTypeRepo, workflowRepo, eoActionExecutor, escalationPolicyRepo)
-	// Closes the construction cycle the two services make: the transition
-	// service dispatches to the executor after its commit, and the executor's
-	// `close_parent` action — the client's "a Decision Record closes its
-	// study", "an Outgoing Reply closes its letter" — runs a transition on
-	// the PARENT record through the service above, so every rule the engine
-	// has applies to that closure too. Without this line the action fails
-	// loudly on every record rather than quietly doing nothing, which is why
-	// it is a setter and not an optional field.
+
 	eoActionExecutor.SetTransitions(eoTransitionService)
+	services.EOSetStatusRollup(eoRecordService, eoTransitionService)
 
 	eoRecordHandler := handlers.NewEORecordHandler(eoRecordService, eoTransitionService, eoRecordRepo, eoTypeRepo)
-	// Task B1's upload route. eoDocumentaClient is NIL when EO Documenta is
-	// disabled — the pilot default — and the handler then refuses with 503
-	// naming the setting, rather than minting a stub file id for a document
-	// nobody could ever open.
+
 	eoFileHandler := handlers.NewEOFileHandler(eoRecordRepo, eoDocumentaClient)
 	eoRecordTypeHandler := handlers.NewEORecordTypeHandler(eoTypeRepo, eoRecordRepo)
 
@@ -583,11 +523,7 @@ func main() {
 		}),
 		eoTimerInterval(cfg),
 	)
-	// The worker runs OUTSIDE the HTTP path, so the licence middleware on the
-	// route groups does not reach it: it asks the licence service itself.
-	// This is read once, at startup — activating the feature on a running
-	// server starts serving the routes immediately but does not start the
-	// timer worker until the next restart.
+
 	eoLicensed := !licenseService.IsEnabled() || licenseService.IsFeatureLicensed(string(licensing.FeatureEOPlatform))
 	// The platform has two independent switches; say so when they disagree.
 	eoWarnSwitchDisagreement(cfg, eoLicensed)
@@ -631,28 +567,7 @@ func main() {
 		AllowMethods:     "GET,POST,PUT,DELETE,PATCH,OPTIONS",
 		AllowHeaders:     "Origin,Content-Type,Accept,Authorization",
 		AllowCredentials: corsAllowCredentials,
-		// WITHOUT THIS A CROSS-ORIGIN CLIENT CANNOT READ THESE HEADERS AT
-		// ALL. The CORS safelist a browser exposes to script is
-		// Cache-Control, Content-Language, Content-Length, Content-Type,
-		// Expires, Last-Modified and Pragma; everything else is dropped
-		// before the response reaches fetch/XHR unless it is named here.
-		//
-		// Content-Disposition is the one that was actually broken:
-		// handlers.eoContentDisposition builds an RFC-5987 filename* so an
-		// Arabic document downloads under its own name, and the UI (served
-		// from a different origin in every deployment this ships to) could
-		// not see the header, so every such download fell back to the URL's
-		// last path segment — a uuid. Every other download route in the
-		// product sets it too.
-		//
-		// Content-Range and Accept-Ranges are the attachment handler's
-		// ranged reads: a <video> element handles ranges itself, but a
-		// client that fetches a range in script cannot tell a 206 of the
-		// part it asked for from a 206 of something else without them.
-		//
-		// The EPM login route's Token and User-ID are deliberately NOT
-		// here: that contract is server-to-server, and a token is not
-		// something to hand to script on every allowed origin.
+
 		ExposeHeaders: "Content-Disposition,Content-Range,Accept-Ranges",
 	}))
 
@@ -899,42 +814,11 @@ func main() {
 	queries.Delete("/:id/attachments/:attachment_id", authMiddleware.RequirePermission("queries:update"), incidentHandler.DeleteAttachment)
 	queries.Get("/:id/revisions", authMiddleware.RequirePermission("queries:view"), incidentHandler.ListRevisions)
 
-	// Executive Office records. The route SET and its ORDER live in
-	// handlers.EORecordHandler.RegisterRoutes, not here: Fiber matches in
-	// registration order, so /eo-records/my-assigned must be registered
-	// before /eo-records/:id, and handlers.TestEORecordRoutesOrderStaticBeforeParam
-	// registers that same function on a bare app to prove it still is.
-	//
-	// eoTypePermission is spec §7.11's per-type gate. It is passed as a
-	// SECOND guard rather than replacing RequirePermission: the module-level
-	// codes still say who may use the EO module, and this says which of its
-	// record types they may use it on. Its other half is the register's list
-	// filter, which lives in the repository and needs no wiring here.
+
 	eoRecords := v1.Group("/eo-records", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)))
 	eoTypePermission := middleware.NewEOTypePermission(eoRecordRepo, eoTypeRepo)
 	eoRecordHandler.RegisterRoutes(eoRecords, authMiddleware.RequirePermission, eoTypePermission.RequireEOTypePermission)
-	// POST /eo-records/:id/files — the only supply path for the Documenta
-	// file ids every `file`/`multi_file` EO field stores (§7.12). It carries
-	// the same two guards as PUT /eo-records/:id, because an upload writes
-	// into the record's folder.
-	//
-	// GET /eo-records/:id/files/:file_id[/preview] read one back, and carry
-	// the guards of GET /eo-records/:id instead — a read is not an edit. Both
-	// stream the bytes through this gate rather than redirecting to
-	// /api/v1/documents/files/<id>/..., which is what the EO client's
-	// GetDownloadURL/GetPreviewURL actually return: that path is the
-	// DOCUMENTS module, gated on goals:view and running on the GOALS
-	// Documenta client (cfg.Documenta above), so a redirect would answer
-	// under another module's permission or not at all.
-	//
-	// They are the only EO-GATED way to open an EO file. They are not
-	// necessarily the only way, and nothing here asserts otherwise: nothing
-	// prevents a deployment from pointing DOCUMENTA_* and EO_DOCUMENTA_* at
-	// ONE workspace, and in that configuration a holder of goals:view can
-	// enumerate and download EO documents through /documents/files/*
-	// outright, with no EO permission at all. Whether a shared workspace is a
-	// legitimate deployment is a product question this wiring does not
-	// settle.
+
 	eoFileHandler.RegisterRoutes(eoRecords, authMiddleware.RequirePermission, eoTypePermission.RequireEOTypePermission)
 
 	// Admin routes

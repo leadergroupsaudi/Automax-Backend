@@ -170,16 +170,14 @@ func (c *eoPlanGateCapability) gate(ctx context.Context, read EOCapabilityReader
 	if err != nil {
 		return nil, fmt.Errorf("plan_gate: read plans: %w", err)
 	}
-	for i := range plans {
-		code, err := read.StateCode(ctx, plans[i].StateID)
+	if active := eoActivePlan(plans); active != nil {
+		code, err := read.StateCode(ctx, active.StateID)
 		if err != nil {
 			return nil, fmt.Errorf("plan_gate: read plan state: %w", err)
 		}
 		if conf.approved(code) {
 			return nil, nil
 		}
-	}
-	if len(plans) > 0 {
 		return map[string]string{eoPlanGateErrorKey: fmt.Sprintf(
 			"the plan of %s is not approved yet; %s once it is approved", parent.Reference, what)}, nil
 	}

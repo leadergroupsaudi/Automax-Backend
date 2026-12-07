@@ -31,13 +31,41 @@ info:
     **Directives and Decisions (CFF EO-DIR/DRF).** One parent type, `eo_directive` ("Decision / Directive",
     `record_kind` = `decision` | `directive`), with children `eo_execution_plan` ("Decision Plan"),
     `eo_assignment` (one per body), `eo_task` (under an assignment) and `eo_obstacle` (a log against a blocked
-    assignment or decision). `eo_execution_plan_stage` is retired (`is_active: false`).
+    assignment or decision). `eo_execution_plan_stage`, `eo_draft_decision_study`, `eo_decision_record` and
+    `eo_objection` are retired (`is_active: false`): they are no longer listed or creatable.
     Parent statuses: `draft`, `send_to_plan_adding`, `send_to_approve_plan`, `plan_approved`, `plan_rejected`,
     `active`, `obstacles`, `completed`, `closure_rejected`, `closed`. `send_for_plan` runs only when
     `plan_required` is `plan`, `activate` only when it is not; `approve_plan` and `start_execution` need an
     approved plan. An assignment's `activate` (assigned → active) is refused until the plan is approved
     when the decision needs one. Fields required at a state (`required_mode: at_state`) are demanded
-    by the transition that enters it.
+    by the transition that enters it, and are declared as that transition's `field_changes`
+    (approval and verification stamps are filled in by the engine).
+
+    **Parent status follows its children (roll-up rules A, B, D, E).** After a child is created or
+    moved, the engine runs the matching transition on the parent itself. The history row it writes has
+    `is_system_action: true` and a comment naming the record that caused it.
+    - Plan: the active plan reaching `submitted` / `approved` / `rejected` moves the decision through
+      `submit_plan` or `resubmit_plan`, `approve_plan` and `reject_plan` (statuses 3 to 5).
+    - The first assignment reaching `active` runs `start_execution` (or `activate` when no plan is needed).
+    - An open obstacle (on the decision or any of its assignments) runs `report_obstacle` on the
+      assignment and the decision; when every obstacle is closed they `resume`.
+    - When every assignment is `completed` or `verified`, `request_closure` is attempted; it succeeds only
+      once the closure fields are filled in, otherwise the record waits for the assignee to request it.
+    - `reject_closure` reopens (`reject`) only the assignments that are still `completed`; verified ones stay
+      verified. An assignment rejected while the decision is `completed` moves the decision to
+      `closure_rejected`.
+
+    The same transitions run by hand are refused with `400` and a `status` error unless the children
+    allow them: `submit_plan`/`resubmit_plan`/`approve_plan`/`reject_plan` need the active plan in the
+    matching state; `start_execution`/`activate` need an active assignment; `report_obstacle` needs an
+    open obstacle and `resume` needs none; `request_closure` needs every assignment completed.
+    An obstacle needs `corrective_action` before it can be actioned or closed, and the Office's
+    `office_action` to close.
+
+    **Plan versions.** Each `eo_execution_plan` carries engine-written `version` (1, 2, …), `is_active` and
+    `supersedes` (the previous version's id). A new plan is refused (`400`, `version` error) while the
+    active plan is not `rejected`. Only the active (latest) plan drives the decision and gates assignments;
+    a superseded version drives nothing. A plan no longer blocks the decision's closure.
 
     **Paging.** `page` starts at 1; `limit` defaults to 20, maximum 100.
 servers:

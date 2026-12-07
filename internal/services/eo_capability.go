@@ -176,6 +176,8 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOPlanRouteCapability())
 	RegisterCapability(NewEOPlanAlignmentCapability())
 	RegisterCapability(NewEOSupportRequestCapability())
+	RegisterCapability(NewEOStatusRollupCapability())
+	RegisterCapability(NewEOPlanVersionCapability())
 	eoDefaultCapabilities.seal()
 }
 

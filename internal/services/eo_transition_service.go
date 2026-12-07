@@ -351,8 +351,10 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		// rules of §7.15. The three are ANDed, as AllowedRoles and
 		// RequireAssignee already are on the incident path: a transition that
 		// names both a role and a chair means the chair, acting in that role.
-		if err := s.checkActor(ctx, r, fresh, transition, actor); err != nil {
-			return err
+		if !eoIsSystemRun(ctx) {
+			if err := s.checkActor(ctx, r, fresh, transition, actor); err != nil {
+				return err
+			}
 		}
 
 		// 3. the requirements the transition carries.
@@ -483,16 +485,17 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 			return fmt.Errorf("encode new values: %w", err)
 		}
 		if err := r.CreateHistory(ctx, &models.EORecordHistory{
-			RecordID:      fresh.ID,
-			RecordTypeID:  fresh.RecordTypeID,
-			TransitionID:  &transition.ID,
-			FromStateID:   &transition.FromStateID,
-			ToStateID:     &transition.ToStateID,
-			PerformedByID: &actor.ID,
-			Comment:       strings.TrimSpace(input.Comment),
-			OldValues:     oldJSON,
-			NewValues:     newJSON,
-			CommentKind:   models.EOCommentKindTransition,
+			RecordID:       fresh.ID,
+			RecordTypeID:   fresh.RecordTypeID,
+			TransitionID:   &transition.ID,
+			FromStateID:    &transition.FromStateID,
+			ToStateID:      &transition.ToStateID,
+			PerformedByID:  &actor.ID,
+			Comment:        strings.TrimSpace(input.Comment),
+			OldValues:      oldJSON,
+			NewValues:      newJSON,
+			CommentKind:    models.EOCommentKindTransition,
+			IsSystemAction: eoIsSystemRun(ctx),
 		}); err != nil {
 			return err
 		}
@@ -549,6 +552,7 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 			log.Printf("eo: record %s: actions of transition %q failed after commit: %v", updated.Reference, transition.Code, err)
 		}
 	}
+	s.rollupAfterTransition(ctx, recType, caps, updated, transition, actor, input.Comment)
 	return updated, nil
 }
 
