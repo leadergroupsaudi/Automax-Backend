@@ -35,6 +35,7 @@ type eoPlanRouteConfig struct {
 	PlanTypeKey        string   `json:"plan_type_key"`
 	ApprovedStates     []string `json:"approved_states"`
 	PlanRequiredKey    string   `json:"plan_required_key"`
+	PlanRequiredValues []string `json:"plan_required_values"`
 	PlanTransitions    []string `json:"plan_transitions"`
 	DirectTransitions  []string `json:"direct_transitions"`
 	ApproveTransitions []string `json:"approve_transitions"`
@@ -130,7 +131,7 @@ func (c *eoPlanRouteCapability) OnTransition(ctx context.Context, read EOCapabil
 	if t == nil {
 		return nil
 	}
-	needsPlan := eoTruthy(eoFlattenStored(rec)[conf.PlanRequiredKey])
+	needsPlan := eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(rec)[conf.PlanRequiredKey])
 
 	switch {
 	case eoPlanRouteHas(conf.PlanTransitions, t.Code):

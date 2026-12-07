@@ -442,7 +442,6 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		// 7. the new state. A terminal state closes the record; leaving one
 		// re-opens it, so closed_at is cleared rather than left stale.
 		fresh.StateID = &transition.ToStateID
-		eoStampStateCompletion(recType.Key, toState.Code, fields, fresh)
 		if IsTerminal(toState) {
 			now := time.Now()
 			fresh.ClosedAt = &now

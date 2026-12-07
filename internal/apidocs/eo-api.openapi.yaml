@@ -28,6 +28,17 @@ info:
     `{ "success": false, "error": "summary", "errors": { "<field_key>": "message" } }`.
     Messages follow the `Accept-Language` header (`en` or `ar`).
 
+    **Directives and Decisions (CFF EO-DIR/DRF).** One parent type, `eo_directive` ("Decision / Directive",
+    `record_kind` = `decision` | `directive`), with children `eo_execution_plan` ("Decision Plan"),
+    `eo_assignment` (one per body), `eo_task` (under an assignment) and `eo_obstacle` (a log against a blocked
+    assignment or decision). `eo_execution_plan_stage` is retired (`is_active: false`).
+    Parent statuses: `draft`, `send_to_plan_adding`, `send_to_approve_plan`, `plan_approved`, `plan_rejected`,
+    `active`, `obstacles`, `completed`, `closure_rejected`, `closed`. `send_for_plan` runs only when
+    `plan_required` is `plan`, `activate` only when it is not; `approve_plan` and `start_execution` need an
+    approved plan. An assignment's `activate` (assigned → active) is refused until the plan is approved
+    when the decision needs one. Fields required at a state (`required_mode: at_state`) are demanded
+    by the transition that enters it.
+
     **Paging.** `page` starts at 1; `limit` defaults to 20, maximum 100.
 servers:
   - url: /api/v1
@@ -253,6 +264,7 @@ paths:
       summary: Execution tracker of one record
       description: |
         Plan, stages with their assignments, assignments without a stage, direct tasks and counts.
+        Stages are retired, so `stages` is empty and every assignment is under `assignments_without_stage`.
         Items here have no `status`; derive it from `closed_at`, `overdue` and the state type
         (done / overdue / not_started (initial state) / in_progress). On a Task the task itself is listed in `direct_tasks`.
       x-permissions: ["eo:view", "eo:<type_key>:view"]
@@ -784,7 +796,7 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/FieldErrorBody" }
-          example: { success: false, error: "Subject (Arabic) is required", errors: { subject_ar: "Subject (Arabic) is required", plan_end: "Plan end cannot be after the directive's due date (2026-12-31)" } }
+          example: { success: false, error: "Subject (Arabic) is required", errors: { subject_ar: "Subject (Arabic) is required", plan_submission_date: "Cannot be after the decision's due date (2026-12-31)" } }
     DestructiveRefusal:
       description: The change would affect existing records. Resend with `confirm_destructive`.
       content: { application/json: { schema: { $ref: "#/components/schemas/DestructiveRefusalBody" } } }
@@ -864,7 +876,7 @@ components:
         source: { type: string }
         owning_body_id: { type: string, format: uuid, nullable: true }
         assigned_user_id: { type: string, format: uuid, nullable: true, description: For assignments and tasks this follows the owner field. }
-        due_date: { type: string, format: date-time, nullable: true, description: "Plan: plan end. Stage: plan start + weeks so far. Assignment: its stage's end, else the directive's. Task/Directive: typed." }
+        due_date: { type: string, format: date-time, nullable: true, description: "Plan: its expected submission date. Assignment: typed, defaults to the decision's due date and cannot be later (moved back when the decision's date moves earlier). Task/Decision: typed." }
         closed_at: { type: string, format: date-time, nullable: true }
         created_by_id: { type: string, format: uuid }
         change_reason: { type: string }
@@ -1059,7 +1071,7 @@ components:
         start_date: { type: string, nullable: true }
         due_date: { type: string, format: date-time, nullable: true }
         closed_at: { type: string, format: date-time, nullable: true }
-        completion_rate: { type: number, nullable: true, description: "Task: 0 / 50 / 100 by state. Assignment: average of its tasks. Directive: average of its assignments." }
+        completion_rate: { type: number, nullable: true, description: "Task: its Actual %, typed. Assignment: average of its tasks. Decision: average of its assignments." }
         overdue: { type: boolean }
         tasks: { type: array, items: { $ref: "#/components/schemas/TrackerItem" } }
     TrackerRow:

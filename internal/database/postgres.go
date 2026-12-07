@@ -1221,6 +1221,7 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	// what that seed wrote. Same gate.
 	seedEOPilotWhenEnabled(db, cfg.EOPlatform.Enabled)
 	seedEOSupportRequestWhenEnabled(db, cfg.EOPlatform.Enabled)
+	seedEODirDrfWhenEnabled(db, cfg.EOPlatform.Enabled)
 
 	// KPI Owner and L1 Reviewer — global roles used by the KPI Workflow's
 	// Draft→Reviewed→Approved→Active→Closed lifecycle transitions
