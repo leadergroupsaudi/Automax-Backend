@@ -31,6 +31,9 @@ type EscalationGroupService struct {
 	policyService       *EscalationPolicyService
 	notificationService *NotificationService
 	frontendURL         string
+	eoRecords           repository.EORecordRepository
+	eoTypes             repository.EORecordTypeRepository
+	departments         repository.DepartmentRepository
 }
 
 func NewEscalationGroupService(groupRepo repository.EscalationGroupRepository, incidentRepo repository.IncidentRepository, userRepo repository.UserRepository, reportRepo repository.ReportRepository, notificationService *NotificationService, cfg config.EscalationConfig) *EscalationGroupService {
@@ -89,6 +92,12 @@ func (s *EscalationGroupService) Create(ctx context.Context, req *models.CreateE
 		}
 		group.ClassificationID = &id
 	}
+
+	recordTypeIDs, err := s.checkRecordTypes(ctx, req.RecordTypeIDs)
+	if err != nil {
+		return nil, err
+	}
+	group.RecordTypeIDs = recordTypeIDs
 
 	if err := s.groupRepo.Create(ctx, group); err != nil {
 		return nil, err
@@ -172,6 +181,13 @@ func (s *EscalationGroupService) Update(ctx context.Context, id uuid.UUID, req *
 	}
 	if req.IsActive != nil {
 		group.IsActive = *req.IsActive
+	}
+	if req.RecordTypeIDs != nil {
+		recordTypeIDs, err := s.checkRecordTypes(ctx, req.RecordTypeIDs)
+		if err != nil {
+			return nil, err
+		}
+		group.RecordTypeIDs = recordTypeIDs
 	}
 
 	if err := s.groupRepo.Update(ctx, group); err != nil {
@@ -358,8 +374,17 @@ func (s *EscalationGroupService) ProcessGroupEscalations(ctx context.Context) er
 		}
 		groupIncidents = deduped
 
+		// late EO records of the group's record types go out first, then move up the ladder
+		hadLateRecords := s.sendLateRecords(ctx, group, recipients)
+		s.moveLateRecordsUp(ctx, group)
+
 		if len(groupIncidents) == 0 {
 			log.Printf("[EscalationGroupService] Group '%s' — no breached incidents for classifications, skipping.", group.Name)
+			if hadLateRecords {
+				if err := s.groupRepo.UpdateLastNotifiedAt(ctx, group.ID, time.Now()); err != nil {
+					log.Printf("[EscalationGroupService] Failed to update last_notified_at for group '%s': %v", group.Name, err)
+				}
+			}
 			continue
 		}
 

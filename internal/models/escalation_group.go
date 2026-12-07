@@ -21,6 +21,9 @@ type EscalationGroup struct {
 	// Classifications supports multiple classifications per group.
 	Classifications []Classification `gorm:"many2many:escalation_group_classifications;" json:"classifications,omitempty"`
 
+	// RecordTypeIDs are the EO record types whose late records this group is also sent.
+	RecordTypeIDs TextArray `gorm:"type:text[]" json:"record_type_ids"`
+
 	// How often to send: hourly, every_6_hours, every_12_hours, daily, weekly, bi_weekly, monthly
 	Frequency string `gorm:"size:20;not null;default:'daily'" json:"frequency"`
 
@@ -82,7 +85,8 @@ type CreateEscalationGroupRequest struct {
 	IsActive *bool                          `json:"is_active"`
 	Targets  []EscalationGroupTargetRequest `json:"targets"`
 	// Deprecated: use Targets instead
-	UserIDs []string `json:"user_ids" validate:"omitempty,dive,uuid"`
+	UserIDs       []string `json:"user_ids" validate:"omitempty,dive,uuid"`
+	RecordTypeIDs []string `json:"record_type_ids" validate:"omitempty,dive,uuid"`
 }
 
 type UpdateEscalationGroupRequest struct {
@@ -102,6 +106,8 @@ type UpdateEscalationGroupRequest struct {
 	Targets  []EscalationGroupTargetRequest `json:"targets"` // nil = no change; non-nil = full replacement
 	// Deprecated: use Targets instead
 	UserIDs []string `json:"user_ids" validate:"omitempty,dive,uuid"`
+	// nil = no change; non-nil = full replacement
+	RecordTypeIDs []string `json:"record_type_ids" validate:"omitempty,dive,uuid"`
 }
 
 // Response type ---
@@ -112,6 +118,7 @@ type EscalationGroupResponse struct {
 	ClassificationID  *uuid.UUID                      `json:"classification_id,omitempty"`
 	Classification    *ClassificationResponse         `json:"classification,omitempty"`
 	Classifications   []ClassificationResponse        `json:"classifications"`
+	RecordTypeIDs     []string                        `json:"record_type_ids"`
 	Frequency         string                          `json:"frequency"`
 	ScheduledTime     string                          `json:"scheduled_time"`
 	Channel           string                          `json:"channel"`
@@ -140,6 +147,7 @@ func ToEscalationGroupResponse(g *EscalationGroup) EscalationGroupResponse {
 		IsActive:          g.IsActive,
 		LastNotifiedAt:    g.LastNotifiedAt,
 		Classifications:   []ClassificationResponse{},
+		RecordTypeIDs:     []string{},
 		Targets:           []EscalationGroupTargetResponse{},
 		Users:             []UserResponse{},
 		CreatedAt:         g.CreatedAt,
@@ -152,6 +160,7 @@ func ToEscalationGroupResponse(g *EscalationGroup) EscalationGroupResponse {
 	for _, c := range g.Classifications {
 		resp.Classifications = append(resp.Classifications, ToClassificationResponse(&c))
 	}
+	resp.RecordTypeIDs = append(resp.RecordTypeIDs, g.RecordTypeIDs...)
 	for _, t := range g.Targets {
 		tr := EscalationGroupTargetResponse{
 			ID:              t.ID,

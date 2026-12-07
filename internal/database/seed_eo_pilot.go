@@ -477,6 +477,7 @@ var eoPilotSteps = []eoPilotStep{
 	{key: eoAssignmentCompletionFromTasksStepKey, run: eoAssignmentCompletionFromTasks},
 	{key: eoTaskDueDateEnteredStepKey, run: eoTaskDueDateEntered},
 	{key: eoScheduleDueDatesStepKey, run: eoScheduleDueDates},
+	{key: eoEscalationLadderStepKey, run: eoEscalationLadder},
 	// Client's 2026-11-27 Arabic sign-off. CONVERGENT, and placed LAST so it
 	// reads the catalogue as every step above has shaped it: overwrites
 	// label_ar only where it still equals the English placeholder, so a
