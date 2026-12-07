@@ -12,7 +12,23 @@ import (
 	"gorm.io/gorm"
 )
 
-const eoDirDrfStepKey = "dir_drf_rework"
+const (
+	eoDirDrfStepKey       = "dir_drf_rework"
+	eoDirDrfRetireStepKey = "dir_drf_retire_drafting"
+)
+
+type eoDirDrfStep struct {
+	key  string
+	run  func(*gorm.DB) error
+	done string
+}
+
+var eoDirDrfSteps = []eoDirDrfStep{
+	{eoDirDrfStepKey, eoSeedDirDrf, "record types reshaped to the Directives and Decisions CFF"},
+	{eoDirDrfRetireStepKey, eoDDRetireDrafting, "Draft Decision Study, Decision Record and Objection retired"},
+}
+
+var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
 
 const (
 	eoObstacleTypeKey       = "eo_obstacle"
@@ -428,25 +444,34 @@ func seedEODirDrfWhenEnabled(db *gorm.DB, enabled bool) {
 	if dir == 0 {
 		return
 	}
+	for _, step := range eoDirDrfSteps {
+		if !eoApplyDirDrfStep(db, step) {
+			return
+		}
+	}
+}
+
+func eoApplyDirDrfStep(db *gorm.DB, step eoDirDrfStep) bool {
 	var done int64
-	if err := db.Model(&models.EOSeedStep{}).Where("key = ?", eoDirDrfStepKey).Count(&done).Error; err != nil {
-		log.Printf("EO DIR/DRF seed: could not check whether it is applied: %v", err)
-		return
+	if err := db.Model(&models.EOSeedStep{}).Where("key = ?", step.key).Count(&done).Error; err != nil {
+		log.Printf("EO DIR/DRF seed %q: could not check whether it is applied: %v", step.key, err)
+		return false
 	}
 	if done > 0 {
-		return
+		return true
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
-		if err := eoSeedDirDrf(tx); err != nil {
+		if err := step.run(tx); err != nil {
 			return err
 		}
-		return tx.Create(&models.EOSeedStep{Key: eoDirDrfStepKey}).Error
+		return tx.Create(&models.EOSeedStep{Key: step.key}).Error
 	})
 	if err != nil {
-		log.Printf("EO DIR/DRF seed FAILED and was rolled back: %v", err)
-		return
+		log.Printf("EO DIR/DRF seed %q FAILED and was rolled back: %v", step.key, err)
+		return false
 	}
-	log.Printf("EO DIR/DRF seed: record types reshaped to the Directives and Decisions CFF")
+	log.Printf("EO DIR/DRF seed: %s", step.done)
+	return true
 }
 
 func eoSeedDirDrf(tx *gorm.DB) error {
@@ -500,9 +525,8 @@ func eoSeedDirDrf(tx *gorm.DB) error {
 		}
 	}
 
-	if err := tx.Model(&models.EORecordType{}).Where("key = ?", eoStageTypeKey).
-		Update("is_active", false).Error; err != nil {
-		return fmt.Errorf("retire record type %q: %w", eoStageTypeKey, err)
+	if err := eoDDRetireTypes(tx, eoStageTypeKey); err != nil {
+		return err
 	}
 
 	if err := eoDDLinkTypes(tx); err != nil {
@@ -512,6 +536,18 @@ func eoSeedDirDrf(tx *gorm.DB) error {
 		return err
 	}
 	return eoDDGrants(tx)
+}
+
+func eoDDRetireDrafting(tx *gorm.DB) error {
+	return eoDDRetireTypes(tx, eoDDRetiredDraftingTypes...)
+}
+
+func eoDDRetireTypes(tx *gorm.DB, keys ...string) error {
+	if err := tx.Model(&models.EORecordType{}).Where("key IN ?", keys).
+		Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("retire record types %v: %w", keys, err)
+	}
+	return nil
 }
 
 func eoDDTypeByKey(tx *gorm.DB, key string) (models.EORecordType, error) {
