@@ -723,6 +723,7 @@ type eoRecordService struct {
 	// DEFAULT '' and every record made before this existed has it.
 	folders *eoDocumentaFolders
 	notices EOAssignmentNotifier
+	rollup  EOStatusRollup
 }
 
 // EORecordOption configures the record service at construction. It exists so
@@ -1063,6 +1064,9 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	}
 	if s.notices != nil {
 		s.notices.Notify(ctx, t.Key, nil, rec, actor)
+	}
+	if s.rollup != nil {
+		s.rollup.AfterCreate(ctx, rec, actor)
 	}
 	return rec, nil
 }

@@ -1,0 +1,392 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/automax/backend/internal/models"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+)
+
+const (
+	EOBodyManagerKey      = "body_manager"
+	EOAssignmentBodiesKey = "assignment_bodies"
+	EOTaskPlanKey         = "task_plan"
+)
+
+type eoBodyManagerSource interface {
+	BodyManager(ctx context.Context, bodyID uuid.UUID) (*uuid.UUID, error)
+}
+
+func (d *eoCapabilityReader) BodyManager(ctx context.Context, bodyID uuid.UUID) (*uuid.UUID, error) {
+	managers, err := d.records.BodyManagers(ctx, []uuid.UUID{bodyID})
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := managers[bodyID]; ok {
+		return &m, nil
+	}
+	return nil, nil
+}
+
+func eoIDString(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case *uuid.UUID:
+		if x == nil {
+			return ""
+		}
+		return x.String()
+	case uuid.UUID:
+		if x == uuid.Nil {
+			return ""
+		}
+		return x.String()
+	case string:
+		return strings.TrimSpace(x)
+	case map[string]any:
+		return eoIDString(x["id"])
+	}
+	return ""
+}
+
+func eoDecodeStrict(cfg datatypes.JSON, key string, out any) error {
+	if len(bytes.TrimSpace(cfg)) == 0 {
+		return fmt.Errorf("%s: config is required", key)
+	}
+	dec := json.NewDecoder(bytes.NewReader(cfg))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return fmt.Errorf("%s: bad config: %w", key, err)
+	}
+	return nil
+}
+
+func eoIsNewChild(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, typeKey string) ([]models.EORecord, bool, error) {
+	if rec.ParentRecordID == nil {
+		return nil, false, nil
+	}
+	kids, err := read.Children(ctx, *rec.ParentRecordID, typeKey)
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range kids {
+		if kids[i].ID == rec.ID {
+			return kids, false, nil
+		}
+	}
+	return kids, true, nil
+}
+
+type eoBodyManagerConfig struct {
+	Pairs []struct {
+		BodyKey    string `json:"body_key"`
+		ManagerKey string `json:"manager_key"`
+	} `json:"pairs"`
+}
+
+func eoParseBodyManager(cfg datatypes.JSON) (eoBodyManagerConfig, error) {
+	var out eoBodyManagerConfig
+	if err := eoDecodeStrict(cfg, EOBodyManagerKey, &out); err != nil {
+		return out, err
+	}
+	if len(out.Pairs) == 0 {
+		return out, fmt.Errorf("%s: config names no pairs", EOBodyManagerKey)
+	}
+	for _, p := range out.Pairs {
+		if strings.TrimSpace(p.BodyKey) == "" || strings.TrimSpace(p.ManagerKey) == "" {
+			return out, fmt.Errorf("%s: every pair needs body_key and manager_key", EOBodyManagerKey)
+		}
+	}
+	return out, nil
+}
+
+type eoBodyManagerCapability struct {
+	eoReservesNoKeys
+}
+
+func NewEOBodyManagerCapability() Capability { return &eoBodyManagerCapability{} }
+
+func (c *eoBodyManagerCapability) Key() string { return EOBodyManagerKey }
+
+func (c *eoBodyManagerCapability) ValidateWorkflow(cfg datatypes.JSON, wf *models.Workflow) error {
+	_, err := eoParseBodyManager(cfg)
+	return err
+}
+
+func (c *eoBodyManagerCapability) Validate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]string, error) {
+	_, err := eoParseBodyManager(cfg)
+	return nil, err
+}
+
+func (c *eoBodyManagerCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
+	_, err := eoParseBodyManager(cfg)
+	return err
+}
+
+func (c *eoBodyManagerCapability) Timers(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) ([]models.EOTimer, error) {
+	return nil, nil
+}
+
+func (c *eoBodyManagerCapability) Derive(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]any, error) {
+	conf, err := eoParseBodyManager(cfg)
+	if err != nil {
+		return nil, err
+	}
+	src, ok := read.(eoBodyManagerSource)
+	if !ok {
+		return nil, nil
+	}
+	values := eoFlattenStored(rec)
+	out := map[string]any{}
+	for _, p := range conf.Pairs {
+		id, err := uuid.Parse(eoIDString(values[p.BodyKey]))
+		if err != nil {
+			out[p.ManagerKey] = nil
+			continue
+		}
+		manager, err := src.BodyManager(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("%s: read the manager of %s: %w", EOBodyManagerKey, id, err)
+		}
+		if manager == nil {
+			out[p.ManagerKey] = nil
+			continue
+		}
+		out[p.ManagerKey] = manager.String()
+	}
+	return out, nil
+}
+
+type eoAssignmentBodiesConfig struct {
+	AssignmentTypeKey string `json:"assignment_type_key"`
+	DecisionTypeKey   string `json:"decision_type_key"`
+	BodyKey           string `json:"body_key"`
+	RoleKey           string `json:"role_key"`
+	PrimaryValue      string `json:"primary_value"`
+	OwnerKey          string `json:"owner_key"`
+}
+
+func eoParseAssignmentBodies(cfg datatypes.JSON) (eoAssignmentBodiesConfig, error) {
+	var out eoAssignmentBodiesConfig
+	if err := eoDecodeStrict(cfg, EOAssignmentBodiesKey, &out); err != nil {
+		return out, err
+	}
+	if out.AssignmentTypeKey == "" || out.DecisionTypeKey == "" || out.BodyKey == "" ||
+		out.RoleKey == "" || out.PrimaryValue == "" || out.OwnerKey == "" {
+		return out, fmt.Errorf("%s: config needs assignment_type_key, decision_type_key, body_key, role_key, primary_value and owner_key", EOAssignmentBodiesKey)
+	}
+	return out, nil
+}
+
+type eoAssignmentBodiesCapability struct {
+	eoReservesNoKeys
+}
+
+func NewEOAssignmentBodiesCapability() Capability { return &eoAssignmentBodiesCapability{} }
+
+func (c *eoAssignmentBodiesCapability) Key() string { return EOAssignmentBodiesKey }
+
+func (c *eoAssignmentBodiesCapability) ValidateWorkflow(cfg datatypes.JSON, wf *models.Workflow) error {
+	_, err := eoParseAssignmentBodies(cfg)
+	return err
+}
+
+func (c *eoAssignmentBodiesCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
+	_, err := eoParseAssignmentBodies(cfg)
+	return err
+}
+
+func (c *eoAssignmentBodiesCapability) Derive(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]any, error) {
+	_, err := eoParseAssignmentBodies(cfg)
+	return nil, err
+}
+
+func (c *eoAssignmentBodiesCapability) Timers(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) ([]models.EOTimer, error) {
+	return nil, nil
+}
+
+func (c *eoAssignmentBodiesCapability) Validate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]string, error) {
+	conf, err := eoParseAssignmentBodies(cfg)
+	if err != nil || rec.ParentRecordID == nil {
+		return nil, err
+	}
+	parent, err := read.Record(ctx, *rec.ParentRecordID)
+	if err != nil || parent == nil {
+		return nil, err
+	}
+	decisionType, err := read.RecordType(ctx, conf.DecisionTypeKey)
+	if err != nil || decisionType == nil || parent.RecordTypeID != decisionType.ID {
+		return nil, err
+	}
+	siblings, isNew, err := eoIsNewChild(ctx, read, rec, conf.AssignmentTypeKey)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read assignments: %w", EOAssignmentBodiesKey, err)
+	}
+
+	values := eoFlattenStored(rec)
+	body := eoIDString(values[conf.BodyKey])
+	role := strings.TrimSpace(fmt.Sprint(values[conf.RoleKey]))
+	owner := eoIDString(eoFlattenStored(parent)[conf.OwnerKey])
+	errs := map[string]string{}
+
+	if isNew && body != "" && owner != "" {
+		if role == conf.PrimaryValue && body != owner {
+			errs[conf.RoleKey] = fmt.Sprintf("the primary assignment belongs to the owning body of %s; choose Supporting for another department", parent.Reference)
+		}
+		if role != conf.PrimaryValue && body == owner {
+			errs[conf.RoleKey] = fmt.Sprintf("the owning body's assignment on %s is the Primary one", parent.Reference)
+		}
+	}
+	if body != "" {
+		for i := range siblings {
+			if siblings[i].ID == rec.ID {
+				continue
+			}
+			if eoIDString(eoFlattenStored(&siblings[i])[conf.BodyKey]) == body {
+				errs[conf.BodyKey] = fmt.Sprintf("this department already has an assignment on %s (%s)", parent.Reference, siblings[i].Reference)
+				break
+			}
+		}
+	}
+	return errs, nil
+}
+
+type eoTaskPlanConfig struct {
+	TaskTypeKey        string   `json:"task_type_key"`
+	AssignmentTypeKey  string   `json:"assignment_type_key"`
+	DecisionTypeKey    string   `json:"decision_type_key"`
+	PlanTypeKey        string   `json:"plan_type_key"`
+	PlanKey            string   `json:"plan_key"`
+	PlanRequiredKey    string   `json:"plan_required_key"`
+	PlanRequiredValues []string `json:"plan_required_values"`
+	RejectedStates     []string `json:"rejected_states"`
+}
+
+func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
+	var out eoTaskPlanConfig
+	if err := eoDecodeStrict(cfg, EOTaskPlanKey, &out); err != nil {
+		return out, err
+	}
+	if out.TaskTypeKey == "" || out.AssignmentTypeKey == "" || out.DecisionTypeKey == "" ||
+		out.PlanTypeKey == "" || out.PlanKey == "" {
+		return out, fmt.Errorf("%s: config needs task_type_key, assignment_type_key, decision_type_key, plan_type_key and plan_key", EOTaskPlanKey)
+	}
+	return out, nil
+}
+
+type eoTaskPlanCapability struct {
+	eoReservesNoKeys
+}
+
+func NewEOTaskPlanCapability() Capability { return &eoTaskPlanCapability{} }
+
+func (c *eoTaskPlanCapability) Key() string { return EOTaskPlanKey }
+
+func (c *eoTaskPlanCapability) ValidateWorkflow(cfg datatypes.JSON, wf *models.Workflow) error {
+	_, err := eoParseTaskPlan(cfg)
+	return err
+}
+
+func (c *eoTaskPlanCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
+	_, err := eoParseTaskPlan(cfg)
+	return err
+}
+
+func (c *eoTaskPlanCapability) Derive(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]any, error) {
+	_, err := eoParseTaskPlan(cfg)
+	return nil, err
+}
+
+func (c *eoTaskPlanCapability) Timers(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) ([]models.EOTimer, error) {
+	return nil, nil
+}
+
+func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]string, error) {
+	conf, err := eoParseTaskPlan(cfg)
+	if err != nil || rec.ParentRecordID == nil {
+		return nil, err
+	}
+	parent, err := read.Record(ctx, *rec.ParentRecordID)
+	if err != nil || parent == nil {
+		return nil, err
+	}
+	types := map[string]*models.EORecordType{}
+	for _, key := range []string{conf.AssignmentTypeKey, conf.DecisionTypeKey, conf.PlanTypeKey} {
+		t, err := read.RecordType(ctx, key)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", EOTaskPlanKey, err)
+		}
+		if t == nil {
+			return nil, fmt.Errorf("%s: no record type %q", EOTaskPlanKey, key)
+		}
+		types[key] = t
+	}
+	_, isNew, err := eoIsNewChild(ctx, read, rec, conf.TaskTypeKey)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read tasks: %w", EOTaskPlanKey, err)
+	}
+
+	if parent.RecordTypeID == types[conf.DecisionTypeKey].ID {
+		if !isNew {
+			return nil, nil
+		}
+		return map[string]string{"parent_record_id": fmt.Sprintf(
+			"a task hangs off an assignment of %s, not off the decision itself", parent.Reference)}, nil
+	}
+	if parent.RecordTypeID != types[conf.AssignmentTypeKey].ID || parent.ParentRecordID == nil {
+		return nil, nil
+	}
+	decision, err := read.Record(ctx, *parent.ParentRecordID)
+	if err != nil || decision == nil || decision.RecordTypeID != types[conf.DecisionTypeKey].ID {
+		return nil, err
+	}
+
+	planRef := eoIDString(eoFlattenStored(rec)[conf.PlanKey])
+	if planRef == "" {
+		if isNew && conf.PlanRequiredKey != "" &&
+			eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(decision)[conf.PlanRequiredKey]) {
+			return map[string]string{conf.PlanKey: fmt.Sprintf(
+				"%s works to a plan; choose its plan for this task", decision.Reference)}, nil
+		}
+		return nil, nil
+	}
+	planID, err := uuid.Parse(planRef)
+	if err != nil {
+		return map[string]string{conf.PlanKey: "is not a plan reference"}, nil
+	}
+	plan, err := read.Record(ctx, planID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read plan: %w", EOTaskPlanKey, err)
+	}
+	if plan == nil || plan.RecordTypeID != types[conf.PlanTypeKey].ID ||
+		plan.ParentRecordID == nil || *plan.ParentRecordID != decision.ID {
+		return map[string]string{conf.PlanKey: fmt.Sprintf("choose a plan of %s", decision.Reference)}, nil
+	}
+	if !isNew {
+		return nil, nil
+	}
+	plans, err := read.Children(ctx, decision.ID, conf.PlanTypeKey)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read plans: %w", EOTaskPlanKey, err)
+	}
+	active := eoActivePlan(plans)
+	if active != nil && active.ID != plan.ID {
+		return map[string]string{conf.PlanKey: fmt.Sprintf(
+			"plan %s is superseded; tasks go on the active plan %s", plan.Reference, active.Reference)}, nil
+	}
+	code, err := read.StateCode(ctx, plan.StateID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read plan state: %w", EOTaskPlanKey, err)
+	}
+	if eoHas(conf.RejectedStates, code) {
+		return map[string]string{conf.PlanKey: fmt.Sprintf(
+			"plan %s was rejected; tasks go on its next version", plan.Reference)}, nil
+	}
+	return nil, nil
+}

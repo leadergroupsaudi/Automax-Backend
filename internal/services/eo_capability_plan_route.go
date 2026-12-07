@@ -150,8 +150,8 @@ func (c *eoPlanRouteCapability) OnTransition(ctx context.Context, read EOCapabil
 			return fmt.Errorf("plan_route: read plans: %w", err)
 		}
 		gate := eoPlanGateConfig{ApprovedStates: conf.ApprovedStates}
-		for i := range plans {
-			code, err := read.StateCode(ctx, plans[i].StateID)
+		if active := eoActivePlan(plans); active != nil {
+			code, err := read.StateCode(ctx, active.StateID)
 			if err != nil {
 				return fmt.Errorf("plan_route: read plan state: %w", err)
 			}
