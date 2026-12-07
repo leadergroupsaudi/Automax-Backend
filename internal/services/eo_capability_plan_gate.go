@@ -15,16 +15,17 @@ import (
 // EOPlanGateKey is the registry key of the plan-gate capability.
 const EOPlanGateKey = "plan_gate"
 
-
 type eoPlanGateCapability struct {
 	eoReservesNoKeys
 	eoConstrainsNoWorkflow
 }
 
 type eoPlanGateConfig struct {
-	PlanTypeKey     string   `json:"plan_type_key"`
-	ApprovedStates  []string `json:"approved_states"`
-	PlanRequiredKey string   `json:"plan_required_key"`
+	PlanTypeKey        string   `json:"plan_type_key"`
+	ApprovedStates     []string `json:"approved_states"`
+	PlanRequiredKey    string   `json:"plan_required_key"`
+	PlanRequiredValues []string `json:"plan_required_values"`
+	GateTransitions    []string `json:"gate_transitions"`
 }
 
 // The field the refusal is reported on: the create request's parent.
@@ -62,7 +63,33 @@ func (c *eoPlanGateCapability) parse(cfg datatypes.JSON) (eoPlanGateConfig, erro
 		return out, fmt.Errorf("plan_gate: config names no approved_states, so nothing could ever be issued")
 	}
 	out.ApprovedStates = states
+	codes := make([]string, 0, len(out.GateTransitions))
+	for _, s := range out.GateTransitions {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return out, fmt.Errorf("plan_gate: gate_transitions holds an empty transition code")
+		}
+		codes = append(codes, s)
+	}
+	out.GateTransitions = codes
 	return out, nil
+}
+
+func eoPlanNeeded(values []string, v any) bool {
+	if len(values) == 0 {
+		return eoTruthy(v)
+	}
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	s = strings.TrimSpace(s)
+	for _, want := range values {
+		if strings.EqualFold(s, strings.TrimSpace(want)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (cfg eoPlanGateConfig) approved(code string) bool {
@@ -98,10 +125,9 @@ func (c *eoPlanGateCapability) Validate(ctx context.Context, read EOCapabilityRe
 	if err != nil {
 		return nil, err
 	}
-	if rec.ParentRecordID == nil {
+	if rec.ParentRecordID == nil || len(conf.GateTransitions) > 0 {
 		return nil, nil
 	}
-	// Only the issue is gated: an existing record is being edited or moved.
 	stored, err := read.Record(ctx, rec.ID)
 	if err != nil {
 		return nil, fmt.Errorf("plan_gate: load stored record: %w", err)
@@ -109,12 +135,16 @@ func (c *eoPlanGateCapability) Validate(ctx context.Context, read EOCapabilityRe
 	if stored != nil {
 		return nil, nil
 	}
+	return c.gate(ctx, read, conf, rec, "assignments can be issued")
+}
+
+func (c *eoPlanGateCapability) gate(ctx context.Context, read EOCapabilityReader, conf eoPlanGateConfig, rec *models.EORecord, what string) (map[string]string, error) {
 	parent, err := read.Record(ctx, *rec.ParentRecordID)
 	if err != nil {
 		return nil, fmt.Errorf("plan_gate: load parent: %w", err)
 	}
 	if parent == nil {
-		return nil, nil // the create pipeline refuses a missing parent itself
+		return nil, nil
 	}
 	planType, err := read.RecordType(ctx, conf.PlanTypeKey)
 	if err != nil {
@@ -124,7 +154,6 @@ func (c *eoPlanGateCapability) Validate(ctx context.Context, read EOCapabilityRe
 		return nil, fmt.Errorf("plan_gate: plan_type_key %q names no record type", conf.PlanTypeKey)
 	}
 
-	// Issued under the plan itself.
 	if parent.RecordTypeID == planType.ID {
 		code, err := read.StateCode(ctx, parent.StateID)
 		if err != nil {
@@ -134,10 +163,9 @@ func (c *eoPlanGateCapability) Validate(ctx context.Context, read EOCapabilityRe
 			return nil, nil
 		}
 		return map[string]string{eoPlanGateErrorKey: fmt.Sprintf(
-			"execution plan %s is not approved yet; assignments can be issued once it is approved", parent.Reference)}, nil
+			"plan %s is not approved yet; %s once it is approved", parent.Reference, what)}, nil
 	}
 
-	// Issued under the directive: its plan, if it has one, must be approved.
 	plans, err := read.Children(ctx, parent.ID, conf.PlanTypeKey)
 	if err != nil {
 		return nil, fmt.Errorf("plan_gate: read plans: %w", err)
@@ -153,11 +181,11 @@ func (c *eoPlanGateCapability) Validate(ctx context.Context, read EOCapabilityRe
 	}
 	if len(plans) > 0 {
 		return map[string]string{eoPlanGateErrorKey: fmt.Sprintf(
-			"the execution plan of %s is not approved yet; assignments can be issued once it is approved", parent.Reference)}, nil
+			"the plan of %s is not approved yet; %s once it is approved", parent.Reference, what)}, nil
 	}
-	if conf.PlanRequiredKey != "" && eoTruthy(eoFlattenStored(parent)[conf.PlanRequiredKey]) {
+	if conf.PlanRequiredKey != "" && eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(parent)[conf.PlanRequiredKey]) {
 		return map[string]string{eoPlanGateErrorKey: fmt.Sprintf(
-			"%s requires an execution plan; prepare it and have it approved before issuing assignments", parent.Reference)}, nil
+			"%s requires a plan; prepare it and have it approved first (%s once it is approved)", parent.Reference, what)}, nil
 	}
 	return nil, nil
 }
@@ -170,6 +198,20 @@ func (c *eoPlanGateCapability) Derive(ctx context.Context, read EOCapabilityRead
 }
 
 func (c *eoPlanGateCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
+	conf, err := c.parse(cfg)
+	if err != nil {
+		return err
+	}
+	if t == nil || rec == nil || rec.ParentRecordID == nil || !eoPlanRouteHas(conf.GateTransitions, t.Code) {
+		return nil
+	}
+	errs, err := c.gate(ctx, read, conf, rec, "work can start")
+	if err != nil {
+		return err
+	}
+	if len(errs) > 0 {
+		return eoValidationError(errs)
+	}
 	return nil
 }
 

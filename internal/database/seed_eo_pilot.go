@@ -379,7 +379,6 @@ type eoPilotStep struct {
 }
 
 var eoPilotSteps = []eoPilotStep{
-	{key: eoPurgeRecordsStepKey, run: eoPurgeRecords},
 	{key: "remove_smoke_configuration", run: eoRemoveSmokeConfiguration},
 	{key: "mark_base_labels_unsigned", run: func(tx *gorm.DB) (bool, error) { return true, eoMarkBaseLabelsUnsigned(tx) }},
 	{key: "seed_root_types", run: eoSeedRootTypes},
