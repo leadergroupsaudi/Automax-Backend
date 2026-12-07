@@ -13,12 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// how many records one email lists
-const eoLateRecordsLimit = 100
-
-// days late at which a record moves to each unit in models.EOLadderDepartmentCodes
-var eoLadderDaysLate = []int{3, 7, 14}
-
 // SetEORecords lets the group job send late EO records and move them up the ladder.
 func (s *EscalationGroupService) SetEORecords(records repository.EORecordRepository, types repository.EORecordTypeRepository, departments repository.DepartmentRepository) {
 	s.eoRecords = records
@@ -82,7 +76,7 @@ func (s *EscalationGroupService) sendLateRecords(ctx context.Context, group mode
 			SortBy:        "due_date",
 			SortDir:       "asc",
 			Page:          1,
-			Limit:         eoLateRecordsLimit,
+			Limit:         s.cfg.LateRecordsLimit,
 		}
 		eoScopeToUser(&f, user)
 		rows, total, err := s.eoRecords.List(ctx, &f)
@@ -176,10 +170,16 @@ func eoLateRecordsEmail(lang, firstName string, rows []models.EORecord, total in
 	return subject, b.String()
 }
 
-// moveLateRecordsUp moves each late record of the group's record types up the ladder,
-// e.g. 3 days late to Executive Office, 7 to HE Secretaries, 14 to H.E.
+// moveLateRecordsUp moves each late record of the group's record types up the ladder.
+// The days come from ESCALATION_LADDER_DAYS_LATE, by default 3 days late to Executive Office,
+// 7 to HE Secretaries and 14 to H.E.
 func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group models.EscalationGroup) {
 	if len(group.RecordTypeIDs) == 0 || s.eoRecords == nil || s.departments == nil {
+		return
+	}
+	days := s.cfg.LadderDaysLate
+	if len(days) != len(models.EOLadderDepartmentCodes) {
+		log.Printf("[EscalationGroupService] Group '%s' — ESCALATION_LADDER_DAYS_LATE needs %d values, got %v, late records are not moved.", group.Name, len(models.EOLadderDepartmentCodes), days)
 		return
 	}
 	ladder := make([]*models.Department, len(models.EOLadderDepartmentCodes))
@@ -192,6 +192,7 @@ func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group mo
 		ladder[i] = d
 	}
 
+	seen := 0
 	for page := 1; ; page++ {
 		f := models.EORecordFilter{
 			RecordTypeID:  []string(group.RecordTypeIDs),
@@ -200,7 +201,7 @@ func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group mo
 			SortBy:        "due_date",
 			SortDir:       "asc",
 			Page:          page,
-			Limit:         eoLateRecordsLimit,
+			Limit:         s.cfg.LateRecordsLimit,
 		}
 		rows, total, err := s.eoRecords.List(ctx, &f)
 		if err != nil {
@@ -208,20 +209,22 @@ func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group mo
 			return
 		}
 		for _, rec := range rows {
-			if err := s.moveUp(ctx, rec, ladder); err != nil {
+			if err := s.moveUp(ctx, rec, ladder, days); err != nil {
 				log.Printf("[EscalationGroupService] record %s: move up the ladder: %v", rec.Reference, err)
 			}
 		}
-		if len(rows) == 0 || int64(page*eoLateRecordsLimit) >= total {
+		// count the rows we got, the list may use its own page size if the limit is out of range
+		seen += len(rows)
+		if len(rows) == 0 || int64(seen) >= total {
 			return
 		}
 	}
 }
 
-func (s *EscalationGroupService) moveUp(ctx context.Context, rec models.EORecord, ladder []*models.Department) error {
+func (s *EscalationGroupService) moveUp(ctx context.Context, rec models.EORecord, ladder []*models.Department, ladderDays []int) error {
 	days := eoDaysLate(rec.DueDate)
 	step := -1
-	for i, d := range eoLadderDaysLate {
+	for i, d := range ladderDays {
 		if days >= d {
 			step = i
 		}

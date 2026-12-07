@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 
+	"github.com/automax/backend/internal/config"
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/internal/repository"
 )
@@ -72,6 +73,7 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 	sec := &models.Department{ID: uuid.New(), Name: "HE Secretaries"}
 	he := &models.Department{ID: uuid.New(), Name: "H.E."}
 	ladder := []*models.Department{eo, sec, he}
+	days := []int{3, 7, 14}
 	depts := &eoLadderDepts{byID: map[uuid.UUID]*models.Department{legal.ID: legal, eo.ID: eo, sec.ID: sec, he.ID: he}}
 
 	due := func(daysLate int) *time.Time {
@@ -100,7 +102,7 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 			records := &eoLadderRecords{}
 			s := &EscalationGroupService{eoRecords: records, departments: depts}
 			tc.rec.ID, tc.rec.RecordTypeID, tc.rec.Reference = uuid.New(), uuid.New(), "EO-DIR-2026-001-A1"
-			if err := s.moveUp(context.Background(), tc.rec, ladder); err != nil {
+			if err := s.moveUp(context.Background(), tc.rec, ladder, days); err != nil {
 				t.Fatal(err)
 			}
 			moved := tc.wantValue != "" || tc.wantOwner != nil
@@ -123,11 +125,33 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 		records := &eoLadderRecords{}
 		s := &EscalationGroupService{eoRecords: records, departments: depts}
 		rec := models.EORecord{ID: uuid.New(), RecordTypeID: uuid.New(), DueDate: due(3), Values: withBody(legal.ID)}
-		if err := s.moveUp(context.Background(), rec, ladder); err != nil {
+		if err := s.moveUp(context.Background(), rec, ladder, days); err != nil {
 			t.Fatal(err)
 		}
 		if len(records.history) != 1 || records.history[0].Comment != "Escalated 3 days late: moved from Legal Affairs to Executive Office" || !records.history[0].IsSystemAction {
 			t.Errorf("history %v", records.history)
+		}
+	})
+
+	t.Run("days come from the settings", func(t *testing.T) {
+		records := &eoLadderRecords{}
+		s := &EscalationGroupService{eoRecords: records, departments: depts}
+		rec := models.EORecord{ID: uuid.New(), RecordTypeID: uuid.New(), DueDate: due(2), Values: withBody(legal.ID)}
+		if err := s.moveUp(context.Background(), rec, ladder, []int{1, 2, 5}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := records.values["assigned_body"].(string); got != sec.ID.String() {
+			t.Errorf("2 days late with 1,2,5 should go to HE Secretaries, got %q", got)
+		}
+	})
+
+	t.Run("wrong number of days moves nothing", func(t *testing.T) {
+		records := &eoLadderRecords{}
+		s := &EscalationGroupService{eoRecords: records, departments: depts, cfg: config.EscalationConfig{LadderDaysLate: []int{3, 7}}}
+		group := models.EscalationGroup{Name: "two days only", RecordTypeIDs: models.TextArray{uuid.New().String()}}
+		s.moveLateRecordsUp(context.Background(), group)
+		if records.values != nil || records.updated != nil || len(records.history) != 0 {
+			t.Errorf("nothing should move, got values %v history %v", records.values, records.history)
 		}
 	})
 }

@@ -34,6 +34,7 @@ type EscalationGroupService struct {
 	eoRecords           repository.EORecordRepository
 	eoTypes             repository.EORecordTypeRepository
 	departments         repository.DepartmentRepository
+	cfg                 config.EscalationConfig
 }
 
 func NewEscalationGroupService(groupRepo repository.EscalationGroupRepository, incidentRepo repository.IncidentRepository, userRepo repository.UserRepository, reportRepo repository.ReportRepository, notificationService *NotificationService, cfg config.EscalationConfig) *EscalationGroupService {
@@ -43,6 +44,7 @@ func NewEscalationGroupService(groupRepo repository.EscalationGroupRepository, i
 		userRepo:            userRepo,
 		reportRepo:          reportRepo,
 		notificationService: notificationService,
+		cfg:                 cfg,
 	}
 }
 
