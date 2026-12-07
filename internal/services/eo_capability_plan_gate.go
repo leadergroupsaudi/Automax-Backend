@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/automax/backend/pkg/i18n"
 	"strings"
 
 	"github.com/automax/backend/internal/models"
@@ -135,7 +136,7 @@ func (c *eoPlanGateCapability) Validate(ctx context.Context, read EOCapabilityRe
 	if stored != nil {
 		return nil, nil
 	}
-	return c.gate(ctx, read, conf, rec, "assignments can be issued")
+	return c.gate(ctx, read, conf, rec, "assign")
 }
 
 func (c *eoPlanGateCapability) gate(ctx context.Context, read EOCapabilityReader, conf eoPlanGateConfig, rec *models.EORecord, what string) (map[string]string, error) {
@@ -162,8 +163,7 @@ func (c *eoPlanGateCapability) gate(ctx context.Context, read EOCapabilityReader
 		if conf.approved(code) {
 			return nil, nil
 		}
-		return map[string]string{eoPlanGateErrorKey: fmt.Sprintf(
-			"plan %s is not approved yet; %s once it is approved", parent.Reference, what)}, nil
+		return map[string]string{eoPlanGateErrorKey: i18n.Tf(ctx, "eo_plan_gate_pending_"+what, parent.Reference)}, nil
 	}
 
 	plans, err := read.Children(ctx, parent.ID, conf.PlanTypeKey)
@@ -178,12 +178,10 @@ func (c *eoPlanGateCapability) gate(ctx context.Context, read EOCapabilityReader
 		if conf.approved(code) {
 			return nil, nil
 		}
-		return map[string]string{eoPlanGateErrorKey: fmt.Sprintf(
-			"the plan of %s is not approved yet; %s once it is approved", parent.Reference, what)}, nil
+		return map[string]string{eoPlanGateErrorKey: i18n.Tf(ctx, "eo_plan_gate_pending_"+what, active.Reference)}, nil
 	}
 	if conf.PlanRequiredKey != "" && eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(parent)[conf.PlanRequiredKey]) {
-		return map[string]string{eoPlanGateErrorKey: fmt.Sprintf(
-			"%s requires a plan; prepare it and have it approved first (%s once it is approved)", parent.Reference, what)}, nil
+		return map[string]string{eoPlanGateErrorKey: i18n.Tf(ctx, "eo_plan_gate_missing_"+what, parent.Reference)}, nil
 	}
 	return nil, nil
 }
@@ -203,7 +201,7 @@ func (c *eoPlanGateCapability) OnTransition(ctx context.Context, read EOCapabili
 	if t == nil || rec == nil || rec.ParentRecordID == nil || !eoPlanRouteHas(conf.GateTransitions, t.Code) {
 		return nil
 	}
-	errs, err := c.gate(ctx, read, conf, rec, "work can start")
+	errs, err := c.gate(ctx, read, conf, rec, "start")
 	if err != nil {
 		return err
 	}

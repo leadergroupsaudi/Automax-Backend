@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"github.com/automax/backend/pkg/i18n"
 	"log"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ func eoScheduleCheck(ctx context.Context, deps DependencyLoader, typeKey string,
 		return nil, nil
 	}
 	if own != nil && due != nil && own.After(*due) {
-		return map[string]string{key: fmt.Sprintf("Cannot be after the decision's due date (%s)", eoDay(due))}, nil
+		return map[string]string{key: i18n.Tf(ctx, "eo_date_after_directive_due", eoDay(due))}, nil
 	}
 	return nil, nil
 }

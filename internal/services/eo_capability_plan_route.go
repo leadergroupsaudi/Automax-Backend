@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/automax/backend/pkg/i18n"
 	"strings"
 
 	"github.com/automax/backend/internal/models"
@@ -136,13 +137,11 @@ func (c *eoPlanRouteCapability) OnTransition(ctx context.Context, read EOCapabil
 	switch {
 	case eoPlanRouteHas(conf.PlanTransitions, t.Code):
 		if !needsPlan {
-			return eoValidationError(map[string]string{conf.PlanRequiredKey: fmt.Sprintf(
-				"%s does not require an execution plan; assign it directly instead", rec.Reference)})
+			return eoValidationError(map[string]string{conf.PlanRequiredKey: i18n.Tf(ctx, "eo_plan_route_not_needed", rec.Reference)})
 		}
 	case eoPlanRouteHas(conf.DirectTransitions, t.Code):
 		if needsPlan {
-			return eoValidationError(map[string]string{conf.PlanRequiredKey: fmt.Sprintf(
-				"%s requires an execution plan; it cannot be assigned directly", rec.Reference)})
+			return eoValidationError(map[string]string{conf.PlanRequiredKey: i18n.Tf(ctx, "eo_plan_route_needed", rec.Reference)})
 		}
 	case eoPlanRouteHas(conf.ApproveTransitions, t.Code):
 		plans, err := read.Children(ctx, rec.ID, conf.PlanTypeKey)
@@ -160,11 +159,9 @@ func (c *eoPlanRouteCapability) OnTransition(ctx context.Context, read EOCapabil
 			}
 		}
 		if len(plans) == 0 {
-			return eoValidationError(map[string]string{eoPlanRouteApproveErrorKey: fmt.Sprintf(
-				"%s has no execution plan yet; prepare it and approve it first", rec.Reference)})
+			return eoValidationError(map[string]string{eoPlanRouteApproveErrorKey: i18n.Tf(ctx, "eo_plan_route_no_plan", rec.Reference)})
 		}
-		return eoValidationError(map[string]string{eoPlanRouteApproveErrorKey: fmt.Sprintf(
-			"the execution plan of %s is not approved yet; approve the plan first", rec.Reference)})
+		return eoValidationError(map[string]string{eoPlanRouteApproveErrorKey: i18n.Tf(ctx, "eo_plan_route_pending", rec.Reference)})
 	}
 	return nil
 }
