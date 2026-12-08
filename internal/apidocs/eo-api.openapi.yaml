@@ -21,6 +21,8 @@ info:
 
     **Field provenance.** `user` fields are typed by the user. `auto`, `derived` and `system` fields are
     set by the engine and are refused if sent ("… is set by the system and cannot be written").
+    A `percent` field takes a number from 0 to 100 (or `""` to leave it empty); anything else is
+    refused with 400 ("… must be a number" / "… must be between 0 and 100").
 
     **Response envelope.** Success: `{ "success": true, "message": "...", "data": ... }`.
     Paginated lists: `{ "success": true, "data": [...], "page", "limit", "total_items", "total_pages" }`.
@@ -122,6 +124,14 @@ info:
       `completed`. The closure outcome (`implementation_outcome`, `actual_completion_date`,
       `final_deliverables`) is required at `closed`: it may be sent with `request_closure` and must be
       present, on the record or as `values` of the `close` step, before the decision closes.
+      `completion_evidence` (Documenta file ids uploaded to the decision) is required at `closed` the
+      same way; without it `close` answers `400` with `errors.completion_evidence`.
+    - Archive: once a decision is `closed`, it and every record under it (assignments, tasks, obstacles,
+      support requests) are read-only. `PUT /eo-records/{id}`, creating a child under them and running a
+      step answer `400` with `errors.status` ("… is closed and archived …"); `POST /eo-records/{id}/files`
+      answers `409`; `GET /eo-records/{id}/transitions` returns an empty list. Reads are unchanged: the
+      record, its history, revisions, children and files stay available, and `POST /eo-records/search`
+      with `state_id` set to the closed state finds archived decisions by reference or subject.
     - `reject_closure` reopens (`reject`) only the assignments that are still `completed`; verified ones stay
       verified. An assignment rejected while the decision is `completed` moves the decision to
       `closure_rejected`.
@@ -1052,6 +1062,7 @@ components:
         documenta_folder_id: { type: string }
         escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level). Clients show delay_reason and corrective_action when it or late is true." }
         late: { type: boolean, readOnly: true, description: "True when due_date has passed and the record is not closed. Edits then need delay_reason and corrective_action." }
+        archived: { type: boolean, readOnly: true, description: "Set on GET /eo-records/{id} only. True when the record is a closed decision or sits under one: it is read-only (no edits, child records, steps or uploads)." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordEnvelope:

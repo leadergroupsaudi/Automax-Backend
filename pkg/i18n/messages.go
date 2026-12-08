@@ -1321,6 +1321,7 @@ var messages = map[string][2]string{
 	"eo_noncoop_outcome_missing":       {"Record the outcome: resolved or not resolved.", "سجّل النتيجة: تم الحل أو لم يتم الحل."},
 	"eo_noncoop_meeting_by_step":       {"The meeting details are recorded only through the Executive Office's meeting steps.", "تُسجل تفاصيل الاجتماع فقط من خلال خطوات الاجتماع لدى المكتب التنفيذي."},
 	"eo_noncoop_owner_cannot_raise":    {"Only the Executive Office can raise the dispute to H.E. The task owner cannot raise it directly.", "يرفع المكتب التنفيذي فقط الخلاف إلى سعادة الأمين العام. لا يمكن لمالك المهمة رفعه مباشرة."},
+	"eo_record_archived":               {"%s is closed and archived. It and the records under it can no longer be changed.", "%s مغلق ومؤرشف. لا يمكن تعديله أو تعديل السجلات التابعة له."},
 	"eo_noncoop_statement_missing":     {"State that the owner is not receiving the support needed.", "اذكر أن مالك المهمة لا يتلقى الدعم اللازم."},
 	"eo_noncoop_opinion_missing":       {"Give the Executive Office's opinion.", "اذكر رأي المكتب التنفيذي."},
 	"eo_noncoop_direction_missing":     {"Record H.E.'s direction.", "سجّل توجيه سعادة الأمين العام."},

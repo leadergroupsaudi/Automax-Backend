@@ -181,6 +181,11 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 	if rec.StateID == nil {
 		return nil, fmt.Errorf("available transitions: record %s is in no state", rec.ID)
 	}
+	if root, err := EOArchivedBy(ctx, s.records, s.types, rec); err != nil {
+		return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
+	} else if root != nil && !eoIsSystemRun(ctx) {
+		return []models.WorkflowTransition{}, nil
+	}
 	wf, err := ResolveWorkflowForType(ctx, rec.RecordTypeID, s.workflows)
 	if err != nil {
 		return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
@@ -318,6 +323,9 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 	}
 	if recType == nil {
 		return nil, fmt.Errorf("execute transition %q on record %s: no record type %s", transition.Code, rec.ID, rec.RecordTypeID)
+	}
+	if err := eoRefuseArchived(ctx, s.records, s.types, rec); err != nil {
+		return nil, err
 	}
 	// The effective fields are read here for the same reason: field
 	// definitions cannot change mid-transition, and a pooled read inside the

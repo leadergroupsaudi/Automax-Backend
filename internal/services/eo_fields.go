@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -195,6 +196,13 @@ func ValidateRecordValues(
 		}
 		if has && f.Kind == models.EOKindDate {
 			if msg := eoDateRuleError(f.Key, name, submitted, stored[f.Key]); msg != "" {
+				errs[f.Key] = msg
+				continue
+			}
+		}
+
+		if has {
+			if msg := eoPercentValueError(f.Kind, name, submitted); msg != "" {
 				errs[f.Key] = msg
 				continue
 			}
@@ -546,6 +554,33 @@ func eoDateRuleDay(v any) string {
 		return ""
 	}
 	return t.UTC().Format("2006-01-02")
+}
+
+func eoPercentValueError(kind, name string, v any) string {
+	if kind != models.EOKindPercent || eoIsEmpty(v) {
+		return ""
+	}
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case int:
+		n = float64(x)
+	case int64:
+		n = float64(x)
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil {
+			return fmt.Sprintf("%s must be a number", name)
+		}
+		n = f
+	default:
+		return fmt.Sprintf("%s must be a number", name)
+	}
+	if math.IsNaN(n) || n < 0 || n > 100 {
+		return fmt.Sprintf("%s must be between 0 and 100", name)
+	}
+	return ""
 }
 
 func eoDateRuleError(key, name string, submitted, stored any) string {
