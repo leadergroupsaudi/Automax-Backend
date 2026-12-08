@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/pkg/i18n"
@@ -19,6 +20,7 @@ const (
 	eoNonCoopResolved    = "resolved"
 	eoNonCoopNotResolved = "not_resolved"
 	eoNonCoopEscalated   = "escalated"
+	eoNonCoopHEDirected  = "he_directed"
 )
 
 type eoNonCoopMeetingConfig struct {
@@ -34,6 +36,23 @@ type eoNonCoopMeetingConfig struct {
 	Summon       []string `json:"summon_transitions"`
 	Outcome      []string `json:"outcome_transitions"`
 	Escalate     []string `json:"escalate_transitions"`
+	StatementKey string   `json:"statement_key"`
+	OpinionKey   string   `json:"opinion_key"`
+	DirectionKey string   `json:"direction_key"`
+	DirDateKey   string   `json:"direction_date_key"`
+	RecorderKey  string   `json:"recorder_key"`
+	RecordedKey  string   `json:"recorded_at_key"`
+	Direction    []string `json:"direction_transitions"`
+}
+
+func (c eoNonCoopMeetingConfig) raisesToHE() bool { return len(c.Direction) > 0 }
+
+func (c eoNonCoopMeetingConfig) caseKeys() []string {
+	keys := []string{c.DateKey, c.SummonedKey, c.AttendedKey, c.OutcomeKey}
+	if c.raisesToHE() {
+		keys = append(keys, c.StatementKey, c.OpinionKey, c.DirectionKey, c.DirDateKey, c.RecorderKey, c.RecordedKey)
+	}
+	return keys
 }
 
 type eoTransitionGate interface {
@@ -81,6 +100,13 @@ func eoParseNonCoopMeeting(cfg datatypes.JSON) (eoNonCoopMeetingConfig, error) {
 	if len(conf.Report) == 0 || len(conf.Summon) == 0 || len(conf.Outcome) == 0 || len(conf.Escalate) == 0 {
 		return conf, fmt.Errorf("%s: report, summon, outcome and escalate transitions are required", EONonCoopMeetingKey)
 	}
+	if conf.raisesToHE() {
+		for _, k := range []string{conf.StatementKey, conf.OpinionKey, conf.DirectionKey, conf.DirDateKey, conf.RecorderKey, conf.RecordedKey} {
+			if k == "" {
+				return conf, fmt.Errorf("%s: statement_key, opinion_key, direction_key, direction_date_key, recorder_key and recorded_at_key are required with direction_transitions", EONonCoopMeetingKey)
+			}
+		}
+	}
 	if conf.OwnerKey == "" {
 		conf.OwnerKey = "owner"
 	}
@@ -94,7 +120,12 @@ func eoNonCoopStatus(conf eoNonCoopMeetingConfig, values map[string]any) string 
 func eoNonCoopOffered(conf eoNonCoopMeetingConfig, status, code string) bool {
 	switch {
 	case eoHas(conf.Report, code):
+		if conf.raisesToHE() {
+			return status == "" || status == eoNonCoopResolved || status == eoNonCoopHEDirected
+		}
 		return status == "" || status == eoNonCoopResolved || status == eoNonCoopEscalated
+	case eoHas(conf.Direction, code):
+		return status == eoNonCoopEscalated
 	case eoHas(conf.Summon, code):
 		return status == eoNonCoopReported
 	case eoHas(conf.Outcome, code):
@@ -141,7 +172,7 @@ func (c *eoNonCoopMeetingCapability) OnTransition(ctx context.Context, read EOCa
 		return err
 	}
 	code := t.Code
-	if !eoHas(conf.Report, code) && !eoHas(conf.Summon, code) && !eoHas(conf.Outcome, code) && !eoHas(conf.Escalate, code) {
+	if !eoHas(conf.Report, code) && !eoHas(conf.Summon, code) && !eoHas(conf.Outcome, code) && !eoHas(conf.Escalate, code) && !eoHas(conf.Direction, code) {
 		return nil
 	}
 	bag := eoDecodeValues(rec.Values)
@@ -158,7 +189,7 @@ func (c *eoNonCoopMeetingCapability) OnTransition(ctx context.Context, read EOCa
 	}
 	switch {
 	case eoHas(conf.Report, code):
-		for _, k := range []string{conf.DateKey, conf.SummonedKey, conf.AttendedKey, conf.OutcomeKey} {
+		for _, k := range conf.caseKeys() {
 			delete(bag, k)
 		}
 		bag[conf.StatusKey] = eoNonCoopReported
@@ -198,7 +229,34 @@ func (c *eoNonCoopMeetingCapability) OnTransition(ctx context.Context, read EOCa
 		}
 		bag[conf.StatusKey] = outcome
 	case eoHas(conf.Escalate, code):
+		if conf.raisesToHE() {
+			actor, _ := ctx.Value(eoActorCtxKey{}).(*models.User)
+			if actor == nil || actor.ID == eoTaskOwner(rec, conf.OwnerKey) {
+				return eoValidationError(map[string]string{"transition": i18n.T(ctx, "eo_noncoop_owner_cannot_raise")})
+			}
+			errs := map[string]string{}
+			if !eoFilled(bag[conf.StatementKey]) {
+				errs[conf.StatementKey] = i18n.T(ctx, "eo_noncoop_statement_missing")
+			}
+			if !eoFilled(bag[conf.OpinionKey]) {
+				errs[conf.OpinionKey] = i18n.T(ctx, "eo_noncoop_opinion_missing")
+			}
+			if err := eoValidationError(errs); err != nil {
+				return err
+			}
+		}
 		bag[conf.StatusKey] = eoNonCoopEscalated
+	case eoHas(conf.Direction, code):
+		actor, _ := ctx.Value(eoActorCtxKey{}).(*models.User)
+		if actor == nil {
+			return fmt.Errorf("%s: no acting user to record H.E.'s direction", EONonCoopMeetingKey)
+		}
+		if !eoFilled(bag[conf.DirectionKey]) {
+			return eoValidationError(map[string]string{conf.DirectionKey: i18n.T(ctx, "eo_noncoop_direction_missing")})
+		}
+		bag[conf.RecorderKey] = actor.ID.String()
+		bag[conf.RecordedKey] = eoSLANow().UTC().Format(time.RFC3339)
+		bag[conf.StatusKey] = eoNonCoopHEDirected
 	}
 	raw, err := json.Marshal(bag)
 	if err != nil {
@@ -214,7 +272,7 @@ func (c *eoNonCoopMeetingCapability) CheckUpdate(ctx context.Context, rec *model
 		return nil, err
 	}
 	errs := map[string]string{}
-	for _, k := range []string{conf.DateKey, conf.SummonedKey, conf.AttendedKey, conf.OutcomeKey} {
+	for _, k := range conf.caseKeys() {
 		if _, sent := submitted[k]; sent && eoComparable(before[k]) != eoComparable(after[k]) {
 			errs[k] = i18n.T(ctx, "eo_noncoop_meeting_by_step")
 		}
