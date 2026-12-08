@@ -1232,7 +1232,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 	// lock waits for a free connection indefinitely if the pool is capped.
 	var updated *models.EORecord
 	var stored map[string]any
-	err = s.records.Transaction(ctx, func(r repository.EORecordRepository, rt repository.EORecordTypeRepository, _ repository.EOTimerRepository) error {
+	err = s.records.Transaction(ctx, func(r repository.EORecordRepository, rt repository.EORecordTypeRepository, timers repository.EOTimerRepository) error {
 		fresh, err := r.LockForUpdate(ctx, id, rec.RecordTypeID)
 		if err != nil {
 			return err
@@ -1254,6 +1254,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		// transaction ends.
 		before := eoFlattenStored(fresh)
 		stored = before
+		dueBefore := fresh.DueDate
 
 		fieldErrs, err := ValidateRecordValues(fields, before, req.Values, fresh.StateID, entered, s.eval)
 		if err != nil {
@@ -1306,6 +1307,12 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 			return err
 		}
 		updated = fresh
+		// the timers follow the due date
+		if !eoSameDue(dueBefore, fresh.DueDate) {
+			if err := eoRearmTimers(ctx, capRead, caps, fresh, timers); err != nil {
+				return err
+			}
+		}
 		oldValues, newValues := eoDiffValues(before, eoFlattenStored(fresh))
 		if len(newValues) == 0 {
 			return nil

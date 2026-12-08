@@ -73,7 +73,7 @@ func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepositor
 	if rec == nil || records == nil {
 		return
 	}
-	err := records.Transaction(ctx, func(r repository.EORecordRepository, rt repository.EORecordTypeRepository, _ repository.EOTimerRepository) error {
+	err := records.Transaction(ctx, func(r repository.EORecordRepository, rt repository.EORecordTypeRepository, timers repository.EOTimerRepository) error {
 		ids := map[string]uuid.UUID{}
 		for _, key := range []string{eoScheduleDirectiveKey, eoScheduleAssignmentKey} {
 			t, err := rt.GetByKey(ctx, key)
@@ -98,7 +98,7 @@ func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepositor
 			if asg.DueDate != nil && !asg.DueDate.After(*due) {
 				continue
 			}
-			if err := eoScheduleSetDue(ctx, r, rec, asg, due); err != nil {
+			if err := eoScheduleSetDue(ctx, r, rt, timers, rec, asg, due); err != nil {
 				return err
 			}
 		}
@@ -150,7 +150,7 @@ func eoScheduleDescendants(ctx context.Context, r repository.EORecordRepository,
 	return out, nil
 }
 
-func eoScheduleSetDue(ctx context.Context, r repository.EORecordRepository, target *models.EORecord, rec models.EORecord, due *time.Time) error {
+func eoScheduleSetDue(ctx context.Context, r repository.EORecordRepository, rt repository.EORecordTypeRepository, timers repository.EOTimerRepository, target *models.EORecord, rec models.EORecord, due *time.Time) error {
 	if target != nil && target.ID == rec.ID {
 		target.DueDate = due
 	}
@@ -165,7 +165,7 @@ func eoScheduleSetDue(ctx context.Context, r repository.EORecordRepository, targ
 	if err := r.Update(ctx, fresh); err != nil {
 		return fmt.Errorf("store the due date of %s: %w", fresh.Reference, err)
 	}
-	return nil
+	return eoRearmDueTimers(ctx, r, rt, timers, fresh)
 }
 
 func eoSameDay(a, b *time.Time) bool {
