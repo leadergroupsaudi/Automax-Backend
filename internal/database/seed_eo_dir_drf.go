@@ -22,6 +22,7 @@ const (
 	eoDirDrfReasonsStep   = "dir_drf_reasons"
 	eoDirDrfNonCoopStep   = "dir_drf_non_cooperation"
 	eoDirDrfMeetingStep   = "dir_drf_noncoop_meeting"
+	eoDirDrfRaiseHEStep   = "dir_drf_noncoop_raise_he"
 )
 
 type eoDirDrfStep struct {
@@ -42,6 +43,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfReasonsStep, eoDDReasons, "late items need a reason and a corrective action; date, owner and scope changes need a reason; task owners start their tasks"},
 	{eoDirDrfNonCoopStep, eoDDNonCooperation, "task owners report an assistant who does not cooperate, inside the task"},
 	{eoDirDrfMeetingStep, eoDDNonCoopMeeting, "the Executive Office summons both parties, records the meeting and escalates when it is not resolved"},
+	{eoDirDrfRaiseHEStep, eoDDNonCoopRaiseHE, "only the Executive Office raises an unresolved dispute to H.E. and records his direction on his behalf"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1648,4 +1650,136 @@ func eoDDNonCoopMeeting(tx *gorm.DB) error {
 		return err
 	}
 	return nil
+}
+
+const eoNonCoopStatusOptionsHE = `{"options":[` +
+	`{"value":"reported","label":"Reported","label_ar":"تم الإبلاغ"},` +
+	`{"value":"summoned","label":"Parties summoned","label_ar":"تم استدعاء الطرفين"},` +
+	`{"value":"resolved","label":"Resolved","label_ar":"تم الحل"},` +
+	`{"value":"not_resolved","label":"Not resolved","label_ar":"لم يتم الحل"},` +
+	`{"value":"escalated","label":"Raised to H.E.","label_ar":"مرفوع إلى سعادة الأمين العام"},` +
+	`{"value":"he_directed","label":"H.E. direction recorded","label_ar":"تم تسجيل توجيه سعادة الأمين العام"}]}`
+
+var eoDDRaiseHEFields = []eoDDField{
+	{key: "he_statement", label: "Statement to H.E.", labelAr: "البيان المرفوع إلى سعادة الأمين العام",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "States that the task owner is not receiving the support needed.", helpAr: "يبين أن مالك المهمة لا يتلقى الدعم اللازم."},
+	{key: "eo_opinion", label: "Executive Office opinion", labelAr: "رأي المكتب التنفيذي",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The Executive Office's opinion on the dispute.", helpAr: "رأي المكتب التنفيذي في الخلاف."},
+	{key: "he_direction", label: "H.E. direction", labelAr: "توجيه سعادة الأمين العام",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "H.E.'s direction, recorded by the Executive Office on his behalf.", helpAr: "توجيه سعادة الأمين العام، يسجله المكتب التنفيذي نيابة عنه."},
+	{key: "he_direction_date", label: "Direction date", labelAr: "تاريخ التوجيه",
+		kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The date H.E. gave the direction.", helpAr: "تاريخ صدور توجيه سعادة الأمين العام."},
+	{key: "he_direction_recorded_by", label: "Direction recorded by", labelAr: "سجّل التوجيه",
+		kind: models.EOKindUser, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "The Executive Office member who recorded the direction. Filled in by the system.", helpAr: "عضو المكتب التنفيذي الذي سجّل التوجيه. يملؤه النظام."},
+	{key: "he_direction_recorded_at", label: "Direction recorded at", labelAr: "وقت تسجيل التوجيه",
+		kind: models.EOKindDateTime, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "When the direction was recorded. Filled in by the system.", helpAr: "وقت تسجيل التوجيه. يملؤه النظام."},
+}
+
+const eoNonCoopMeetingConfigHE = `{"status_key":"noncoop_status","request_key":"noncoop_request","assistant_key":"assistant","owner_key":"owner",` +
+	`"date_key":"meeting_date","summoned_key":"meeting_summoned","attended_key":"meeting_attended","outcome_key":"meeting_outcome",` +
+	`"report_transitions":["` + eoNonCoopTransition + `"],"summon_transitions":["summon_parties"],` +
+	`"outcome_transitions":["record_meeting_outcome"],"escalate_transitions":["escalate_non_cooperation"],` +
+	`"statement_key":"he_statement","opinion_key":"eo_opinion","direction_key":"he_direction","direction_date_key":"he_direction_date",` +
+	`"recorder_key":"he_direction_recorded_by","recorded_at_key":"he_direction_recorded_at","direction_transitions":["record_he_direction"]}`
+
+func eoDDReplaceCapabilityConfig(tx *gorm.DB, typeKey, capKey, config string) error {
+	ty, err := eoDDTypeByKey(tx, typeKey)
+	if err != nil {
+		return err
+	}
+	var caps []map[string]json.RawMessage
+	if len(ty.Capabilities) > 0 {
+		if err := json.Unmarshal(ty.Capabilities, &caps); err != nil {
+			return fmt.Errorf("%s capabilities do not decode: %w", typeKey, err)
+		}
+	}
+	found := false
+	for _, c := range caps {
+		var key string
+		if err := json.Unmarshal(c["key"], &key); err == nil && key == capKey {
+			c["config"] = json.RawMessage(config)
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("%s has no %s capability to update", typeKey, capKey)
+	}
+	blob, err := json.Marshal(caps)
+	if err != nil {
+		return fmt.Errorf("encode %s capabilities: %w", typeKey, err)
+	}
+	return tx.Model(&models.EORecordType{}).Where("id = ?", ty.ID).Update("capabilities", datatypes.JSON(blob)).Error
+}
+
+func eoDDNonCoopRaiseHE(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDRaiseHEFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", task.ID, "noncoop_status").
+		Update("config", datatypes.JSON(eoNonCoopStatusOptionsHE)).Error; err != nil {
+		return fmt.Errorf("update the options of %q: %w", "noncoop_status", err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "escalate_non_cooperation").
+		Updates(map[string]any{"name": "Raise to H.E.", "name_ar": "الرفع إلى سعادة الأمين العام",
+			"description":    "AC-21.1: the Executive Office raises an unresolved dispute to H.E. with a statement and its opinion. The task owner cannot.",
+			"description_ar": "AC-21.1: the Executive Office raises an unresolved dispute to H.E. with a statement and its opinion. The task owner cannot."}).Error; err != nil {
+		return fmt.Errorf("rename %q: %w", "escalate_non_cooperation", err)
+	}
+	roles, err := eoPilotTransitionRoles(tx)
+	if err != nil {
+		return err
+	}
+	spec := eoTransitionSpec{code: "record_he_direction", name: "Record H.E. direction",
+		why: "AC-21.2: the Executive Office records H.E.'s direction on his behalf, with its date and who recorded it."}
+	for i, code := range []string{"open", "in_progress"} {
+		var st models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+		}
+		if st.ID == uuid.Nil {
+			return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+		}
+		if err := eoSeedPilotTransition(tx, wf.ID, spec, st.ID, st.ID, 40+i, roles); err != nil {
+			return err
+		}
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, spec.code).
+		Update("name_ar", "تسجيل توجيه سعادة الأمين العام").Error; err != nil {
+		return fmt.Errorf("name transition %q: %w", spec.code, err)
+	}
+	for _, step := range []struct {
+		code string
+		keys []string
+	}{{"escalate_non_cooperation", []string{"he_statement", "eo_opinion"}}, {spec.code, []string{"he_direction", "he_direction_date"}}} {
+		if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, step.code, step.keys...); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.TransitionFieldChange{}).
+			Where("field_name IN ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", step.keys, wf.ID, step.code).
+			Update("is_required", true).Error; err != nil {
+			return fmt.Errorf("require the fields of %q: %w", step.code, err)
+		}
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "noncoop_meeting", eoNonCoopMeetingConfigHE)
 }

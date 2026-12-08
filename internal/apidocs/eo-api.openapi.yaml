@@ -96,9 +96,15 @@ info:
       task owner and the request's assistant; everyone summoned is notified.
       `record_meeting_outcome` (status `summoned`) needs a comment, `meeting_attended` (only summoned people)
       and `meeting_outcome` (`resolved` | `not_resolved`); `meeting_date` may be corrected.
-      `escalate_non_cooperation` (status `not_resolved`) needs a comment.
+      `escalate_non_cooperation` ("Raise to H.E.", status `not_resolved`) needs a comment, `he_statement` (the
+      owner is not receiving the support needed) and `eo_opinion`; the task owner is refused even when they
+      hold an Executive Office role (AC-21.4). Status becomes `escalated` ("Raised to H.E.").
+      `record_he_direction` (status `escalated`) needs `he_direction` and `he_direction_date`; the engine
+      stamps `he_direction_recorded_by` (the acting user) and `he_direction_recorded_at`. Status becomes
+      `he_directed`.
       A resolved meeting leaves the task in its state; a new `report_non_cooperation` is offered again once
-      the status is `resolved` or `escalated`. The meeting fields cannot be changed by a plain edit.
+      the status is `resolved` or `he_directed`; a new report clears the previous meeting and H.E. values
+      (they stay in the revisions). The meeting and H.E. fields cannot be changed by a plain edit.
     - Visibility: a user in the department named by an assignment's `assigned_body` (including a
       supporting department) sees that assignment, as for the owning body. Fields required at a state (`required_mode: at_state`) are demanded
     by the transition that enters it, and are declared as that transition's `field_changes`

@@ -1320,5 +1320,9 @@ var messages = map[string][2]string{
 	"eo_noncoop_attended_not_summoned": {"Only people who were summoned can be recorded as attending.", "يمكن تسجيل حضور من تم استدعاؤهم فقط."},
 	"eo_noncoop_outcome_missing":       {"Record the outcome: resolved or not resolved.", "سجّل النتيجة: تم الحل أو لم يتم الحل."},
 	"eo_noncoop_meeting_by_step":       {"The meeting details are recorded only through the Executive Office's meeting steps.", "تُسجل تفاصيل الاجتماع فقط من خلال خطوات الاجتماع لدى المكتب التنفيذي."},
+	"eo_noncoop_owner_cannot_raise":    {"Only the Executive Office can raise the dispute to H.E. The task owner cannot raise it directly.", "يرفع المكتب التنفيذي فقط الخلاف إلى سعادة الأمين العام. لا يمكن لمالك المهمة رفعه مباشرة."},
+	"eo_noncoop_statement_missing":     {"State that the owner is not receiving the support needed.", "اذكر أن مالك المهمة لا يتلقى الدعم اللازم."},
+	"eo_noncoop_opinion_missing":       {"Give the Executive Office's opinion.", "اذكر رأي المكتب التنفيذي."},
+	"eo_noncoop_direction_missing":     {"Record H.E.'s direction.", "سجّل توجيه سعادة الأمين العام."},
 	"eo_noncoop_no_contact":            {"No contact with the assistant is recorded for support request %s. Record the contact on the support request first.", "لا يوجد تواصل مسجل مع المساعد لطلب الدعم %s. سجّل التواصل على طلب الدعم أولاً."},
 }
