@@ -458,6 +458,34 @@ paths:
 
   /eo-records/{id}/files:
     parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Files]
+      summary: List the record's files (metadata only)
+      description: |
+        Lists every Documenta file id the record's `file` / `multi_file` fields hold now (inherited fields
+        included), in field order and then the order of ids within the field. A file removed from a field is
+        not listed. No file bytes are transferred.
+
+        Name, type, size, time and uploader come from the upload record. Files uploaded before uploads were
+        recorded come from Documenta with `uploaded_by: null`. If Documenta cannot describe a file (it failed,
+        is disabled, or does not file it under this record) the entry is still returned, with `unavailable: true`
+        and only `id` and `field_key` filled in. `mime_type` is derived from the file extension when the stored
+        type is empty or `application/octet-stream`.
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200":
+          description: The record's files
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/RecordFile" }
+        "404": { $ref: "#/components/responses/Error" }
     post:
       tags: [Files]
       summary: Upload a file to the record
@@ -869,6 +897,36 @@ components:
                   data: { type: array, items: { $ref: "#/components/schemas/Record" } }
 
   schemas:
+    RecordFile:
+      type: object
+      properties:
+        id: { type: string, description: Documenta file id }
+        field_key: { type: string, example: attachments }
+        file_name: { type: string, example: Puppy.jpeg }
+        mime_type: { type: string, example: image/jpeg }
+        file_size: { type: integer, format: int64, example: 40960 }
+        created_at: { type: string, format: date-time, nullable: true }
+        uploaded_by:
+          nullable: true
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            first_name: { type: string }
+            last_name: { type: string }
+            username: { type: string }
+            roles:
+              type: array
+              items: { $ref: "#/components/schemas/NamedRef" }
+            departments:
+              type: array
+              items: { $ref: "#/components/schemas/NamedRef" }
+        unavailable: { type: boolean }
+    NamedRef:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        name_ar: { type: string }
     Envelope:
       type: object
       properties:

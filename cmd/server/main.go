@@ -510,7 +510,8 @@ func main() {
 
 	eoRecordHandler := handlers.NewEORecordHandler(eoRecordService, eoTransitionService, eoRecordRepo, eoTypeRepo)
 
-	eoFileHandler := handlers.NewEOFileHandler(eoRecordRepo, eoDocumentaClient)
+	eoFileHandler := handlers.NewEOFileHandler(eoRecordRepo, eoDocumentaClient).
+		WithFileRegister(eoTypeRepo, repository.NewEORecordFileRepository(db))
 	eoRecordTypeHandler := handlers.NewEORecordTypeHandler(eoTypeRepo, eoRecordRepo)
 
 	// The timer worker's handler is the ROUTER, not the escalation handler.
