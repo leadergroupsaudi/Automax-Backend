@@ -702,6 +702,11 @@ func (h *EORecordHandler) Get(c *fiber.Ctx) error {
 		return err
 	}
 	h.markEscalated(c.UserContext(), rec)
+	if root, err := services.EOArchivedBy(c.UserContext(), h.records, h.types, rec); err != nil {
+		log.Printf("[EO] reading whether %s is archived: %v", rec.Reference, err)
+	} else {
+		rec.Archived = root != nil
+	}
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "eo_record_retrieved"), rec)
 }
 

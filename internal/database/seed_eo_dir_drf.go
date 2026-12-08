@@ -23,6 +23,7 @@ const (
 	eoDirDrfNonCoopStep   = "dir_drf_non_cooperation"
 	eoDirDrfMeetingStep   = "dir_drf_noncoop_meeting"
 	eoDirDrfRaiseHEStep   = "dir_drf_noncoop_raise_he"
+	eoDirDrfEvidenceStep  = "dir_drf_closure_evidence"
 )
 
 type eoDirDrfStep struct {
@@ -44,6 +45,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfNonCoopStep, eoDDNonCooperation, "task owners report an assistant who does not cooperate, inside the task"},
 	{eoDirDrfMeetingStep, eoDDNonCoopMeeting, "the Executive Office summons both parties, records the meeting and escalates when it is not resolved"},
 	{eoDirDrfRaiseHEStep, eoDDNonCoopRaiseHE, "only the Executive Office raises an unresolved dispute to H.E. and records his direction on his behalf"},
+	{eoDirDrfEvidenceStep, eoDDClosureEvidence, "a decision cannot close without its completion evidence"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1348,6 +1350,29 @@ func eoDDClosureFields(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d of the closure fields %v", eoDirectiveTypeKey, res.RowsAffected, eoDDClosureFieldKeys)
 	}
 	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDClosureFieldKeys...)
+}
+
+const eoDDCompletionEvidenceKey = "completion_evidence"
+
+func eoDDClosureEvidence(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	closed, err := eoDDStateIDs(tx, eoDirectiveTypeKey, "closed")
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).
+		Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, eoDDCompletionEvidenceKey).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": closed})
+	if res.Error != nil {
+		return fmt.Errorf("require %q at closed: %w", eoDDCompletionEvidenceKey, res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoDirectiveTypeKey, res.RowsAffected, eoDDCompletionEvidenceKey)
+	}
+	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDCompletionEvidenceKey)
 }
 
 var eoDDCorrectiveActionField = eoDDField{key: "corrective_action", label: "Corrective Action", labelAr: "الإجراء التصحيحي",

@@ -869,6 +869,9 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 		if parent == nil {
 			return nil, fmt.Errorf("create eo record: parent %s: %w", *req.ParentRecordID, ErrEORecordNotFound)
 		}
+		if err := eoRefuseArchived(ctx, s.records, s.types, parent); err != nil {
+			return nil, err
+		}
 		// Checked here, before anything is written or a sequence number
 		// burned: parent_record_id alone buys the whole hierarchy — the
 		// record counts as a child for Children, BlockingChildren and
@@ -1204,6 +1207,9 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		return nil, fmt.Errorf("update eo record %s: %w", id, err)
 	}
 	ctx = WithEOActor(ctx, actor)
+	if err := eoRefuseArchived(ctx, s.records, s.types, rec); err != nil {
+		return nil, err
+	}
 
 	// Everything from here runs INSIDE one transaction that opens with a row
 	// lock, the same shape EOTransitionService.Execute uses and for the same
