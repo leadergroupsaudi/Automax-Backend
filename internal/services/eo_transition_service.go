@@ -187,6 +187,14 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 	}
 
 	var out []models.WorkflowTransition
+	var caps []EOEnabledCapability
+	if recType, err := s.types.GetByID(ctx, rec.RecordTypeID); err != nil {
+		return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
+	} else if recType != nil {
+		if caps, err = s.caps.resolve(recType); err != nil {
+			return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
+		}
+	}
 	// Fetched on first need, then shared by every transition offered.
 	var inputs *eoBlockingInputs
 	for _, candidate := range wf.Transitions {
@@ -202,6 +210,13 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 		}
 		if tr == nil {
 			return nil, fmt.Errorf("available transitions: transition %s of workflow %q no longer exists", candidate.ID, wf.Code)
+		}
+		offered, err := eoCapabilitiesOffer(caps, rec, tr)
+		if err != nil {
+			return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
+		}
+		if !offered {
+			continue
 		}
 		switch err := s.checkActor(ctx, s.records, rec, tr, actor); {
 		case err == nil:

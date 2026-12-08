@@ -87,6 +87,18 @@ info:
       latest one into `noncoop_contact`. No record is created: the report is the task's history row and
       revision, which carry the comment, the files, the request and the contact. `noncoop_request` and
       `noncoop_contact` cannot be changed by a plain edit.
+    - Executive Office meeting (AC-20). `noncoop_status` (engine-written) tracks the report: `reported` →
+      `summoned` → `resolved` | `not_resolved` → `escalated`. Each task step below is a self-loop on Open and
+      In progress, limited to the `admin` and `executive_office` roles, and is listed by
+      `GET /eo-records/{id}/transitions` only while the status allows it (`400`, `transition` error if run
+      anyway):
+      `summon_parties` (status `reported`) needs `meeting_date` and `meeting_summoned`, which must include the
+      task owner and the request's assistant; everyone summoned is notified.
+      `record_meeting_outcome` (status `summoned`) needs a comment, `meeting_attended` (only summoned people)
+      and `meeting_outcome` (`resolved` | `not_resolved`); `meeting_date` may be corrected.
+      `escalate_non_cooperation` (status `not_resolved`) needs a comment.
+      A resolved meeting leaves the task in its state; a new `report_non_cooperation` is offered again once
+      the status is `resolved` or `escalated`. The meeting fields cannot be changed by a plain edit.
     - Visibility: a user in the department named by an assignment's `assigned_body` (including a
       supporting department) sees that assignment, as for the owning body. Fields required at a state (`required_mode: at_state`) are demanded
     by the transition that enters it, and are declared as that transition's `field_changes`

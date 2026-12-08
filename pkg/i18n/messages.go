@@ -1313,5 +1313,12 @@ var messages = map[string][2]string{
 	"eo_noncoop_request_not_this_task": {"Choose a support request raised on this task.", "اختر طلب دعم مرفوعاً على هذه المهمة."},
 	"eo_noncoop_request_not_approved":  {"Support request %s has not been approved and sent to the assistant, so non-cooperation cannot be reported on it.", "لم يتم اعتماد طلب الدعم %s وإرساله إلى المساعد، لذلك لا يمكن الإبلاغ عن عدم التعاون بشأنه."},
 	"eo_noncoop_set_by_report":         {"This is filled in only by reporting non-cooperation on the task.", "يُملأ هذا الحقل فقط عند الإبلاغ عن عدم التعاون في المهمة."},
+	"eo_noncoop_step_not_open":         {"This step is not open for the task's non-cooperation report right now.", "هذه الخطوة غير متاحة حالياً لبلاغ عدم التعاون في هذه المهمة."},
+	"eo_noncoop_party_owner":           {"the task owner", "مالك المهمة"},
+	"eo_noncoop_party_assistant":       {"the assistant", "المساعد"},
+	"eo_noncoop_summon_both":           {"Both parties must be summoned. Add %s.", "يجب استدعاء الطرفين. أضف %s."},
+	"eo_noncoop_attended_not_summoned": {"Only people who were summoned can be recorded as attending.", "يمكن تسجيل حضور من تم استدعاؤهم فقط."},
+	"eo_noncoop_outcome_missing":       {"Record the outcome: resolved or not resolved.", "سجّل النتيجة: تم الحل أو لم يتم الحل."},
+	"eo_noncoop_meeting_by_step":       {"The meeting details are recorded only through the Executive Office's meeting steps.", "تُسجل تفاصيل الاجتماع فقط من خلال خطوات الاجتماع لدى المكتب التنفيذي."},
 	"eo_noncoop_no_contact":            {"No contact with the assistant is recorded for support request %s. Record the contact on the support request first.", "لا يوجد تواصل مسجل مع المساعد لطلب الدعم %s. سجّل التواصل على طلب الدعم أولاً."},
 }
