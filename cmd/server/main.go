@@ -509,6 +509,9 @@ func main() {
 	services.EOSetStatusRollup(eoRecordService, eoTransitionService)
 
 	eoRecordHandler := handlers.NewEORecordHandler(eoRecordService, eoTransitionService, eoRecordRepo, eoTypeRepo)
+	if reader, ok := eoEscalationEventRepo.(repository.EOEscalatedRecordsReader); ok {
+		eoRecordHandler.WithEscalationFlag(reader)
+	}
 
 	eoFileHandler := handlers.NewEOFileHandler(eoRecordRepo, eoDocumentaClient).
 		WithFileRegister(eoTypeRepo, repository.NewEORecordFileRepository(db)).

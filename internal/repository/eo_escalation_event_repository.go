@@ -49,3 +49,24 @@ func (r *eoEscalationEventRepository) ListForRecord(ctx context.Context, recordI
 	}
 	return out, nil
 }
+
+type EOEscalatedRecordsReader interface {
+	EscalatedRecordIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error)
+}
+
+func (r *eoEscalationEventRepository) EscalatedRecordIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := map[uuid.UUID]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var found []uuid.UUID
+	if err := r.db.WithContext(ctx).Model(&models.EOEscalationEvent{}).
+		Where("eo_escalation_events.record_id IN ?", ids).
+		Distinct("eo_escalation_events.record_id").Pluck("eo_escalation_events.record_id", &found).Error; err != nil {
+		return nil, fmt.Errorf("read escalated records: %w", err)
+	}
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
+}
