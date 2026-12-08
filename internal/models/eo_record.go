@@ -77,6 +77,7 @@ type EORecord struct {
 	DocumentaFolderID string `gorm:"column:documenta_folder_id;size:100;not null;default:''" json:"documenta_folder_id"`
 
 	Escalated bool `gorm:"-" json:"escalated"`
+	Late      bool `gorm:"-" json:"late"`
 
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`

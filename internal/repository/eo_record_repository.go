@@ -602,6 +602,8 @@ func eoClampPaging(page, limit int) (int, int) {
 // one body ("the referred body only", §7.11).
 const eoVisibleToKey = "visible_to"
 
+const eoAssignedBodyKey = "assigned_body"
+
 func (r *eoRecordRepository) List(ctx context.Context, filter *models.EORecordFilter) ([]models.EORecord, int64, error) {
 	if filter == nil {
 		filter = &models.EORecordFilter{}
@@ -786,8 +788,8 @@ func applyEORecordClassification(q *gorm.DB, f *models.EORecordFilter) *gorm.DB 
 		for i, id := range f.VisibleToDepartmentIDs {
 			bodies[i] = id.String()
 		}
-		body = `(eo_records.owning_body_id IN ? OR eo_records."values"->>'` + eoVisibleToKey + `' IN ?)`
-		bodyArgs = []any{f.VisibleToDepartmentIDs, bodies}
+		body = `(eo_records.owning_body_id IN ? OR eo_records."values"->>'` + eoVisibleToKey + `' IN ? OR eo_records."values"->>'` + eoAssignedBodyKey + `' IN ?)`
+		bodyArgs = []any{f.VisibleToDepartmentIDs, bodies, bodies}
 	}
 
 	clause := level + ` NOT IN ('internal', 'confidential', 'highly_confidential')` +

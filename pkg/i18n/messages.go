@@ -1301,4 +1301,11 @@ var messages = map[string][2]string{
 	"eo_file_folder_unavailable":       {"The file was not uploaded because the document store could not prepare a folder for %s. Please try again in a few minutes.", "لم يتم رفع الملف لأن نظام حفظ المستندات لم يتمكن من تجهيز مجلد لـ %s. يرجى المحاولة مرة أخرى بعد بضع دقائق."},
 	"eo_change_reason_not_at_create":   {"A change reason is given only after the record has been escalated. Leave it empty when creating the record.", "يُذكر سبب التغيير فقط بعد تصعيد السجل. اتركه فارغاً عند إنشاء السجل."},
 	"eo_delay_reason_not_at_create":    {"A delay reason is given only after the record has been escalated. Leave it empty when creating the record.", "يُذكر سبب التأخير فقط بعد تصعيد السجل. اتركه فارغاً عند إنشاء السجل."},
+	"eo_late_reason_missing":           {"This item is past its due date (%s). Give the reason for the delay before saving.", "تجاوز هذا العنصر تاريخ استحقاقه (%s). اذكر سبب التأخير قبل الحفظ."},
+	"eo_late_action_missing":           {"This item is past its due date (%s). Give the corrective action: what will be done to finish it.", "تجاوز هذا العنصر تاريخ استحقاقه (%s). اذكر الإجراء التصحيحي: ما الذي سيتم لإنجازه."},
+	"eo_change_reason_missing":         {"Give the reason for changing the %s. These changes are saved only with a reason.", "اذكر سبب تغيير %s. لا تحفظ هذه التغييرات إلا مع ذكر السبب."},
+	"eo_change_kind_date":              {"date", "التاريخ"},
+	"eo_change_kind_owner":             {"owner", "المسؤول"},
+	"eo_change_kind_scope":             {"scope", "النطاق"},
+	"eo_change_kind_join":              {", ", " و"},
 }

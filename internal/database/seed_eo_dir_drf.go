@@ -19,6 +19,7 @@ const (
 	eoDirDrfFixesStepKey  = "dir_drf_cff_fixes"
 	eoDirDrfRegisterStep  = "dir_drf_register"
 	eoDirDrfClosureStep   = "dir_drf_closure_fields"
+	eoDirDrfReasonsStep   = "dir_drf_reasons"
 )
 
 type eoDirDrfStep struct {
@@ -36,6 +37,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfClosureStep, eoDDClosureFields, "closure outcome asked at Closed so a decision completes when its assignments do"},
 	{eoDueWarningStepKey, eoEnableDueWarning, "due date warnings turned on for decisions and assignments"},
 	{eoDueEscalationStepKey, eoEnableDueEscalation, "late escalation turned on for decisions and assignments"},
+	{eoDirDrfReasonsStep, eoDDReasons, "late items need a reason and a corrective action; date, owner and scope changes need a reason; task owners start their tasks"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1019,6 +1021,12 @@ func eoDDDeclareFieldChanges(tx *gorm.DB, typeKey, transitionCode string, keys .
 				return fmt.Errorf("read field %s.%s: %w", typeKey, key, err)
 			}
 			if def.ID == uuid.Nil {
+				if err := tx.Joins("JOIN eo_record_types rt ON rt.id = eo_field_defs.record_type_id").
+					Where("rt.key = ? AND eo_field_defs.key = ?", eoBaseTypeKey, key).Limit(1).Find(&def).Error; err != nil {
+					return fmt.Errorf("read field %s.%s: %w", eoBaseTypeKey, key, err)
+				}
+			}
+			if def.ID == uuid.Nil {
 				return fmt.Errorf("%s has no field %q to declare on %q", typeKey, key, transitionCode)
 			}
 			var n int64
@@ -1334,4 +1342,81 @@ func eoDDClosureFields(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d of the closure fields %v", eoDirectiveTypeKey, res.RowsAffected, eoDDClosureFieldKeys)
 	}
 	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDClosureFieldKeys...)
+}
+
+var eoDDCorrectiveActionField = eoDDField{key: "corrective_action", label: "Corrective Action", labelAr: "الإجراء التصحيحي",
+	kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+	help:   "Asked once the item is past its due date: what will be done to finish it.",
+	helpAr: "يطلب بعد تجاوز تاريخ الاستحقاق: ما الذي سيتم لإنجاز العمل."}
+
+var eoDDReasonedChanges = []struct {
+	typeKey, config string
+}{
+	{eoDirectiveTypeKey, `{"reason_key":"change_reason","date_keys":["due_date"],"owner_keys":["assigned_user_id","owning_body_id"],"scope_keys":["description"]}`},
+	{eoAssignmentTypeKey, `{"reason_key":"change_reason","date_keys":["start_date","due_date"],"owner_keys":["assignment_owner","assigned_body"],"scope_keys":["scope"]}`},
+	{eoTaskTypeKey, `{"reason_key":"change_reason","date_keys":["due_date"],"owner_keys":["owner","responsible_party"],"scope_keys":["task_text"]}`},
+	{eoExecutionPlanTypeKey, `{"reason_key":"change_reason","date_keys":["plan_start","plan_submission_date"],"owner_keys":["plan_owner"],"scope_keys":["plan_summary","key_deliverables","targets"]}`},
+}
+
+var eoDDLateReasons = []struct {
+	typeKey, config string
+	transitions     []string
+}{
+	{eoDirectiveTypeKey, `{"reason_key":"delay_reason","action_key":"corrective_action","transitions":["request_closure","rework"]}`,
+		[]string{"request_closure", "rework"}},
+	{eoAssignmentTypeKey, `{"reason_key":"delay_reason","action_key":"corrective_action","transitions":["confirm_receipt","activate","complete"]}`,
+		[]string{"confirm_receipt", "activate", "complete"}},
+}
+
+func eoDDReasons(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	for i, l := range eoDDLateReasons {
+		t, err := eoDDTypeByKey(tx, l.typeKey)
+		if err != nil {
+			return err
+		}
+		if err := eoDDApplyFields(tx, t.ID, []eoDDField{eoDDCorrectiveActionField}, nil, baseFields); err != nil {
+			return fmt.Errorf("record type %q: %w", l.typeKey, err)
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", t.ID, "corrective_action").
+			Update("sort_order", 290+i).Error; err != nil {
+			return fmt.Errorf("place corrective_action on %q: %w", l.typeKey, err)
+		}
+		if _, _, err := eoAddCapability(tx, l.typeKey, "late_reason", l.config); err != nil {
+			return err
+		}
+		for _, code := range l.transitions {
+			if err := eoDDDeclareFieldChanges(tx, l.typeKey, code, "delay_reason", "corrective_action"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, r := range eoDDReasonedChanges {
+		if _, _, err := eoAddCapability(tx, r.typeKey, "reasoned_changes", r.config); err != nil {
+			return err
+		}
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	var starts []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "start").Find(&starts).Error; err != nil {
+		return fmt.Errorf("read the start transition of %q: %w", eoTaskTypeKey, err)
+	}
+	if len(starts) == 0 {
+		return fmt.Errorf("workflow of %q has no start transition", eoTaskTypeKey)
+	}
+	for i := range starts {
+		if err := tx.Model(&starts[i]).Association("AllowedRoles").Clear(); err != nil {
+			return fmt.Errorf("open the start of %q to its owner: %w", eoTaskTypeKey, err)
+		}
+	}
+	return nil
 }

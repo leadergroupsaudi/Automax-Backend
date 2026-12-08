@@ -186,6 +186,8 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOStampOnCreateCapability())
 	RegisterCapability(NewEODueWarningCapability())
 	RegisterCapability(NewEODueEscalationCapability())
+	RegisterCapability(NewEOLateReasonCapability())
+	RegisterCapability(NewEOReasonedChangesCapability())
 	eoDefaultCapabilities.seal()
 }
 

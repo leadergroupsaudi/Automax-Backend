@@ -65,7 +65,22 @@ info:
     - Tasks: `sequence` defaults to the next number on the same plan; `planned_percent` and Actual %
       default to 0.
     - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on
-      creation, `actioned_by` / `actioned_on` by `take_action`, `resolved_on` by `close`. Fields required at a state (`required_mode: at_state`) are demanded
+      creation, `actioned_by` / `actioned_on` by `take_action`, `resolved_on` by `close`.
+    - Late items (`late: true`: past `due_date` and not closed): on a Decision/Directive or an Assignment,
+      an edit is refused (`400`) until both `delay_reason` and `corrective_action` are filled. The same
+      check runs on the directive's `request_closure` and `rework` and the assignment's `confirm_receipt`,
+      `activate` and `complete`; those steps list both as optional `field_changes`, so they can be given in
+      the step itself. System runs (timers) are not checked.
+    - Reasoned changes: moving a date (directive `due_date`; assignment `start_date`, `due_date`; task
+      `due_date`; plan `plan_start`, `plan_submission_date`), changing an owner (directive
+      `assigned_user_id`, `owning_body_id`; assignment `assignment_owner`, `assigned_body`; task `owner`,
+      `responsible_party`; plan `plan_owner`) or changing the scope (directive `description`; assignment
+      `scope`; task `task_text`; plan `plan_summary`, `key_deliverables`, `targets`) is refused (`400`,
+      `change_reason` error) unless the same request sends a new `change_reason`. Setting a value that was
+      empty is not a change. The reason is saved on the history row and as a `change_reason` comment.
+    - A task's `start` is open to anyone who may update tasks (no fixed role).
+    - Visibility: a user in the department named by an assignment's `assigned_body` (including a
+      supporting department) sees that assignment, as for the owning body. Fields required at a state (`required_mode: at_state`) are demanded
     by the transition that enters it, and are declared as that transition's `field_changes`
     (approval and verification stamps are filled in by the engine).
 
@@ -219,6 +234,9 @@ paths:
         Send `record_type_id` (must match the stored record) and the full set of writable `values`.
         Engine-owned keys (`reference`, `state_id`, `created_by_id`, timestamps) and auto/derived fields are refused.
         A change to `change_reason` is also saved as a `change_reason` comment linked to this revision.
+        When the record is late, `delay_reason` and `corrective_action` must both be filled (`400`). Moving a
+        tracked date or changing an owner or the scope needs a new `change_reason` in the same request
+        (`400`, `change_reason` error); see "Late items" and "Reasoned changes" above.
       x-permissions: ["eo:update", "eo:<type_key>:update"]
       requestBody:
         required: true
@@ -1006,7 +1024,8 @@ components:
         delay_reason: { type: string }
         values: { $ref: "#/components/schemas/Values" }
         documenta_folder_id: { type: string }
-        escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level). Clients show change_reason and delay_reason only when it is true." }
+        escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level). Clients show delay_reason and corrective_action when it or late is true." }
+        late: { type: boolean, readOnly: true, description: "True when due_date has passed and the record is not closed. Edits then need delay_reason and corrective_action." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordEnvelope:
