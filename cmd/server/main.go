@@ -526,6 +526,8 @@ func main() {
 		eoTimerRepo,
 		services.NewEOTimerRouter(map[string]services.EOTimerHandler{
 			services.EOEscalationCapabilityKey: services.NewEOEscalationHandler(eoEscalationEventRepo, eoRecordRepo),
+			services.EODueWarningKey:           services.NewEODueWarningHandler(eoRecordRepo, eoTypeRepo, eoTimerRepo, userRepo, departmentRepo, notificationService),
+			services.EODueEscalationKey:        services.NewEODueEscalationHandler(eoRecordRepo, eoTypeRepo, eoTimerRepo, userRepo, departmentRepo, roleRepo, notificationService),
 		}),
 		eoTimerInterval(cfg),
 	)

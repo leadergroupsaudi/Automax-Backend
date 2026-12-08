@@ -34,6 +34,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfFixesStepKey, eoDDCFFFixes, "managers, receipt, assignment bodies, task plans and approving entity"},
 	{eoDirDrfRegisterStep, eoDDRegister, "completion roll-up, primary assignment, obstacle log and task defaults"},
 	{eoDirDrfClosureStep, eoDDClosureFields, "closure outcome asked at Closed so a decision completes when its assignments do"},
+	{eoDueWarningStepKey, eoEnableDueWarning, "due date warnings turned on for decisions and assignments"},
+	{eoDueEscalationStepKey, eoEnableDueEscalation, "late escalation turned on for decisions and assignments"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
