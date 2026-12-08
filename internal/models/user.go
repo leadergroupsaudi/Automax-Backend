@@ -482,6 +482,24 @@ type ChangePasswordRequest struct {
 	NewPassword string `json:"new_password" validate:"required,min=6"`
 }
 
+// SearchUsersRequest is the body of POST /users/search; it carries the same filters the
+// GET /users listing reads from query params.
+type SearchUsersRequest struct {
+	Page              int         `json:"page"`
+	Limit             int         `json:"limit"`
+	Search            string      `json:"search"`
+	Phone             string      `json:"phone"`
+	Extension         string      `json:"extension"`
+	CallStatus        string      `json:"call_status"`
+	WithIncident      bool        `json:"with_incident"`
+	WithIVR           bool        `json:"with_ivr"`
+	IsActive          *bool       `json:"is_active"`
+	RoleIDs           []uuid.UUID `json:"role_ids"`
+	DepartmentIDs     []uuid.UUID `json:"department_ids"`
+	LocationIDs       []uuid.UUID `json:"location_ids"`
+	ClassificationIDs []uuid.UUID `json:"classification_ids"`
+}
+
 // UserMatchRequest for finding users that match given criteria
 type UserMatchRequest struct {
 	RoleIDs          []string `json:"role_ids"`

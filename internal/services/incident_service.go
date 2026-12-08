@@ -147,6 +147,8 @@ type IncidentService interface {
 	SetReadyToCloseService(rtcService ReadyToCloseService)
 	// SetNotificationService wires in the NotificationService (called post-construction).
 	SetNotificationService(ns *NotificationService)
+	// SetDraftRepository enables publishing drafts.
+	SetDraftRepository(repo repository.IncidentDraftRepository)
 
 	// Revisions
 	ListRevisions(ctx context.Context, incidentID uuid.UUID, filter *models.IncidentRevisionFilter) ([]models.IncidentRevisionResponse, int64, error)
@@ -195,6 +197,7 @@ type incidentService struct {
 	roleRepo                repository.RoleRepository
 	storage                 *storage.MinIOStorage
 	db                      *gorm.DB
+	draftRepo               repository.IncidentDraftRepository
 	wsHub                   *WSHub
 	readyToCloseService     ReadyToCloseService
 	notificationService     *NotificationService
@@ -253,6 +256,11 @@ func (s *incidentService) SetReadyToCloseService(rtcService ReadyToCloseService)
 }
 
 // SetNotificationService wires the NotificationService into the incident service.
+// SetDraftRepository lets CreateIncident publish a draft.
+func (s *incidentService) SetDraftRepository(repo repository.IncidentDraftRepository) {
+	s.draftRepo = repo
+}
+
 func (s *incidentService) SetNotificationService(ns *NotificationService) {
 	s.notificationService = ns
 }
@@ -502,6 +510,58 @@ func validateIncidentFormRequiredFields(ctx context.Context, workflow *models.Wo
 		fieldErrors["cooperation_status"] = i18n.T(ctx, "cooperation_status_required")
 	}
 	return fieldErrors
+}
+
+// insertIncident inserts the incident. When publishing, the insert, attachment move and draft
+// delete share one transaction, so a second publish finds the draft gone and rolls back.
+func (s *incidentService) insertIncident(ctx context.Context, incident *models.Incident, req *models.IncidentCreateRequest, draftOwnerID uuid.UUID) ([]models.IncidentAttachment, error) {
+	if req.DraftID == "" || s.draftRepo == nil {
+		return nil, s.incidentRepo.Create(ctx, incident)
+	}
+	draftID, err := uuid.Parse(req.DraftID)
+	if err != nil {
+		return nil, repository.ErrDraftNotFound
+	}
+	var moved []models.IncidentAttachment
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		incidents := s.incidentRepo.WithTx(tx)
+		drafts := s.draftRepo.WithTx(tx)
+		if err := incidents.Create(ctx, incident); err != nil {
+			return err
+		}
+		// Lock first so an upload to this draft cannot slip in between listing and deleting.
+		if _, err := drafts.FindByIDForUpdate(ctx, draftID, draftOwnerID); err != nil {
+			return err
+		}
+		atts, err := drafts.ListAttachments(ctx, draftID)
+		if err != nil {
+			return err
+		}
+		// The stored files stay; they now belong to the incident.
+		if _, err := drafts.Delete(ctx, draftID, draftOwnerID); err != nil {
+			return err
+		}
+		moved = make([]models.IncidentAttachment, 0, len(atts))
+		for _, a := range atts {
+			att := models.IncidentAttachment{
+				IncidentID:   incident.ID,
+				FileName:     a.FileName,
+				FileSize:     a.FileSize,
+				MimeType:     a.MimeType,
+				FilePath:     a.FilePath,
+				UploadedByID: a.UploadedByID,
+			}
+			if err := incidents.CreateAttachment(ctx, &att); err != nil {
+				return err
+			}
+			moved = append(moved, att)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return moved, nil
 }
 
 func (s *incidentService) CreateIncident(ctx context.Context, req *models.IncidentCreateRequest, reporterID uuid.UUID) (*models.IncidentResponse, error) {
@@ -924,8 +984,10 @@ func (s *incidentService) CreateIncident(ctx context.Context, req *models.Incide
 
 	// Retry logic for duplicate key errors (race condition on incident_number)
 	maxRetries := 3
+	var draftAttachments []models.IncidentAttachment
 	for attempt := 0; attempt < maxRetries; attempt++ {
-		if err := s.incidentRepo.Create(ctx, incident); err != nil {
+		moved, err := s.insertIncident(ctx, incident, req, creatorID)
+		if err != nil {
 			// Check if it's a duplicate key error
 			if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "23505") {
 				// Regenerate incident number and retry
@@ -944,6 +1006,7 @@ func (s *incidentService) CreateIncident(ctx context.Context, req *models.Incide
 			}
 			return nil, err
 		}
+		draftAttachments = moved
 		break // Success, exit retry loop
 	}
 
@@ -1000,7 +1063,19 @@ func (s *incidentService) CreateIncident(ctx context.Context, req *models.Incide
 		recordTypeAr = recordType
 	}
 	descriptionAr := fmt.Sprintf("تم إنشاء %s %s", recordTypeAr, incidentNumber)
-	_ = s.CreateRevision(ctx, incident.ID, models.RevisionActionCreated, description, descriptionAr, nil, reporterID)
+	var createdChanges []models.IncidentFieldChange
+	if req.DraftNumber != "" {
+		// Published from a draft: one creation entry that names the draft.
+		description = fmt.Sprintf("%s from draft %s", description, req.DraftNumber)
+		descriptionAr = fmt.Sprintf("%s من المسودة %s", descriptionAr, req.DraftNumber)
+		draftNumber := req.DraftNumber
+		createdChanges = []models.IncidentFieldChange{{FieldName: "draft_number", FieldLabel: "Draft Number", NewValue: &draftNumber}}
+	}
+	_ = s.CreateRevision(ctx, incident.ID, models.RevisionActionCreated, description, descriptionAr, createdChanges, reporterID)
+	for _, a := range draftAttachments {
+		_ = s.CreateRevision(ctx, incident.ID, models.RevisionActionAttachmentAdded,
+			fmt.Sprintf("Attachment added - %s", a.FileName), fmt.Sprintf("تم إضافة مرفق - %s", a.FileName), nil, a.UploadedByID)
+	}
 	if pendingUserUpdates != nil {
 		if err := s.userRepo.UpdateProfile(ctx, pendingUserUpdates); err != nil {
 			log.Printf("[IncidentService] failed to update reporter user %v after incident create: %v", pendingUserUpdates["id"], err)
@@ -1079,7 +1154,7 @@ func (s *incidentService) CreateIncident(ctx context.Context, req *models.Incide
 				&reporterID, &incident.ID,
 			)
 			if err != nil {
-				log.Printf("[IncidentService] IVR SMS failed for incident %s to %s: %v", incident.IncidentNumber, maskMobile(req.ReporterPhone), err)
+				log.Printf("[IncidentService] IVR SMS failed for incident %s to %s: %v", incident.IncidentNumber, pkgutils.MaskContact(req.ReporterPhone), err)
 			} else {
 				sent = append(sent, "SMS")
 			}
@@ -1207,6 +1282,7 @@ func (s *incidentService) GetIncident(ctx context.Context, id uuid.UUID) (*model
 	resp := models.ToIncidentDetailResponse(incident)
 
 	if s.cfg.IsNazaha() {
+		s.stampCallRecording(ctx, incident, &resp)
 		previous, err := s.incidentRepo.ListPreviousReports(ctx, incident.ID)
 		if err != nil {
 			return nil, err
@@ -1237,6 +1313,84 @@ func (s *incidentService) GetIncident(ctx context.Context, id uuid.UUID) (*model
 	}
 
 	return &resp, nil
+}
+
+// stampCallRecording sets the linked call's recording fields; errors only hide them.
+func (s *incidentService) stampCallRecording(ctx context.Context, incident *models.Incident, resp *models.IncidentDetailResponse) {
+	if incident.CallUuid == nil || strings.TrimSpace(*incident.CallUuid) == "" {
+		return
+	}
+	var callLog models.CallLog
+	err := s.db.WithContext(ctx).Preload("Attachments").
+		Where("call_uuid = ?", strings.TrimSpace(*incident.CallUuid)).
+		First(&callLog).Error
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Printf("[Incident] call recording lookup failed incident=%s: %v", incident.ID, err)
+		}
+		return
+	}
+	if !s.canSeeCallLog(ctx, callLog.ID) {
+		return
+	}
+	resp.CallLogID = &callLog.ID
+	resp.HasCallRecording = HasRecording(&callLog)
+	resp.CallDuration = callLogDuration(&callLog)
+}
+
+// callLogDuration prefers Cintrix's duration_seconds (in meta), else end - start.
+func callLogDuration(cl *models.CallLog) int {
+	var meta struct {
+		DurationSeconds int `json:"duration_seconds"`
+	}
+	if len(cl.Meta) > 0 && json.Unmarshal(cl.Meta, &meta) == nil && meta.DurationSeconds > 0 {
+		return meta.DurationSeconds
+	}
+	if cl.StartAt != nil && cl.EndAt != nil {
+		if secs := int(cl.EndAt.Sub(*cl.StartAt).Seconds()); secs > 0 {
+			return secs
+		}
+	}
+	return 0
+}
+
+// canSeeCallLog mirrors Call History: call-logs:view, plus view_all or being on the call.
+func (s *incidentService) canSeeCallLog(ctx context.Context, callLogID uuid.UUID) bool {
+	userID, ok := ctx.Value(constants.ContextKeys.UserID).(uuid.UUID)
+	if !ok || userID == uuid.Nil {
+		return false
+	}
+	user, err := s.userRepo.FindByIDWithPermissions(ctx, userID)
+	if err != nil {
+		log.Printf("[Incident] call recording scope: load user %s: %v", userID, err)
+		return false
+	}
+	if !user.HasPermission("call-logs:view") {
+		return false
+	}
+	if user.HasPermission("call-logs:view_all") {
+		return true
+	}
+	// Same participant filter as the Call History list (callLogRepository.ListSummary).
+	var n int64
+	err = s.db.WithContext(ctx).Model(&models.CallLog{}).
+		Where("id = ?", callLogID).
+		Where(
+			`id IN (
+				SELECT cp.call_log_id FROM call_participants cp
+				JOIN users u ON cp.phone_number = u.phone OR cp.phone_number IN (
+					SELECT ea.extension FROM extension_assignments ea WHERE ea.user_id = u.id
+				)
+				WHERE u.id = ?
+			)`,
+			userID,
+		).
+		Count(&n).Error
+	if err != nil {
+		log.Printf("[Incident] call recording scope: participant check call_log=%s: %v", callLogID, err)
+		return false
+	}
+	return n > 0
 }
 
 func (s *incidentService) FindByIDWithLast6DigitValidation(ctx context.Context, id uuid.UUID, last6Digits string) (*models.IncidentResponse, error) {
@@ -4548,6 +4702,50 @@ func (s *incidentService) ExecuteTransition(ctx context.Context, incidentID uuid
 		}
 	}
 
+	// EPMCL: FCM push to the reporter on successful transition
+	if s.fcmService != nil && s.cfg != nil && s.cfg.IsEPMCL() &&
+		incident.ReporterID != nil && *incident.ReporterID != userID && s.cfg.ShouldNotifyReporter(newState.Code) {
+		bgCtx := context.WithValue(context.Background(), constants.ContextKeys.ACCEPT_LANGUAGE, ctx.Value(constants.ContextKeys.ACCEPT_LANGUAGE))
+		pushReq := &models.PushRequest{
+			UserID: *incident.ReporterID,
+			Title:  fmt.Sprintf("Incident %s updated", incident.IncidentNumber),
+			Body:   fmt.Sprintf("Your incident \"%s\" has moved to: %s.", incident.Title, newStateName),
+			Data: map[string]string{
+				"id":   incidentID.String(),
+				"type": strings.ToUpper(incident.RecordType),
+			},
+		}
+		go func() {
+			if err := s.fcmService.Push(bgCtx, pushReq); err != nil {
+				log.Printf("FCM-EPMCL-REPORTER: failed for user %s: %v", pushReq.UserID, err)
+			}
+		}()
+	}
+
+	// EPMCL: notify the reporter in-app that their incident transitioned successfully
+	if s.notificationService != nil && s.cfg != nil && s.cfg.IsEPMCL() &&
+		incident.ReporterID != nil && *incident.ReporterID != userID && s.cfg.ShouldNotifyReporter(newState.Code) {
+		if reporter, rerr := s.userRepo.FindByID(ctx, *incident.ReporterID); rerr == nil && reporter.Email != "" {
+			subject := fmt.Sprintf("Incident %s updated", incident.IncidentNumber)
+			body := fmt.Sprintf("Your incident \"%s\" has moved to: %s.", incident.Title, newStateName)
+			subjectAr, bodyAr := IncidentTransitionReporterTextsAr(incident.IncidentNumber, incident.Title, newStateName)
+			if result, nerr := s.notificationService.SendNotification(
+				ctx, "notification", nil, "en",
+				[]string{reporter.Email}, nil, nil,
+				subject, body,
+				nil, nil, &userID, nil,
+			); nerr != nil {
+				log.Printf("[ExecuteTransition] reporter notification failed for incident %s: %v", incidentID, nerr)
+			} else if len(result.InboxLogIDs) > 0 {
+				_ = s.notificationService.SetMetaOnLogs(ctx, result.InboxLogIDs, &models.NotificationMeta{
+					ID:   incidentID.String(),
+					Type: strings.ToUpper(incident.RecordType),
+				})
+				_ = s.notificationService.SetArContentOnLogs(ctx, result.InboxLogIDs, subjectAr, bodyAr)
+			}
+		}
+	}
+
 	// Send in-app notifications to next assignee(s)
 	if s.notificationService != nil && len(assigneeUserIDs) > 0 {
 		var assigneeEmails []string
@@ -6672,8 +6870,8 @@ func (s *incidentService) UpdateClosedIncidentSummary(
 }
 
 // SendNotBelongClosureSMS sends an SMS to the citizen when an incident is closed via a "Not Belong" transition.
-// It renders the DB template INCIDENT_CLOSURE_NOT_BELONG_SMS (language of the logged-in user) when available,
-// falling back to a hardcoded English message if the notification service is not wired in.
+// It renders the DB template INCIDENT_CLOSURE_NOT_BELONG_SMS (language of the logged-in user); nothing is sent
+// if that template does not exist.
 func (s *incidentService) SendNotBelongClosureSMS(
 	ctx context.Context,
 	incident *models.Incident,
@@ -6734,7 +6932,7 @@ func (s *incidentService) SendNotBelongClosureSMS(
 		if err != nil {
 			log.Printf("[SMS] flow=not_belong: Template send failed for incident %s: %v", incident.IncidentNumber, err)
 		} else {
-			log.Printf("[SMS] flow=not_belong: Sent via template to %s for incident %s", maskMobile(mobile), incident.IncidentNumber)
+			log.Printf("[SMS] flow=not_belong: Sent via template to %s for incident %s", pkgutils.MaskContact(mobile), incident.IncidentNumber)
 		}
 		return
 	}
@@ -6743,7 +6941,7 @@ func (s *incidentService) SendNotBelongClosureSMS(
 }
 
 // sendConvertToRequestSMS sends an SMS to the citizen when an incident is converted to a request.
-// It sends via the active convert_to_request SMS template (seeded default: INC_TO_REQ_SMS).
+// It sends via the active convert_to_request SMS template (for example INC_TO_REQ_SMS).
 func (s *incidentService) sendConvertToRequestSMS(ctx context.Context, incident *models.Incident, requestNumber string, userID uuid.UUID) {
 	mobile := incident.CreatedByMobile
 	if mobile == "" && incident.ReporterID != nil {
@@ -6777,9 +6975,9 @@ func (s *incidentService) sendConvertToRequestSMS(ctx context.Context, incident 
 			[]string{mobile}, vars, &userID, incident.ID,
 		)
 		if err != nil {
-			log.Printf("[SMS] flow=convert_to_request: No active templates found for incident %s, falling back to hardcoded: %v", incident.IncidentNumber, err)
+			log.Printf("[SMS] flow=convert_to_request: No active convert_to_request SMS template found for incident %s: %v", incident.IncidentNumber, err)
 		} else {
-			log.Printf("[SMS] flow=convert_to_request: Sent via template(s) to %s for incident %s", maskMobile(mobile), incident.IncidentNumber)
+			log.Printf("[SMS] flow=convert_to_request: Sent via template(s) to %s for incident %s", pkgutils.MaskContact(mobile), incident.IncidentNumber)
 			return
 		}
 	}
@@ -6787,7 +6985,7 @@ func (s *incidentService) sendConvertToRequestSMS(ctx context.Context, incident 
 }
 
 // SendMissingInfoClosureSMS sends an SMS to the citizen when an incident is closed via a "Missing Incident Information" transition.
-// Sends via active templates with action_type=missing_info (seeded default: INCIDENT_MISSING_INFO_SMS).
+// Sends via active templates with action_type=missing_info (for example INCIDENT_MISSING_INFO_SMS).
 func (s *incidentService) SendMissingInfoClosureSMS(
 	ctx context.Context,
 	incident *models.Incident,
@@ -6796,7 +6994,7 @@ func (s *incidentService) SendMissingInfoClosureSMS(
 	userID uuid.UUID,
 ) {
 	mobile := citizenMobile
-	log.Printf("[SMS] flow=missing_info: citizenMobile=%s reporterID=%v for incident %s", maskMobile(citizenMobile), reporterID, incident.IncidentNumber)
+	log.Printf("[SMS] flow=missing_info: citizenMobile=%s reporterID=%v for incident %s", pkgutils.MaskContact(citizenMobile), reporterID, incident.IncidentNumber)
 	if mobile == "" && reporterID != nil {
 		roles, err := s.userRepo.GetUserRoles(ctx, *reporterID)
 		if err == nil {
@@ -6810,7 +7008,7 @@ func (s *incidentService) SendMissingInfoClosureSMS(
 			if isCitizen {
 				if reporter, err := s.userRepo.FindByID(ctx, *reporterID); err == nil {
 					mobile = reporter.Phone
-					log.Printf("[SMS] flow=missing_info: resolved citizen mobile from reporter: %s", maskMobile(mobile))
+					log.Printf("[SMS] flow=missing_info: resolved citizen mobile from reporter: %s", pkgutils.MaskContact(mobile))
 				}
 			} else {
 				log.Printf("[SMS] flow=missing_info: reporter is not a citizen, skipping phone lookup")
@@ -6822,7 +7020,7 @@ func (s *incidentService) SendMissingInfoClosureSMS(
 		return
 	}
 
-	log.Printf("[SMS] flow=missing_info: targeting mobile=%s for incident %s", maskMobile(mobile), incident.IncidentNumber)
+	log.Printf("[SMS] flow=missing_info: targeting mobile=%s for incident %s", pkgutils.MaskContact(mobile), incident.IncidentNumber)
 	vars := BuildIncidentVariables(incident, nil, nil)
 
 	if s.notificationService != nil {
@@ -6833,7 +7031,7 @@ func (s *incidentService) SendMissingInfoClosureSMS(
 		if err != nil {
 			log.Printf("[SMS] flow=missing_info: SMS not sent for incident %s (check that an active missing_info SMS template exists): %v", incident.IncidentNumber, err)
 		} else {
-			log.Printf("[SMS] flow=missing_info: Sent via template to %s for incident %s", maskMobile(mobile), incident.IncidentNumber)
+			log.Printf("[SMS] flow=missing_info: Sent via template to %s for incident %s", pkgutils.MaskContact(mobile), incident.IncidentNumber)
 		}
 		return
 	}

@@ -2,6 +2,7 @@ package validation
 
 import (
 	"context"
+	"strings"
 
 	"github.com/automax/backend/pkg/constants"
 	"github.com/gofiber/fiber/v2/log"
@@ -48,6 +49,40 @@ func ValidateStruct(ctx context.Context, s interface{}) map[string]string {
 		errors[err.Field()] = err.Translate(trans)
 	}
 
+	return errors
+}
+
+// ValidateStructFormat is ValidateStruct without "required" rules: empty values pass, but
+// present ones must be well formed. Used for half-filled drafts.
+func ValidateStructFormat(ctx context.Context, s interface{}) map[string]string {
+	if validate == nil {
+		log.Error("Validator not initialized. Call InitValidatorRegistry() first")
+		return map[string]string{"error": "Validator not initialized"}
+	}
+	lang, ok := ctx.Value(constants.ContextKeys.ACCEPT_LANGUAGE).(string)
+	if lang == "" || !ok {
+		lang = "en"
+	}
+	trans := GetTranslator(lang)
+
+	err := validate.StructCtx(ctx, s)
+	if err == nil {
+		return nil
+	}
+	validationErrs, ok := err.(validator.ValidationErrors)
+	if !ok {
+		return map[string]string{"validation_error": err.Error()}
+	}
+	errors := make(map[string]string)
+	for _, e := range validationErrs {
+		if strings.HasPrefix(e.Tag(), "required") {
+			continue
+		}
+		errors[e.Field()] = e.Translate(trans)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
 	return errors
 }
 

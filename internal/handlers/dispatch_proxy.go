@@ -111,13 +111,13 @@ func (h *DispatchProxy) assignmentBody(c *fiber.Ctx, tail string) []byte {
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
 		return body
 	}
-	if _, ok := payload["accepted_by_id"]; !ok {
-		payload["accepted_by_id"] = userID.String()
-	}
-	if _, ok := payload["accepted_by_name"]; !ok {
-		if name := h.userName(c.UserContext(), userID); name != "" {
-			payload["accepted_by_name"] = name
-		}
+	// Audit fields always come from the login, never from the client, so an
+	// assignment cannot be recorded under someone else's name.
+	payload["accepted_by_id"] = userID.String()
+	if name := h.userName(c.UserContext(), userID); name != "" {
+		payload["accepted_by_name"] = name
+	} else {
+		delete(payload, "accepted_by_name")
 	}
 	stamped, err := json.Marshal(payload)
 	if err != nil {
@@ -306,6 +306,11 @@ func (h *DispatchProxy) ForwardDrivers(pusher DriverPusher, incidents repository
 			IncidentID string `json:"incident_id"`
 		}
 		_ = json.Unmarshal(c.Body(), &req)
+		// The drivers are told the incident's number and title: the caller must
+		// be allowed to view incidents (dispatch:create alone is not enough).
+		if strings.TrimSpace(req.IncidentID) != "" && !canViewIncidents(c) {
+			return utils.ErrorResponse(c, fiber.StatusForbidden, "incidents:view permission is required to notify drivers about an incident")
+		}
 
 		if err := h.forwardTo(c, "resources/drivers"); err != nil {
 			return err

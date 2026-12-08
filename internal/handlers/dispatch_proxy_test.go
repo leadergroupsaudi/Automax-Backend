@@ -202,6 +202,14 @@ func (fakeIncidentRepo) CreateRevision(context.Context, *models.IncidentRevision
 }
 
 func runDrivers(t *testing.T, status int, upstreamBody string) (*fakePusher, string) {
+	pusher, _, got := runDriversAs(t, &models.User{IsSuperAdmin: true}, status, upstreamBody)
+	return pusher, got
+}
+
+// runDriversAs posts as user, as RequirePermission leaves it in Locals, and
+// also returns the HTTP status and whether Registry was called.
+func runDriversAs(t *testing.T, user *models.User, status int, upstreamBody string) (*fakePusher, int, string) {
+	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/dispatch/resources/drivers" {
 			t.Errorf("path %s", r.URL.Path)
@@ -212,6 +220,12 @@ func runDrivers(t *testing.T, status int, upstreamBody string) (*fakePusher, str
 	t.Cleanup(upstream.Close)
 	pusher := &fakePusher{}
 	app := fiber.New()
+	app.Use(func(c *fiber.Ctx) error {
+		if user != nil {
+			c.Locals(constants.ContextKeys.User, user)
+		}
+		return c.Next()
+	})
 	app.Post("/api/v1/dispatch/resources/drivers", NewDispatchProxy(upstream.URL).ForwardDrivers(pusher, fakeIncidentRepo{}))
 	body := `{"service_id":"` + uuid.NewString() + `","incident_id":"` + uuid.NewString() + `"}`
 	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/api/v1/dispatch/resources/drivers", strings.NewReader(body)))
@@ -219,7 +233,22 @@ func runDrivers(t *testing.T, status int, upstreamBody string) (*fakePusher, str
 		t.Fatal(err)
 	}
 	got, _ := io.ReadAll(resp.Body)
-	return pusher, string(got)
+	return pusher, resp.StatusCode, string(got)
+}
+
+// Drivers are told the incident's number and title, so dispatch:create alone
+// must not be enough: nothing is forwarded or pushed without incidents:view.
+func TestForwardDriversNeedsIncidentView(t *testing.T) {
+	ids := `{"success":true,"data":{"driver_user_ids":["` + uuid.NewString() + `"]}}`
+	dispatcherOnly := &models.User{Roles: []models.Role{{Permissions: []models.Permission{{Code: "dispatch:create", IsActive: true}}}}}
+	pusher, status, body := runDriversAs(t, dispatcherOnly, 200, ids)
+	if status != http.StatusForbidden {
+		t.Fatalf("status %d body %s, want 403", status, body)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if pusher.count() != 0 {
+		t.Fatalf("pushes = %d, want 0", pusher.count())
+	}
 }
 
 func TestForwardDriversPushesToEachDriver(t *testing.T) {
@@ -341,5 +370,34 @@ func TestDispatchProxyStampsAcceptorOnAssignmentWrite(t *testing.T) {
 	}
 	if !strings.Contains(got, userID.String()) || !strings.Contains(got, "Super Admin") {
 		t.Fatalf("body %s", got)
+	}
+}
+
+// A client cannot record an assignment under someone else's identity.
+func TestDispatchProxyOverwritesForgedAcceptor(t *testing.T) {
+	var got string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	proxy := NewDispatchProxy(upstream.URL)
+	proxy.SetUsers(fakeDispatchUsers{})
+	userID := uuid.New()
+	app := fiber.New()
+	app.Post("/api/v1/dispatch/*", func(c *fiber.Ctx) error {
+		c.Locals(constants.ContextKeys.UserID, userID)
+		return proxy.Forward(c)
+	})
+	forged := `{"status":"accepted","accepted_by_id":"` + uuid.NewString() + `","accepted_by_name":"Someone Else"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/dispatch/assignments", strings.NewReader(forged))
+	req.Header.Set("Content-Type", "application/json")
+	if _, err := app.Test(req, -1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"accepted_by_id":"`+userID.String()+`"`) || !strings.Contains(got, `"accepted_by_name":"Super Admin"`) ||
+		strings.Contains(got, "Someone Else") {
+		t.Fatalf("acceptor not taken from the login: %s", got)
 	}
 }

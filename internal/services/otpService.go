@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math/big"
 	"os"
 	"strconv"
@@ -77,6 +78,16 @@ type OTPDeliveryError struct {
 func (e *OTPDeliveryError) Error() string { return fmt.Sprintf("%s: %v", e.Msg, e.Err) }
 func (e *OTPDeliveryError) Unwrap() error { return e.Err }
 
+// otpLog writes one line of the OTP trace, so a whole send or verify can be followed in the logs:
+//
+//	[OTP] flow=<flow> stage=<step> session=<id> to=<masked phone or email> <details>
+//
+// Flows: send / verify (login OTP), reset_send / reset_verify / reset_password (forgot password).
+// Search by session=<id> to see every step of one OTP. It never prints the OTP hash or the full phone/email.
+func otpLog(flow, stage, sessionID, contact, details string, args ...interface{}) {
+	log.Printf("[OTP] flow=%s stage=%s session=%s to=%s %s", flow, stage, sessionID, utils.MaskContact(contact), fmt.Sprintf(details, args...))
+}
+
 func HashOTP(otp string) string {
 	hash := sha256.Sum256([]byte(otp))
 	return hex.EncodeToString(hash[:])
@@ -113,11 +124,14 @@ func (s *OTPService) IsBlocked(ctx context.Context, phone string) bool {
 //   - "citizen" or blank → OTP_DATA_EXPIRATION_TIME (existing behavior, unchanged)
 //   - "employee"         → LOGIN_OTP_EXPIRY_SECONDS (default 60s)
 func (s *OTPService) SendOTP(ctx context.Context, phone string, senderMode string, userType string, sentBy *uuid.UUID, firstName string, middleName string, lastName string) (sessionID string, bypassResp *models.LoginResponse, err error) {
+	otpLog("send", "start", "-", phone, "channel=%s user_type=%q authenticated=%t", senderMode, userType, sentBy != nil)
+
 	// - RATE LIMIT COUNTER
 	counterKey := "otp_counter:" + phone
 
 	count, err := s.redis.Incr(ctx, counterKey).Result()
 	if err != nil {
+		otpLog("send", "rate_limit", "-", phone, "FAILED redis counter error: %v", err)
 		return "", nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_increment_otp_counter"), err)
 	}
 
@@ -142,12 +156,15 @@ func (s *OTPService) SendOTP(ctx context.Context, phone string, senderMode strin
 
 	// Check max send attempts
 	if count > int64(maxAttempts) {
+		otpLog("send", "rate_limit", "-", phone, "BLOCKED send_count=%d max=%d", count, maxAttempts)
 		return "", nil, fmt.Errorf("%s", i18n.T(ctx, "max_otp_send_attempts_reached"))
 	}
+	otpLog("send", "rate_limit", "-", phone, "OK send_count=%d max=%d", count, maxAttempts)
 
 	//GENERATE OTP
 	otp, err := s.GenerateOTP()
 	if err != nil {
+		otpLog("send", "generate", "-", phone, "FAILED %v", err)
 		return "", nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_generate_otp"), err)
 	}
 
@@ -158,35 +175,23 @@ func (s *OTPService) SendOTP(ctx context.Context, phone string, senderMode strin
 	activeKey := "otp_active:" + phone
 	if prevSessionID, err := s.redis.Get(ctx, activeKey).Result(); err == nil && prevSessionID != "" {
 		s.redis.Del(ctx, "otp:"+phone+"--"+prevSessionID)
+		otpLog("send", "invalidate_previous", prevSessionID, phone, "OK older OTP replaced by a new request")
 	}
 
 	otpSessionID := uuid.New()
 	key := "otp:" + phone + "--" + otpSessionID.String()
 
-	// Expiry: "employee" gets a short, .env-configurable window (LOGIN_OTP_EXPIRY_SECONDS,
-	// default 60s); "citizen" or blank keeps the existing default (OTP_DATA_EXPIRATION_TIME).
-	var ttl time.Duration
-	if userType == "employee" {
-		loginOtpExpStr := os.Getenv("LOGIN_OTP_EXPIRY_SECONDS")
-		loginOtpExp, _ := strconv.Atoi(loginOtpExpStr)
-		if loginOtpExp == 0 {
-			loginOtpExp = 60
-		}
-		ttl = time.Duration(loginOtpExp) * time.Second
-	} else {
-		otpExpStr := os.Getenv("OTP_DATA_EXPIRATION_TIME")
-		otpExpMin, _ := strconv.Atoi(otpExpStr)
-		if otpExpMin == 0 {
-			otpExpMin = 15
-		}
-		ttl = time.Duration(otpExpMin) * time.Minute
-	}
+	ttl, ttlSource := otpExpiry(userType)
 
-	err = s.sendOTPNotification(ctx, senderMode, phone, otp, &otpSessionID)
+	otpLog("send", "session", otpSessionID.String(), phone, "created expiry=%s expiry_source=%s validity_minutes=%s", ttl, ttlSource, OTPValidityMinutes(ttl))
+
+	err = s.sendOTPNotification(ctx, senderMode, phone, otp, ttl, &otpSessionID)
 	if err != nil {
+		otpLog("send", "delivery", otpSessionID.String(), phone, "FAILED channel=%s: %v", senderMode, err)
 		s.redis.Del(ctx, key)
 		return "", nil, &OTPDeliveryError{Msg: i18n.T(ctx, "failed_to_send_otp_notification"), Err: err}
 	}
+	otpLog("send", "delivery", otpSessionID.String(), phone, "OK channel=%s", senderMode)
 
 	// [Citizen Auto-Register] Store citizen name in OTP data for auto-registration on verify
 	otpData := models.OTPData{
@@ -214,6 +219,7 @@ func (s *OTPService) SendOTP(ctx context.Context, phone string, senderMode strin
 	).Err()
 
 	if err != nil {
+		otpLog("send", "store", otpSessionID.String(), phone, "FAILED could not save OTP in Redis (the SMS was already sent): %v", err)
 		return "", nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_store_otp"), err)
 	}
 
@@ -227,14 +233,37 @@ func (s *OTPService) SendOTP(ctx context.Context, phone string, senderMode strin
 	// SendOTP call can immediately evict it if it's still unused/unexpired.
 	s.redis.Set(ctx, activeKey, otpSessionID.String(), ttl)
 
+	otpLog("send", "done", otpSessionID.String(), phone, "OK stored in Redis, valid for %s", ttl)
 	return otpSessionID.String(), nil, nil
 }
 
-func (s *OTPService) sendOTPNotification(ctx context.Context, channel, phone, otp string, sessionID *uuid.UUID) error {
+// otpExpiry is how long an OTP is valid, and the .env key that set it. Login OTP and password-reset OTP
+// both use it, so the real expiry and the {{validity_minutes}} in the message always come from one place.
+//   - "employee":          LOGIN_OTP_EXPIRY_SECONDS (seconds, default 60)
+//   - citizen or anything else: OTP_DATA_EXPIRATION_TIME (minutes, default 15)
+func otpExpiry(userType string) (time.Duration, string) {
+	if userType == "employee" {
+		seconds, _ := strconv.Atoi(os.Getenv("LOGIN_OTP_EXPIRY_SECONDS"))
+		if seconds == 0 {
+			seconds = 60
+		}
+		return time.Duration(seconds) * time.Second, "LOGIN_OTP_EXPIRY_SECONDS"
+	}
+	minutes, _ := strconv.Atoi(os.Getenv("OTP_DATA_EXPIRATION_TIME"))
+	if minutes == 0 {
+		minutes = 15
+	}
+	return time.Duration(minutes) * time.Minute, "OTP_DATA_EXPIRATION_TIME"
+}
+
+func (s *OTPService) sendOTPNotification(ctx context.Context, channel, phone, otp string, validity time.Duration, sessionID *uuid.UUID) error {
 	var err error
-	if channel == "sms" {
-		err = s.notificationService.SendOTPSMS(ctx, phone, otp, sessionID)
-	} else {
+	switch channel {
+	case "sms":
+		err = s.notificationService.SendOTPSMS(ctx, phone, otp, validity, sessionID)
+	case "email":
+		err = s.notificationService.SendOTPEmail(ctx, phone, otp, validity, sessionID)
+	default: // whatsapp: the text lives in the Meta template, the code is passed as its parameter
 		_, err = s.notificationService.SendNotification(ctx, channel, nil, "en", []string{phone}, nil, nil, "", otp, nil, nil, nil, sessionID)
 	}
 	// Caller (SendOTP) adds the "failed to send OTP notification" prefix; don't wrap twice.
@@ -246,20 +275,24 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 	key := "otp:" + phone + "--" + sessionID
 	tombstoneKey := "otp_seen:" + phone + "--" + sessionID
 
+	otpLog("verify", "start", sessionID, phone, "")
 	val, err := s.redis.Get(ctx, key).Result()
 	if err != nil {
 		// Main key is gone — check the tombstone to tell "this OTP existed and timed
 		// out" (clear "expired" message) apart from "this session_id was never valid"
 		// (clear "invalid session" message), instead of one combined message for both.
 		if seen, _ := s.redis.Exists(ctx, tombstoneKey).Result(); seen == 1 {
+			otpLog("verify", "lookup", sessionID, phone, "FAILED reason=expired (the OTP existed but its time ran out or it was already used)")
 			return nil, fmt.Errorf("%s", i18n.T(ctx, "otp_expired"))
 		}
+		otpLog("verify", "lookup", sessionID, phone, "FAILED reason=invalid_session (no OTP was ever sent with this session_id for this phone)")
 		return nil, fmt.Errorf("%s", i18n.T(ctx, "invalid_otp_session"))
 	}
 
 	var data models.OTPData
 	err = json.Unmarshal([]byte(val), &data)
 	if err != nil {
+		otpLog("verify", "lookup", sessionID, phone, "FAILED reason=stored_data_unreadable: %v", err)
 		return nil, fmt.Errorf("%s", i18n.T(ctx, "invalid_stored_otp"))
 	}
 
@@ -271,6 +304,7 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 
 	if data.Attempts >= maxVerify {
 		s.redis.Del(ctx, key, tombstoneKey)
+		otpLog("verify", "attempts", sessionID, phone, "BLOCKED wrong_attempts=%d max=%d OTP discarded", data.Attempts, maxVerify)
 		return nil, fmt.Errorf("%s", i18n.T(ctx, "max_verify_attempts_exceeded"))
 	}
 
@@ -282,8 +316,10 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 
 		s.redis.Set(ctx, key, updatedData, ttl)
 
+		otpLog("verify", "compare", sessionID, phone, "FAILED wrong code wrong_attempts=%d max=%d time_left=%s", data.Attempts, maxVerify, ttl)
 		return nil, fmt.Errorf("%s", i18n.T(ctx, "invalid_otp"))
 	}
+	otpLog("verify", "compare", sessionID, phone, "OK code matched, OTP consumed (single use) previous_wrong_attempts=%d", data.Attempts)
 
 	// Code matched — invalidate it immediately so it becomes single-use right away,
 	// instead of staying valid (and replayable) in Redis until GenerateTokenViaUserID
@@ -295,6 +331,7 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 	// Fetch user by phone — if not found, auto-create as citizen
 	user, err := s.userRepo.FindByMobile(ctx, phone)
 	if err != nil && err != gorm.ErrRecordNotFound {
+		otpLog("verify", "user", sessionID, phone, "FAILED could not load user: %v", err)
 		return nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_fetch_user"), err)
 	}
 	// [Citizen Auto-Register] Auto-create citizen user on first OTP-verified login.
@@ -305,8 +342,10 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 	if user == nil || user.ID == uuid.Nil {
 		user, err = s.autoCreateCitizenUser(ctx, phone, data.FirstName, data.MiddleName, data.LastName)
 		if err != nil {
+			otpLog("verify", "user", sessionID, phone, "FAILED auto-register citizen: %v", err)
 			return nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_register_citizen"), err)
 		}
+		otpLog("verify", "user", sessionID, phone, "OK new citizen registered user_id=%s", user.ID)
 	} else {
 
 		if data.FirstName != "" || data.MiddleName != "" || data.LastName != "" {
@@ -320,8 +359,10 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 				user.MiddleName = data.MiddleName
 				user.LastName = data.LastName
 				if updateErr := s.userRepo.Update(ctx, user); updateErr != nil {
+					otpLog("verify", "user", sessionID, phone, "FAILED could not update name user_id=%s: %v", user.ID, updateErr)
 					return nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_update_user"), updateErr)
 				}
+				otpLog("verify", "user", sessionID, phone, "OK existing user name updated user_id=%s", user.ID)
 
 			}
 		}
@@ -330,8 +371,10 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 	// GenerateTokenViaUserID creates its own session internally; no separate session needed here.
 	authResp, err := s.userService.GenerateTokenViaUserID(ctx, user.ID)
 	if err != nil {
+		otpLog("verify", "token", sessionID, phone, "FAILED user_id=%s: %v", user.ID, err)
 		return nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_generate_token"), err)
 	}
+	otpLog("verify", "token", sessionID, phone, "OK login token issued user_id=%s", user.ID)
 	// Response
 	resp := &models.LoginResponse{
 		Token:        authResp.Token,
@@ -343,9 +386,11 @@ func (s *OTPService) VerifyOTP(ctx context.Context, phone string, sessionID stri
 	// update notification log
 	err = s.notificationLogRepo.MarkOTPVerified(ctx, sessionID, time.Now())
 	if err != nil {
+		otpLog("verify", "mark_verified", sessionID, phone, "FAILED could not update the notification log: %v", err)
 		return nil, fmt.Errorf("%s: %w", i18n.T(ctx, "failed_to_update_otp_status"), err)
 	}
 
+	otpLog("verify", "done", sessionID, phone, "OK verified user_id=%s", user.ID)
 	return resp, nil
 }
 

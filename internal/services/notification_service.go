@@ -42,27 +42,86 @@ func smsVariableOrder(variablesColumn, body string) ([]string, string) {
 	return ExtractPlaceholders(body), "body placeholders"
 }
 
-// OTPSMSTemplateCode is the SMS template (seeded as a default, editable in Notification Templates)
-// used for one-time passcodes. Set its provider_template_id to the Amana TemplateID to send OTPs
-// through Amana; without one, OTPs go through Twilio. Variable: {{otp}}.
+// OTPSMSTemplateCode is the SMS template used for one-time passcodes. It is not created automatically:
+// create it in Notification Templates with the Amana provider_template_id (without it, OTP SMS is refused).
+// Variables: {{otp}} and {{validity_minutes}}, both filled by SendOTPSMS.
 const OTPSMSTemplateCode = "OTP_SMS"
+
+// OTPEmailTemplateCode is the email template used for one-time passcodes (password reset and login by email).
+// Like OTP_SMS it is not created automatically: create it in Notification Templates (without it, the OTP email
+// is refused). Variables: {{otp}} and {{validity_minutes}}, both filled by SendOTPEmail.
+const OTPEmailTemplateCode = "OTP_EMAIL"
 
 // SendOTPSMS sends a one-time passcode SMS from the OTP_SMS template through Amana.
 // Shared by login OTP and password-reset OTP.
-func (s *NotificationService) SendOTPSMS(ctx context.Context, phone, otp string, sessionID *uuid.UUID) error {
+//
+// validity is the real OTP expiry (the same value used to expire the code), so the minutes in the SMS
+// always match it. It fills {{validity_minutes}} automatically.
+func (s *NotificationService) SendOTPSMS(ctx context.Context, phone, otp string, validity time.Duration, sessionID *uuid.UUID) error {
 	code := OTPSMSTemplateCode
 	// Arabic request (Accept-Language: ar) sends the Arabic body of the OTP_SMS template;
 	// anything else, or no language, sends the English body.
 	language := SMSLanguageFromContext(ctx)
-	_, err := s.SendNotification(ctx, "sms", &code, language, []string{phone}, nil, nil, "", "", map[string]string{"otp": otp}, nil, nil, sessionID)
-	return err
+	session := "-"
+	if sessionID != nil {
+		session = sessionID.String()
+	}
+	minutes := OTPValidityMinutes(validity)
+	log.Printf("[OTP] flow=send stage=sms_request session=%s phone=%s template=%s lang=%s validity_minutes=%s", session, pkgUtils.MaskContact(phone), code, language, minutes)
+	res, err := s.SendNotification(ctx, "sms", &code, language, []string{phone}, nil, nil, "", "", map[string]string{"otp": otp, "validity_minutes": minutes}, nil, nil, sessionID)
+	smsLogID := "-"
+	if res != nil && res.SentLog != nil {
+		smsLogID = res.SentLog.ID.String()
+	}
+	if err != nil {
+		log.Printf("[OTP] flow=send stage=sms_result session=%s phone=%s FAILED sms_log_id=%s: %v", session, pkgUtils.MaskContact(phone), smsLogID, err)
+		return err
+	}
+	log.Printf("[OTP] flow=send stage=sms_result session=%s phone=%s OK sms_log_id=%s (see the [SMS] lines with log_id=%s for the Amana request/response)", session, pkgUtils.MaskContact(phone), smsLogID, smsLogID)
+	return nil
 }
 
-// failSMS records an SMS that cannot be sent (no template, or no Amana mapping) as a failed
-// notification_logs row and returns the reason, so the problem is visible in the monitoring dashboard.
-func (s *NotificationService) failSMS(ctx context.Context, templateCode *string, language string, to []string, sentBy *uuid.UUID, reason string) (*SendNotificationResult, error) {
+// SendOTPEmail sends a one-time passcode email from the OTP_EMAIL template. The subject and body come only
+// from that template (language of the request); validity is the real OTP expiry, as for SendOTPSMS.
+func (s *NotificationService) SendOTPEmail(ctx context.Context, email, otp string, validity time.Duration, sessionID *uuid.UUID) error {
+	code := OTPEmailTemplateCode
+	language := SMSLanguageFromContext(ctx) // reads the request language; not SMS-specific
+	session := "-"
+	if sessionID != nil {
+		session = sessionID.String()
+	}
+	minutes := OTPValidityMinutes(validity)
+	log.Printf("[OTP] flow=send stage=email_request session=%s to=%s template=%s lang=%s validity_minutes=%s", session, pkgUtils.MaskContact(email), code, language, minutes)
+	res, err := s.SendNotification(ctx, "email", &code, language, []string{email}, nil, nil, "", "", map[string]string{"otp": otp, "validity_minutes": minutes}, nil, nil, sessionID)
+	logID := "-"
+	if res != nil && res.SentLog != nil {
+		logID = res.SentLog.ID.String()
+	}
+	if err != nil {
+		log.Printf("[OTP] flow=send stage=email_result session=%s to=%s FAILED notification_log_id=%s: %v", session, pkgUtils.MaskContact(email), logID, err)
+		return err
+	}
+	log.Printf("[OTP] flow=send stage=email_result session=%s to=%s OK notification_log_id=%s", session, pkgUtils.MaskContact(email), logID)
+	return nil
+}
+
+// OTPValidityMinutes turns the OTP expiry into whole minutes for the SMS text (60s -> "1").
+// Rounded down so the SMS never promises more time than the code really has; never below 1.
+func OTPValidityMinutes(validity time.Duration) string {
+	minutes := int(validity / time.Minute)
+	if minutes < 1 {
+		minutes = 1
+	}
+	return strconv.Itoa(minutes)
+}
+
+// failSend records a message that cannot be sent (no template, or no Amana mapping for SMS) as a failed
+// notification_logs row and returns the reason, so the problem is visible in the monitoring dashboard
+// (Communication). OTP delivery failures are kept out of the Error Log because they are recorded here.
+func (s *NotificationService) failSend(ctx context.Context, channel, provider string, templateCode *string, language string, to []string, sentBy *uuid.UUID, reason string) (*SendNotificationResult, error) {
 	logID := uuid.New()
-	log.Printf("[SMS] stage=reject log_id=%s template=%q code=%s: %s", logID, deref(templateCode), models.FailureCodeTemplateNotConfigured, reason)
+	tag := strings.ToUpper(channel)
+	log.Printf("[%s] stage=reject log_id=%s template=%q code=%s: %s", tag, logID, deref(templateCode), models.FailureCodeTemplateNotConfigured, reason)
 
 	recipients := make(models.RecipientArray, 0, len(to))
 	for _, phone := range to {
@@ -73,14 +132,14 @@ func (s *NotificationService) failSMS(ctx context.Context, templateCode *string,
 	}
 	now := time.Now()
 	row := &models.NotificationLog{
-		ID: logID, Channel: "sms", Direction: models.DirectionOutbound, Category: models.CategorySent,
+		ID: logID, Channel: channel, Direction: models.DirectionOutbound, Category: models.CategorySent,
 		TemplateCode: deref(templateCode), Language: language, Recipients: recipients,
-		Status: models.StatusFailed, Provider: "amana",
+		Status: models.StatusFailed, Provider: provider,
 		FailureCode: models.FailureCodeTemplateNotConfigured, ErrorMessage: reason,
 		SentBy: sentBy, SentAt: &now, CreatedAt: now, UpdatedAt: &now,
 	}
 	if err := s.logRepo.Create(ctx, row); err != nil {
-		log.Printf("[SMS] stage=reject log_id=%s could not save failure log: %v", logID, err)
+		log.Printf("[%s] stage=reject log_id=%s could not save failure log: %v", tag, logID, err)
 		return nil, fmt.Errorf("%s", reason)
 	}
 	return &SendNotificationResult{SentLog: row}, fmt.Errorf("%s", reason)
@@ -107,17 +166,17 @@ func (s *NotificationService) sendAmanaSMS(ctx context.Context, phone, providerT
 	}
 	mobile := pkgUtils.NationalMobile(phone)
 	if strings.Trim(mobile, "0123456789") != "" || len(strings.TrimLeft(mobile, "0")) < 8 {
-		log.Printf("[SMS] provider=amana stage=validate FAILED %s invalid mobile number to=%s template_id=%d", tag, maskMobile(phone), templateID)
-		return "", audit, fmt.Errorf("invalid mobile number %q", maskMobile(phone))
+		log.Printf("[SMS] provider=amana stage=validate FAILED %s invalid mobile number to=%s template_id=%d", tag, pkgUtils.MaskContact(phone), templateID)
+		return "", audit, fmt.Errorf("invalid mobile number %q", pkgUtils.MaskContact(phone))
 	}
 	values, err := BuildAmanaVariables(varNames, variables)
 	if err != nil {
-		log.Printf("[SMS] provider=amana stage=validate FAILED %s to=%s template_id=%d variable build failed (expected %v): %v", tag, maskMobile(mobile), templateID, varNames, err)
+		log.Printf("[SMS] provider=amana stage=validate FAILED %s to=%s template_id=%d variable build failed (expected %v): %v", tag, pkgUtils.MaskContact(mobile), templateID, varNames, err)
 		return "", audit, err
 	}
 	audit.Variables = values
 	audit.Names = append([]string(nil), varNames...)
-	log.Printf("[SMS] provider=amana stage=validate OK %s to=%s template_id=%d variable_order=%v", tag, maskMobile(mobile), templateID, varNames)
+	log.Printf("[SMS] provider=amana stage=validate OK %s to=%s template_id=%d variable_order=%v", tag, pkgUtils.MaskContact(mobile), templateID, varNames)
 	s.amanaOnce.Do(func() { s.amana = NewAmanaSMSSender(s.cfg.MOMRA) })
 	res, err := s.amana.SendSMSByTemplateIDDetailed(ctx, mobile, templateID, values)
 	if res != nil {
@@ -188,7 +247,7 @@ func (s *NotificationService) SendNotification(ctx context.Context, channel stri
 
 	// SMS is template-only (Amana): a template code is required.
 	if channel == "sms" && strings.TrimSpace(tplCodeForLog) == "" {
-		return s.failSMS(ctx, templateCode, language, to, sentBy, "SMS requires a template with an Amana provider_template_id; free-text SMS is not supported")
+		return s.failSend(ctx, "sms", "amana", templateCode, language, to, sentBy, "SMS requires a template with an Amana provider_template_id; free-text SMS is not supported")
 	}
 
 	// When a template code is provided the template itself supplies subject/body,
@@ -208,7 +267,7 @@ func (s *NotificationService) SendNotification(ctx context.Context, channel stri
 		tpl, err := s.templateRepo.FindByCode(ctx, *templateCode, channel)
 		if err != nil {
 			if channel == "sms" {
-				return s.failSMS(ctx, templateCode, language, to, sentBy, fmt.Sprintf("SMS template %q not found", *templateCode))
+				return s.failSend(ctx, "sms", "amana", templateCode, language, to, sentBy, fmt.Sprintf("SMS template %q not found", *templateCode))
 			}
 			// Other channels: fall through and use the provided subject/body as-is.
 			log.Printf("[NotificationService] template '%s' not found for channel '%s', using fallback content: %v", *templateCode, channel, err)
@@ -238,11 +297,14 @@ func (s *NotificationService) SendNotification(ctx context.Context, channel stri
 			if channel == "sms" {
 				smsProviderTplID = strings.TrimSpace(tpl.ProviderTemplateID)
 				if smsProviderTplID == "" {
-					return s.failSMS(ctx, templateCode, language, to, sentBy, fmt.Sprintf("SMS template %q has no Amana provider_template_id configured", *templateCode))
+					return s.failSend(ctx, "sms", "amana", templateCode, language, to, sentBy, fmt.Sprintf("SMS template %q has no Amana provider_template_id configured", *templateCode))
 				}
 				smsVarNames, _ = smsVariableOrder(tpl.Variables, tplBody)
 				log.Printf("[SMS] stage=route template=%q → amana provider_template_id=%s variable_order=%v", *templateCode, smsProviderTplID, smsVarNames)
 			}
+
+			// Fill in the template's default values (set in the UI) for anything the code did not supply.
+			variables = ApplyVariableDefaults(variables, tpl.VariableDefaults)
 
 			// The citizen report link follows the language of the template body actually used
 			// (not the action's language setting, which may differ when a body is missing).
@@ -279,6 +341,12 @@ func (s *NotificationService) SendNotification(ctx context.Context, channel stri
 				subject, _ = RenderTemplate(subject, variables)
 			}
 		}
+	}
+
+	// Never send an email with nothing in it (the template was not found, is inactive, or is empty).
+	if channel == "email" && strings.TrimSpace(subject) == "" && strings.TrimSpace(body) == "" {
+		return s.failSend(ctx, "email", "smtp", templateCode, language, to, sentBy,
+			fmt.Sprintf("email has no subject or body: template %q was not found, is inactive or is empty", tplCodeForLog))
 	}
 
 	status := "sent"
@@ -376,9 +444,9 @@ func (s *NotificationService) SendNotification(ctx context.Context, channel stri
 			if err != nil {
 				status = "failed"
 				info.Status, info.Error, info.FailureCode = "failed", err.Error(), ClassifyFailureCode(err)
-				log.Printf("[SMS] stage=done FAILED log_id=%s template=%q to=%s code=%s: %v", sendLogID, tplCodeForLog, maskMobile(phone), info.FailureCode, err)
+				log.Printf("[SMS] stage=done FAILED log_id=%s template=%q to=%s code=%s: %v", sendLogID, tplCodeForLog, pkgUtils.MaskContact(phone), info.FailureCode, err)
 			} else {
-				log.Printf("[SMS] stage=done SENT log_id=%s template=%q to=%s message_id=%q", sendLogID, tplCodeForLog, maskMobile(phone), sid)
+				log.Printf("[SMS] stage=done SENT log_id=%s template=%q to=%s message_id=%q", sendLogID, tplCodeForLog, pkgUtils.MaskContact(phone), sid)
 			}
 			recipientStatuses = append(recipientStatuses, info)
 		}
@@ -586,7 +654,7 @@ func (s *NotificationService) SendSMSTemplate(ctx context.Context, code, languag
 		}
 	}
 	if err != nil {
-		log.Printf("[SMS] stage=caller FAILED template=%q to=%s lang=%s: %v", code, maskMobile(phone), language, err)
+		log.Printf("[SMS] stage=caller FAILED template=%q to=%s lang=%s: %v", code, pkgUtils.MaskContact(phone), language, err)
 		return err
 	}
 	return nil
@@ -783,7 +851,7 @@ func (s *NotificationService) ResendNotification(ctx context.Context, id uuid.UU
 	}
 
 	// An OTP must not be re-sent (it may be stale): the user requests a new code instead.
-	if original.OTPSessionID != nil || strings.EqualFold(original.TemplateCode, OTPSMSTemplateCode) {
+	if original.OTPSessionID != nil || strings.EqualFold(original.TemplateCode, OTPSMSTemplateCode) || strings.EqualFold(original.TemplateCode, OTPEmailTemplateCode) {
 		return nil, fmt.Errorf("OTP messages cannot be resent: request a new code")
 	}
 
@@ -1225,7 +1293,7 @@ var placeholderRe = regexp.MustCompile(`\{\{\.?([A-Za-z0-9_]+)\}\}`)
 // RenderTemplate substitutes variables into a template string.
 // SendByActionType sends all active templates matching actionType+channel to the given recipients.
 // Each active template is sent as a separate notification.
-// Returns an error only when NO active templates are found, so callers can fall back to hardcoded content.
+// Returns an error only when NO active templates are found.
 func (s *NotificationService) SendByActionType(
 	ctx context.Context,
 	actionType, channel, language string,

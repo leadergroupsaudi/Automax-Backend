@@ -20,6 +20,11 @@ func IncidentAssignedTransitionTextsAr(incidentNumber, title, stateName string) 
 		fmt.Sprintf("بلاغ \"%s\" اسند لك. تم تغيير الحالة الى : %s", title, stateName)
 }
 
+func IncidentTransitionReporterTextsAr(incidentNumber, title, stateName string) (subject, body string) {
+	return fmt.Sprintf("تحديث على البلاغ رقم %s", incidentNumber),
+		fmt.Sprintf("تم تحديث حالة بلاغك \"%s\" الى : %s", title, stateName)
+}
+
 func IncidentAssignedDirectTextsAr(incidentNumber, title string) (subject, body string) {
 	return fmt.Sprintf("بلاغ رقم %s مسند اليك", incidentNumber),
 		fmt.Sprintf("بلاغ \"%s\" اسند لك", title)

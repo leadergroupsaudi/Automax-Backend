@@ -150,11 +150,22 @@ type coordinatesCheck struct {
 	DistanceMeters    *float64        `json:"distance_meters"` // nullable
 	IsMismatch        *bool           `json:"is_mismatch"`     // nullable
 	Note              string          `json:"note"`
+	CoordinateMatch   string          `json:"coordinate_match_type"`
 }
 
 // coordinateDiff captures the coordinate comparison block returned by the API.
 type coordinateDiff struct {
-	Verdict string `json:"verdict"`
+	Verdict   string `json:"verdict"`
+	Available *bool  `json:"available"`
+	Reason    string `json:"reason"`
+}
+
+// comparisonGuard is the identical-image guard block returned by the SLM verify API.
+type comparisonGuard struct {
+	SameFileBytes         bool    `json:"same_file_bytes"`
+	MeanPixelDiff         float64 `json:"mean_pixel_diff"`
+	NearIdentical         bool    `json:"near_identical"`
+	ShouldBlockResolution bool    `json:"should_block_resolution"`
 }
 
 // sameSceneCheck captures the same-location analysis block returned by the API.
@@ -162,6 +173,7 @@ type sameSceneCheck struct {
 	IsSameLocation bool     `json:"is_same_location"`
 	Confidence     float64  `json:"confidence"`
 	Evidence       []string `json:"evidence"`
+	EvidenceAr     []string `json:"evidence_ar"`
 }
 
 // incidentAssessment captures the before/after assessment blocks returned by the API.
@@ -169,6 +181,7 @@ type incidentAssessment struct {
 	IssuePresent bool   `json:"issue_present"`
 	Severity     string `json:"severity"`
 	Summary      string `json:"summary"`
+	SummaryAr    string `json:"summary_ar"`
 }
 
 // aiQualityAPIResponse mirrors the JSON returned by the verify-incident endpoint.
@@ -190,6 +203,15 @@ type aiQualityAPIResponse struct {
 	SameScene        sameSceneCheck     `json:"same_scene"`
 	BeforeAssessment incidentAssessment `json:"before_assessment"`
 	AfterAssessment  incidentAssessment `json:"after_assessment"`
+
+	// ── SLM verify API additions (Arabic + guard fields) ──────────────────────
+	IncidentTypeAr      string          `json:"incident_type_ar"`
+	ReasoningPointsAr   []string        `json:"reasoning_points_ar"`
+	RiskFlagsAr         []string        `json:"risk_flags_ar"`
+	ResolutionStatusAr  string          `json:"resolution_status_ar"`
+	RecommendedAction   string          `json:"recommended_action"`
+	RecommendedActionAr string          `json:"recommended_action_ar"`
+	ComparisonGuard     comparisonGuard `json:"comparison_guard"`
 
 	// ── v2 (new) fields ───────────────────────────────────────────────────────
 	AuditID          string             `json:"audit_id"`
@@ -291,20 +313,11 @@ type v2EvidenceFindings struct {
 // ---- core processing -------------------------------------------------------
 
 func (m *aiQualityMonitor) processIncident(ctx context.Context, incident *models.Incident) error {
-	// Filter to image-only attachments, then sort oldest-first.
-	// Slot 0 → before_image, last slot → after_image.
-	// If only one image exists it is used as before_image only.
-	imageAttachments := imageOnly(incident.Attachments)
-	sort.Slice(imageAttachments, func(i, j int) bool {
-		return imageAttachments[i].CreatedAt.Before(imageAttachments[j].CreatedAt)
-	})
-
-	if len(imageAttachments) == 0 {
-		return fmt.Errorf("no image attachments found — before_image is required")
-	}
-
-	if len(imageAttachments) < 2 {
-		return fmt.Errorf("less than 2 image attachments found — before_image is required")
+	// Group image attachments into before (reporter evidence) and after (resolver evidence).
+	beforeImages, afterImages := groupAttachments(incident)
+	if len(beforeImages) == 0 || len(afterImages) == 0 {
+		return fmt.Errorf("need at least one before and one after image attachment (before=%d after=%d)",
+			len(beforeImages), len(afterImages))
 	}
 
 	// Derive user_comment from the incident description (reporter's original text).
@@ -320,20 +333,13 @@ func (m *aiQualityMonitor) processIncident(ctx context.Context, incident *models
 		resolverComment = incident.Title
 	}
 
-	// Format coordinates as "lat,lng" strings (empty string when not set).
-	// beforeCoords := formatCoords(incident.Latitude, incident.Longitude)
-	// afterCoords := beforeCoords // same location reference; override if resolver coords are stored elsewhere
-
-	// Build multipart body.
+	// Build multipart body. Coordinates are intentionally not sent.
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 
-	// Text fields.
 	for field, value := range map[string]string{
 		"user_comment":     userComment,
 		"resolver_comment": resolverComment,
-		// "before_coordinates": "beforeCoords",
-		// "after_coordinates":  "afterCoords",
 	} {
 		if err := writer.WriteField(field, value); err != nil {
 			writer.Close()
@@ -341,32 +347,23 @@ func (m *aiQualityMonitor) processIncident(ctx context.Context, incident *models
 		}
 	}
 
-	// before_image — oldest image attachment.
-	beforeAtt := imageAttachments[0]
-	if err := m.writeFileField(ctx, writer, "before_image", beforeAtt); err != nil {
-		writer.Close()
-		return fmt.Errorf("before_image (%s): %w", beforeAtt.FileName, err)
-	}
-
-	// after_image — newest image attachment (only when there are at least two images).
-	if len(imageAttachments) >= 2 {
-		afterAtt := imageAttachments[len(imageAttachments)-1]
-		if err := m.writeFileField(ctx, writer, "after_image", afterAtt); err != nil {
+	for _, att := range beforeImages {
+		if err := m.writeFileField(ctx, writer, "before_images", att); err != nil {
 			writer.Close()
-			return fmt.Errorf("after_image (%s): %w", afterAtt.FileName, err)
+			return fmt.Errorf("before_images (%s): %w", att.FileName, err)
 		}
-
-	} else {
-		log.Printf("[AIQualityMonitor] incident=%s only one image attachment — after_image not sent", incident.IncidentNumber)
+	}
+	for _, att := range afterImages {
+		if err := m.writeFileField(ctx, writer, "after_images", att); err != nil {
+			writer.Close()
+			return fmt.Errorf("after_images (%s): %w", att.FileName, err)
+		}
 	}
 
 	writer.Close() // must close before reading body
 
-	if len(imageAttachments) >= 2 {
-		afterAtt := imageAttachments[len(imageAttachments)-1]
-		log.Printf("[AIQualityMonitor]   after_image:  id=%s name=%s mime=%s path=%s size=%d",
-			afterAtt.ID, afterAtt.FileName, afterAtt.MimeType, afterAtt.FilePath, afterAtt.FileSize)
-	}
+	log.Printf("[AIQualityMonitor] incident=%s sending before_images=%d after_images=%d",
+		incident.IncidentNumber, len(beforeImages), len(afterImages))
 
 	// Call the AI API.
 	apiResp, rawBody, err := m.callAIAPI(ctx, body, writer.FormDataContentType())
@@ -394,6 +391,11 @@ func (m *aiQualityMonitor) processIncident(ctx context.Context, incident *models
 		for i, point := range apiResp.ReasoningPoints {
 			log.Printf("[AIQualityMonitor]   [%d] %s", i+1, point)
 		}
+	}
+	if apiResp.RecommendedAction != "" || apiResp.ComparisonGuard.ShouldBlockResolution {
+		log.Printf("[AIQualityMonitor] incident=%s recommended_action=%q should_block_resolution=%v near_identical=%v",
+			incident.IncidentNumber, apiResp.RecommendedAction,
+			apiResp.ComparisonGuard.ShouldBlockResolution, apiResp.ComparisonGuard.NearIdentical)
 	}
 	if apiResp.CoordinatesCheck.Note != "" {
 		log.Printf("[AIQualityMonitor] incident=%s coordinates_note: %s",
@@ -545,6 +547,49 @@ func imageOnly(attachments []models.IncidentAttachment) []models.IncidentAttachm
 		}
 	}
 	return out
+}
+
+// groupAttachments splits an incident's image attachments into before (reporter evidence)
+// and after (resolver evidence) sets.
+//   - before: images uploaded by the incident creator/reporter that are not tied to a transition.
+//   - after:  images tied to a transition history by someone else, limited to the latest
+//     transition group so earlier rejected/reopened rounds are not mixed in.
+//
+// If either side comes out empty it falls back to oldest = before, newest = after.
+func groupAttachments(incident *models.Incident) (before, after []models.IncidentAttachment) {
+	images := imageOnly(incident.Attachments)
+	sort.SliceStable(images, func(i, j int) bool { return images[i].CreatedAt.Before(images[j].CreatedAt) })
+
+	isCreator := func(id uuid.UUID) bool {
+		return (incident.CreatedByID != nil && *incident.CreatedByID == id) ||
+			(incident.ReporterID != nil && *incident.ReporterID == id)
+	}
+
+	groups := map[uuid.UUID][]models.IncidentAttachment{}
+	var latestGroup uuid.UUID
+	var latestAt time.Time
+	for _, a := range images {
+		if a.TransitionHistoryID == nil {
+			if isCreator(a.UploadedByID) {
+				before = append(before, a)
+			}
+			continue
+		}
+		if isCreator(a.UploadedByID) {
+			continue
+		}
+		gid := *a.TransitionHistoryID
+		groups[gid] = append(groups[gid], a)
+		if a.CreatedAt.After(latestAt) {
+			latestAt, latestGroup = a.CreatedAt, gid
+		}
+	}
+	after = groups[latestGroup]
+
+	if (len(before) == 0 || len(after) == 0) && len(images) >= 2 {
+		return images[:1], images[len(images)-1:]
+	}
+	return before, after
 }
 
 // formatCoords returns "lat,lng" when both are non-nil, otherwise an empty string.

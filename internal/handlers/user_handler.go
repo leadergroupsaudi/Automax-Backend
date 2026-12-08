@@ -298,23 +298,95 @@ func (h *UserHandler) AdminDeleteUser(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "user_deleted"), nil)
 }
 
+// userListParams are the filters shared by the GET /users listing (query params)
+// and the POST /users/search listing (request body).
+type userListParams struct {
+	page              int
+	limit             int
+	search            string
+	phone             string
+	extension         string
+	callStatus        string
+	withIncident      bool
+	withIVR           bool
+	isActive          *bool
+	roleIDs           []uuid.UUID
+	departmentIDs     []uuid.UUID
+	locationIDs       []uuid.UUID
+	classificationIDs []uuid.UUID
+}
+
 func (h *UserHandler) ListUsers(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "10"))
-	search := c.Query("search", "")
-	phone := strings.TrimSpace(c.Query("phone", ""))
-	extension := strings.TrimSpace(c.Query("extension", ""))
-	callStatus := strings.TrimSpace(c.Query("call_status", ""))
 	withIncident, _ := strconv.ParseBool(c.Query("with_incident", "false"))
-
-	roleIDs := utils.ParseUUIDList(c.Query("role_ids", ""))
-	departmentIDs := utils.ParseUUIDList(c.Query("department_ids", ""))
-	locationIDs := utils.ParseUUIDList(c.Query("location_ids", ""))
-	classificationIDs := utils.ParseUUIDList(c.Query("classification_ids", ""))
 	withIVR, err := strconv.ParseBool(c.Query("with_ivr", "false"))
 	if err != nil {
 		withIVR = false
 	}
+
+	// nil = no filter; only set when the param is present.
+	var isActive *bool
+	if c.Query("is_active") != "" {
+		b := c.QueryBool("is_active")
+		isActive = &b
+	}
+
+	return h.listUsers(c, userListParams{
+		page:              page,
+		limit:             limit,
+		search:            c.Query("search", ""),
+		phone:             strings.TrimSpace(c.Query("phone", "")),
+		extension:         strings.TrimSpace(c.Query("extension", "")),
+		callStatus:        strings.TrimSpace(c.Query("call_status", "")),
+		withIncident:      withIncident,
+		withIVR:           withIVR,
+		isActive:          isActive,
+		roleIDs:           utils.ParseUUIDList(c.Query("role_ids", "")),
+		departmentIDs:     utils.ParseUUIDList(c.Query("department_ids", "")),
+		locationIDs:       utils.ParseUUIDList(c.Query("location_ids", "")),
+		classificationIDs: utils.ParseUUIDList(c.Query("classification_ids", "")),
+	})
+}
+
+// SearchUsers is POST /users/search: the same listing as ListUsers, with the filters
+// taken from the JSON body instead of query params.
+func (h *UserHandler) SearchUsers(c *fiber.Ctx) error {
+	var req models.SearchUsersRequest
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&req); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusBadRequest, i18n.T(c.UserContext(), "invalid_request_body"))
+		}
+	}
+	if req.Page == 0 {
+		req.Page = 1
+	}
+	if req.Limit == 0 {
+		req.Limit = 10
+	}
+
+	return h.listUsers(c, userListParams{
+		page:              req.Page,
+		limit:             req.Limit,
+		search:            req.Search,
+		phone:             strings.TrimSpace(req.Phone),
+		extension:         strings.TrimSpace(req.Extension),
+		callStatus:        strings.TrimSpace(req.CallStatus),
+		withIncident:      req.WithIncident,
+		withIVR:           req.WithIVR,
+		isActive:          req.IsActive,
+		roleIDs:           req.RoleIDs,
+		departmentIDs:     req.DepartmentIDs,
+		locationIDs:       req.LocationIDs,
+		classificationIDs: req.ClassificationIDs,
+	})
+}
+
+func (h *UserHandler) listUsers(c *fiber.Ctx, p userListParams) error {
+	page, limit := p.page, p.limit
+	search, phone, extension, callStatus := p.search, p.phone, p.extension, p.callStatus
+	withIncident, withIVR, isActive := p.withIncident, p.withIVR, p.isActive
+	roleIDs, departmentIDs, locationIDs, classificationIDs := p.roleIDs, p.departmentIDs, p.locationIDs, p.classificationIDs
 
 	// Department-scoped: users with view_department_only see only their department's users.
 	// When ENFORCE_USER_ACCESS_SCOPE=true, uses M2M relationships for all three dimensions.
@@ -371,7 +443,7 @@ func (h *UserHandler) ListUsers(c *fiber.Ctx) error {
 		limit = 1000
 	}
 
-	users, total, err := h.userService.ListUsers(c.UserContext(), page, limit, search, phone, extension, callStatus, roleIDs, departmentIDs, locationIDs, classificationIDs, withIncident, withIVR, false)
+	users, total, err := h.userService.ListUsers(c.UserContext(), page, limit, search, phone, extension, callStatus, roleIDs, departmentIDs, locationIDs, classificationIDs, withIncident, withIVR, isActive, false)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, i18n.T(c.UserContext(), "failed_to_fetch_users"))
 	}
@@ -773,7 +845,7 @@ func (h *UserHandler) Export(c *fiber.Ctx) error {
 	}
 
 	// Get all users without pagination
-	users, _, err := h.userService.ListUsers(c.UserContext(), 1, 10000, "", "", "", "", nil, departmentIDs, nil, nil, false, false)
+	users, _, err := h.userService.ListUsers(c.UserContext(), 1, 10000, "", "", "", "", nil, departmentIDs, nil, nil, false, false, nil)
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
 	}

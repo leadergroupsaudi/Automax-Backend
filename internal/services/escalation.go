@@ -8,6 +8,7 @@ import (
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/internal/repository"
+	pkgUtils "github.com/automax/backend/pkg/utils"
 	"github.com/google/uuid"
 )
 
@@ -241,16 +242,6 @@ func (s *EscalationService) sendPolicyNotification(
 
 	incidentURL := fmt.Sprintf("%s/incidents/%s", s.frontendURL, incident.ID)
 
-	// Fallback content used when the DB template does not exist yet.
-	subject := fmt.Sprintf("SLA Alert [Step %d]: Incident %s exceeded SLA in state '%s'",
-		step.StepOrder, incident.IncidentNumber, state.Name)
-	emailBody := fmt.Sprintf(
-		"Dear %s %s,\n\nEscalation policy \"%s\" (step %d) triggered.\n\n"+
-			"Incident %s - \"%s\" in state \"%s\" for %.1f hours (SLA: %d h, breach +%.1fh).\n\nView: %s",
-		user.FirstName, user.LastName, policyName, step.StepOrder,
-		incident.IncidentNumber, incident.Title, state.Name,
-		hoursInState, slaHours, hoursInState-float64(slaHours), incidentURL,
-	)
 	// Start from the full incident variable set, then override/add policy-step-specific values.
 	vars := BuildIncidentVariables(&incident, nil, nil)
 	vars["first_name"] = user.FirstName
@@ -265,25 +256,22 @@ func (s *EscalationService) sendPolicyNotification(
 	vars["incident_url"] = incidentURL
 	vars["sla_page_url"] = fmt.Sprintf("%s/incidents?sla_breached=true", s.frontendURL)
 
-	// Only look up a DB template when the step has one explicitly configured.
-	// nil = use the hardcoded subject/body above directly.
-	var emailCodePtr *string
-	if step.EmailTemplateCode != "" {
-		emailCodePtr = &step.EmailTemplateCode
-	}
-	// SMS is always template-based: the step's own template, else the seeded default.
-	smsCode := step.SMSTemplateCode
-	if smsCode == "" {
-		smsCode = "SLA_POLICY_STEP_SMS"
-	}
-	smsCodePtr := &smsCode
-
+	// Email and SMS text come only from the templates chosen for this step in the UI.
+	// There is no built-in text: a channel with no template chosen is skipped.
 	sendEmail := step.Channel == "email" || step.Channel == "both"
 	sendSMS := step.Channel == "sms" || step.Channel == "both"
+	if sendEmail && step.EmailTemplateCode == "" {
+		log.Printf("[EscalationService] step=%s order=%d EMAIL skipped for incident %s: no email template is set on this step", step.ID, step.StepOrder, incident.IncidentNumber)
+		sendEmail = false
+	}
+	if sendSMS && step.SMSTemplateCode == "" {
+		log.Printf("[SMS] flow=escalation_policy: step=%s order=%d SMS skipped for incident %s: no SMS template is set on this step", step.ID, step.StepOrder, incident.IncidentNumber)
+		sendSMS = false
+	}
 
 	if sendEmail && user.Email != "" {
-		if result, err := s.notificationService.SendNotification(ctx, "email", emailCodePtr, "en",
-			[]string{user.Email}, nil, nil, subject, emailBody, vars, nil, &user.ID, nil,
+		if result, err := s.notificationService.SendNotification(ctx, "email", &step.EmailTemplateCode, "en",
+			[]string{user.Email}, nil, nil, "", "", vars, nil, &user.ID, nil,
 		); err != nil {
 			log.Printf("[EscalationService] Policy EMAIL failed for %s: %v", user.Email, err)
 			if result != nil && result.SentLog != nil {
@@ -298,10 +286,10 @@ func (s *EscalationService) sendPolicyNotification(
 	}
 
 	if sendSMS && user.Phone != "" {
-		if result, err := s.notificationService.SendNotification(ctx, "sms", smsCodePtr, "en",
+		if result, err := s.notificationService.SendNotification(ctx, "sms", &step.SMSTemplateCode, "en",
 			[]string{user.Phone}, nil, nil, "", "", vars, nil, &user.ID, nil,
 		); err != nil {
-			log.Printf("[SMS] flow=escalation_policy: SMS failed for %s: %v", maskMobile(user.Phone), err)
+			log.Printf("[SMS] flow=escalation_policy: SMS failed for %s: %v", pkgUtils.MaskContact(user.Phone), err)
 			if result != nil && result.SentLog != nil {
 				_ = s.notificationService.SetIncidentIDOnLogs(ctx, []uuid.UUID{result.SentLog.ID}, incident.ID)
 			}
@@ -359,7 +347,7 @@ func (s *EscalationService) sendNotifications(
 			ctx, models.TemplateActionEscalation, "sms", "ar",
 			[]string{user.Phone}, vars, nil, incident.ID,
 		); err != nil {
-			log.Printf("[SMS] flow=escalation: SMS failed for %s: %v", maskMobile(user.Phone), err)
+			log.Printf("[SMS] flow=escalation: SMS failed for %s: %v", pkgUtils.MaskContact(user.Phone), err)
 		} else {
 			sent = append(sent, "SMS")
 		}
@@ -476,33 +464,6 @@ func (s *EscalationService) sendGlobalBreachNotification(
 		stateName = incident.CurrentState.Name
 	}
 
-	subject := fmt.Sprintf(
-		"SLA Deadline Breached: Incident %s has exceeded its SLA deadline",
-		incident.IncidentNumber,
-	)
-
-	emailBody := fmt.Sprintf(
-		"Dear %s %s,\n\n"+
-			"This is an automated SLA deadline breach notification.\n\n"+
-			"Incident %s - \"%s\" has exceeded its SLA deadline. "+
-			"The incident has been open for %f hours against an allowed SLA of %d hours.\n\n"+
-			"Incident Details:\n"+
-			"  Number       : %s\n"+
-			"  Title        : %s\n"+
-			"  Current State: %s\n"+
-			"View Incident: %s\n\n"+
-			"Please log in to the system and take immediate action to resolve this incident.",
-		user.FirstName, user.LastName,
-		incident.IncidentNumber, incident.Title,
-		totalHoursOpen, slaHoursAllowed,
-		incident.IncidentNumber,
-		incident.Title,
-		stateName,
-		// // totalHoursOpen,
-		// slaHoursAllowed,
-		incidentURL,
-	)
-
 	// Start from the full incident variable set, then override/add global-breach-specific values.
 	vars := BuildIncidentVariables(&incident, nil, nil)
 	vars["first_name"] = user.FirstName
@@ -516,6 +477,8 @@ func (s *EscalationService) sendGlobalBreachNotification(
 	vars["sla_page_url"] = fmt.Sprintf("%s/incidents?sla_breached=true", s.frontendURL)
 	vars["hours_in_breach"] = fmt.Sprintf("%.1f", totalHoursOpen-float64(slaHoursAllowed))
 
+	// The global breach has no template picker in the UI, so its templates are found by these fixed codes.
+	// Create them in Notification Templates; there is no built-in text.
 	emailCode := "SLA_GLOBAL_BREACH"
 	smsCode := "SLA_GLOBAL_BREACH_SMS"
 
@@ -523,7 +486,7 @@ func (s *EscalationService) sendGlobalBreachNotification(
 		result, err := s.notificationService.SendNotification(
 			ctx, "email", &emailCode, "en",
 			[]string{user.Email}, nil, nil,
-			subject, emailBody,
+			"", "",
 			vars, nil, &user.ID, nil,
 		)
 		if result != nil && result.SentLog != nil {
@@ -547,7 +510,7 @@ func (s *EscalationService) sendGlobalBreachNotification(
 			_ = s.notificationService.SetIncidentIDOnLogs(ctx, []uuid.UUID{result.SentLog.ID}, incident.ID)
 		}
 		if err != nil {
-			log.Printf("[SMS] flow=global_breach: SMS failed for %s: %v", maskMobile(user.Phone), err)
+			log.Printf("[SMS] flow=global_breach: SMS failed for %s: %v", pkgUtils.MaskContact(user.Phone), err)
 		} else {
 			sent = append(sent, "SMS")
 		}

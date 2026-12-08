@@ -474,6 +474,11 @@ type IncidentCreateRequest struct {
 	ReporterAddress       string  `json:"reporter_address" validate:"omitempty,max=500"`
 	// LinkedIncidentID is set by the handler from LinkedIncidentNumber.
 	LinkedIncidentID *uuid.UUID `json:"-"`
+
+	// DraftID publishes the caller's draft: its attachments move to the incident and it is removed.
+	DraftID string `json:"draft_id,omitempty" validate:"omitempty,uuid"`
+	// DraftNumber is set while publishing so the creation history says which draft it came from.
+	DraftNumber string `json:"-"`
 }
 
 type IncidentUpdateRequest struct {
@@ -729,6 +734,7 @@ type IncidentFilter struct {
 	ReporterID          []string   `query:"reporter_id" json:"reporter_id" validate:"omitempty,dive,uuid"`
 	ReporterPhone       string     `query:"reporter_phone" json:"reporter_phone" validate:"omitempty"`
 	ReporterPhoneSearch string     `query:"reporter_phone_search" json:"reporter_phone_search" validate:"omitempty,max=50"`
+	CallerNumberSearch  string     `query:"caller_number_search" json:"caller_number_search" validate:"omitempty,max=50"` // Nazaha: partial match on incidents.caller_number
 	CallerIdentity      string     `query:"caller_identity" json:"caller_identity" validate:"omitempty,number"`
 	CooperationStatus   string     `query:"cooperation_status" json:"cooperation_status" validate:"omitempty,oneof=cooperative uncooperative"`
 	SLABreached         *bool      `query:"sla_breached" json:"sla_breached" validate:"omitempty"`
@@ -1041,6 +1047,10 @@ type IncidentDetailResponse struct {
 	Attachments       []IncidentAttachmentResponse `json:"attachments,omitempty"`
 	TransitionHistory []TransitionHistoryResponse  `json:"transition_history,omitempty"`
 	SourceIncidents   []IncidentResponse           `json:"source_incidents,omitempty"` // For bulk-converted requests
+	// Linked call recording; set only if the user can see the call in Call History (Nazaha).
+	CallLogID        *uuid.UUID `json:"call_log_id,omitempty"`
+	HasCallRecording bool       `json:"has_call_recording"`
+	CallDuration     int        `json:"call_duration,omitempty"`
 }
 
 type IncidentCommentResponse struct {

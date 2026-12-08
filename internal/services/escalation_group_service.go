@@ -14,9 +14,9 @@ import (
 	"github.com/automax/backend/internal/config"
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/internal/repository"
-	"github.com/automax/backend/internal/templates"
 	"github.com/automax/backend/pkg/constants"
 	"github.com/automax/backend/pkg/i18n"
+	pkgUtils "github.com/automax/backend/pkg/utils"
 	"github.com/google/uuid"
 )
 
@@ -482,8 +482,8 @@ func (s *EscalationGroupService) ProcessGroupEscalations(ctx context.Context) er
 }
 
 // sendGroupNotification dispatches SMS and/or email to one user for one group run.
-// When the group has a template code configured, it is passed to SendNotification for
-// variable substitution; otherwise falls back to the built-in hardcoded message.
+// The text comes only from the SMS/email templates chosen for the group in the UI.
+// There is no built-in message: a channel with no template chosen is skipped.
 func (s *EscalationGroupService) sendGroupNotification(
 	ctx context.Context,
 	group models.EscalationGroup,
@@ -522,14 +522,17 @@ func (s *EscalationGroupService) sendGroupNotification(
 
 	sendSMS := group.Channel == "sms" || group.Channel == "both"
 	sendEmail := group.Channel == "email" || group.Channel == "both"
+	if sendSMS && group.SMSTemplateCode == "" {
+		log.Printf("[SMS] flow=escalation_group: SMS skipped (group '%s'): no SMS template is set on this group", group.Name)
+		sendSMS = false
+	}
+	if sendEmail && group.EmailTemplateCode == "" {
+		log.Printf("[EscalationGroupService] Email skipped (group '%s'): no email template is set on this group", group.Name)
+		sendEmail = false
+	}
 
 	if sendSMS && user.Phone != "" {
-		// SMS is always template-based: the group's own template, else the seeded default.
-		smsCode := group.SMSTemplateCode
-		if smsCode == "" {
-			smsCode = "SLA_GROUP_BREACH_SMS"
-		}
-		templateCode := &smsCode
+		templateCode := &group.SMSTemplateCode
 		smsVars := vars
 		smsLanguage := "en"
 		if group.Language != "" {
@@ -544,26 +547,15 @@ func (s *EscalationGroupService) sendGroupNotification(
 		if err != nil {
 			log.Printf("[SMS] flow=escalation_group: SMS failed for user %s (group '%s'): %v", user.Email, group.Name, err)
 		} else {
-			log.Printf("[SMS] flow=escalation_group: SMS sent to %s (group '%s')", maskMobile(user.Phone), group.Name)
+			log.Printf("[SMS] flow=escalation_group: SMS sent to %s (group '%s')", pkgUtils.MaskContact(user.Phone), group.Name)
 		}
 	}
 
 	if sendEmail && user.Email != "" {
-		// Always build the hardcoded email as fallback content.
-		// If the group has a template code, SendNotification will override it with the DB template.
-		emailSubject, emailBody := templates.BuildSLABreachEmail(user.FirstName, user.LastName, incidentCount, classificationName, slaPageURL)
-
-		var templateCode *string
-		var emailVars map[string]string
-		// The hardcoded fallback subject/body above is English-only by design;
-		// language selection only applies when a bilingual DB template is configured.
+		templateCode := &group.EmailTemplateCode
 		emailLanguage := "en"
-		if group.EmailTemplateCode != "" {
-			templateCode = &group.EmailTemplateCode
-			emailVars = vars
-			if group.Language != "" {
-				emailLanguage = group.Language
-			}
+		if group.Language != "" {
+			emailLanguage = group.Language
 		}
 
 		attachments := []models.AttachmentData{
@@ -577,8 +569,8 @@ func (s *EscalationGroupService) sendGroupNotification(
 		_, err := s.notificationService.SendNotification(
 			ctx, "email", templateCode, emailLanguage,
 			[]string{user.Email}, nil, nil,
-			emailSubject, emailBody,
-			emailVars, attachments, sentBy, nil,
+			"", "",
+			vars, attachments, sentBy, nil,
 		)
 		if err != nil {
 			log.Printf("[EscalationGroupService] Email failed for user (group '%s'): %v", group.Name, err)

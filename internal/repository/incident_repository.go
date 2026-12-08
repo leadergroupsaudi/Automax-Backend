@@ -412,6 +412,10 @@ func (r *incidentRepository) applyIncidentFilters(ctx context.Context, query *go
 		}
 	}
 
+	if pattern := callerNumberPattern(filter.CallerNumberSearch); pattern != "" {
+		query = query.Where("incidents.caller_number ILIKE ?", pattern)
+	}
+
 	if filter.CallerIdentity != "" {
 		query = query.Where("caller_identity = ?", filter.CallerIdentity)
 	}
@@ -710,9 +714,11 @@ func (r *incidentRepository) GenerateIncidentNumber(ctx context.Context) (string
 	year := time.Now().Year()
 	prefix := fmt.Sprintf("INC-%d-", year)
 	var maxNumber *string
+	// Unscoped() to include soft-deleted rows in the MAX calculation
+	// Order by length first so legacy short numbers don't outrank wider ones in a plain text MAX.
 	err := r.db.WithContext(ctx).Unscoped().Model(&models.Incident{}).
-		Select("MAX(incident_number)").
-		Where("incident_number LIKE ? ", prefix+"%").
+		Select("incident_number").Where("incident_number LIKE ?", prefix+"%").
+		Order("length(incident_number) DESC, incident_number DESC").Limit(1).
 		Scan(&maxNumber).Error
 	if err != nil {
 		return "", err
@@ -754,9 +760,11 @@ func (r *incidentRepository) GenerateComplaintNumber(ctx context.Context) (strin
 	year := time.Now().Year()
 	prefix := fmt.Sprintf("COMP-%d-", year)
 	var maxNumber *string
+	// Unscoped() to include soft-deleted rows in the MAX calculation
+	// Order by length first so legacy short numbers don't outrank wider ones in a plain text MAX.
 	err := r.db.WithContext(ctx).Unscoped().Model(&models.Incident{}).
-		Select("MAX(incident_number)").
-		Where("incident_number LIKE ?", prefix+"%").
+		Select("incident_number").Where("incident_number LIKE ?", prefix+"%").
+		Order("length(incident_number) DESC, incident_number DESC").Limit(1).
 		Scan(&maxNumber).Error
 	if err != nil {
 		return "", err
@@ -774,9 +782,11 @@ func (r *incidentRepository) GenerateQueryNumber(ctx context.Context) (string, e
 	year := time.Now().Year()
 	prefix := fmt.Sprintf("QRY-%d-", year)
 	var maxNumber *string
+	// Unscoped() to include soft-deleted rows in the MAX calculation
+	// Order by length first so legacy short numbers don't outrank wider ones in a plain text MAX.
 	err := r.db.WithContext(ctx).Unscoped().Model(&models.Incident{}).
-		Select("MAX(incident_number)").
-		Where("incident_number LIKE ?", prefix+"%").
+		Select("incident_number").Where("incident_number LIKE ?", prefix+"%").
+		Order("length(incident_number) DESC, incident_number DESC").Limit(1).
 		Scan(&maxNumber).Error
 	if err != nil {
 		return "", err
@@ -1380,6 +1390,9 @@ func (r *incidentRepository) GetStatsV2(ctx context.Context, filter *models.Inci
 				q = q.Where("incidents.reporter_phone ILIKE ? OR incidents.reporter_id IN (SELECT id FROM users WHERE phone ILIKE ? OR alternate_mobile ILIKE ?)",
 					phonePattern, phonePattern, phonePattern)
 			}
+		}
+		if pattern := callerNumberPattern(filter.CallerNumberSearch); pattern != "" {
+			q = q.Where("incidents.caller_number ILIKE ?", pattern)
 		}
 		if filter.SLABreached != nil {
 			q = q.Where("incidents.sla_breached = ?", *filter.SLABreached)
@@ -2623,4 +2636,15 @@ func (r *incidentRepository) FindRecurrences(ctx context.Context, ids []uuid.UUI
 		result[id] = info
 	}
 	return result, nil
+}
+
+// callerNumberPattern builds the ILIKE pattern for the caller number filter,
+// matching the reporter phone filter's handling of "+" (decoded as a space in
+// query strings) and leading zeros. Returns "" when nothing is left to match.
+func callerNumberPattern(raw string) string {
+	phone := strings.TrimLeft(strings.TrimPrefix(strings.TrimSpace(raw), "+"), "0")
+	if phone == "" {
+		return ""
+	}
+	return "%" + phone + "%"
 }

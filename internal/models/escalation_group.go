@@ -31,14 +31,13 @@ type EscalationGroup struct {
 	// Which channels to use: "sms", "email", or "both"
 	Channel string `gorm:"size:20;not null;default:'both'" json:"channel"`
 
-	// Optional notification template codes. When set, used instead of the default built-in message.
+	// Notification template codes (chosen in the UI). There is no built-in message: a channel with no
+	// template chosen is skipped.
 	EmailTemplateCode string `gorm:"size:100" json:"email_template_code"`
 	SMSTemplateCode   string `gorm:"size:100" json:"sms_template_code"`
 
 	// Language selects which side of a bilingual NotificationTemplate (EN/AR)
-	// is rendered when EmailTemplateCode/SMSTemplateCode is set. It has no
-	// effect on the built-in fallback message (templates.BuildSLABreachSMS/
-	// BuildSLABreachEmail), which is always English.
+	// is rendered when EmailTemplateCode/SMSTemplateCode is set.
 	Language string `gorm:"size:5;not null;default:'en'" json:"language"`
 
 	IsActive bool `gorm:"default:true" json:"is_active"`

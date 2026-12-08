@@ -58,14 +58,14 @@ func (a *TextArray) Scan(value interface{}) error {
 // attached to a WorkflowState or ClassificationCriticality. When the SLA for
 // that entity is breached the steps fire in order, each after an optional delay.
 type EscalationPolicy struct {
-	ID          uuid.UUID      `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
-	Name        string         `gorm:"size:200;not null;uniqueIndex" json:"name"`
-	Description string         `gorm:"size:1000" json:"description"`
-	IsActive    bool           `gorm:"default:true" json:"is_active"`
+	ID          uuid.UUID              `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
+	Name        string                 `gorm:"size:200;not null;uniqueIndex" json:"name"`
+	Description string                 `gorm:"size:1000" json:"description"`
+	IsActive    bool                   `gorm:"default:true" json:"is_active"`
 	Steps       []EscalationPolicyStep `gorm:"foreignKey:PolicyID;constraint:OnDelete:CASCADE" json:"steps,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
+	CreatedAt   time.Time              `json:"created_at"`
+	UpdatedAt   time.Time              `json:"updated_at"`
+	DeletedAt   gorm.DeletedAt         `gorm:"index" json:"-"`
 }
 
 func (e *EscalationPolicy) BeforeCreate(_ *gorm.DB) error {
@@ -83,10 +83,10 @@ type EscalationPolicyStep struct {
 	ID                uuid.UUID                    `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
 	PolicyID          uuid.UUID                    `gorm:"type:uuid;index;not null" json:"policy_id"`
 	StepOrder         int                          `gorm:"default:1;not null" json:"step_order"`
-	DelayHours        int                          `gorm:"default:0;not null" json:"delay_hours"` // hours after breach to fire
+	DelayHours        int                          `gorm:"default:0;not null" json:"delay_hours"`          // hours after breach to fire
 	Channel           string                       `gorm:"size:20;not null;default:'both'" json:"channel"` // "email" | "sms" | "both"
-	EmailTemplateCode string                       `gorm:"size:100" json:"email_template_code"` // optional — overrides SLA_POLICY_BREACH
-	SMSTemplateCode   string                       `gorm:"size:100" json:"sms_template_code"`   // optional — overrides SLA_POLICY_BREACH_SMS
+	EmailTemplateCode string                       `gorm:"size:100" json:"email_template_code"`            // chosen in the UI; empty = no email is sent for this step
+	SMSTemplateCode   string                       `gorm:"size:100" json:"sms_template_code"`              // chosen in the UI; empty = no SMS is sent for this step
 	Targets           []EscalationPolicyStepTarget `gorm:"foreignKey:StepID;constraint:OnDelete:CASCADE" json:"targets,omitempty"`
 	CreatedAt         time.Time                    `json:"created_at"`
 	UpdatedAt         time.Time                    `json:"updated_at"`
@@ -103,15 +103,15 @@ func (e *EscalationPolicyStep) BeforeCreate(_ *gorm.DB) error {
 // Users are resolved at notification time by querying all active users
 // that belong to DepartmentID AND hold RoleID, then removing ExcludedUserIDs.
 type EscalationPolicyStepTarget struct {
-	ID              uuid.UUID   `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
-	StepID          uuid.UUID   `gorm:"type:uuid;index;not null" json:"step_id"`
-	DepartmentID    *uuid.UUID  `gorm:"type:uuid;index" json:"department_id,omitempty"`
-	Department      *Department `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
-	RoleID          *uuid.UUID  `gorm:"type:uuid;index" json:"role_id,omitempty"`
-	Role            *Role       `gorm:"foreignKey:RoleID" json:"role,omitempty"`
+	ID           uuid.UUID   `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
+	StepID       uuid.UUID   `gorm:"type:uuid;index;not null" json:"step_id"`
+	DepartmentID *uuid.UUID  `gorm:"type:uuid;index" json:"department_id,omitempty"`
+	Department   *Department `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
+	RoleID       *uuid.UUID  `gorm:"type:uuid;index" json:"role_id,omitempty"`
+	Role         *Role       `gorm:"foreignKey:RoleID" json:"role,omitempty"`
 	// ExcludedUserIDs stores UUID strings of users to remove from the resolved set
-	ExcludedUserIDs TextArray   `gorm:"type:text[]" json:"excluded_user_ids"`
-	CreatedAt       time.Time   `json:"created_at"`
+	ExcludedUserIDs TextArray `gorm:"type:text[]" json:"excluded_user_ids"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 func (e *EscalationPolicyStepTarget) BeforeCreate(_ *gorm.DB) error {
@@ -139,17 +139,17 @@ type EscalationPolicyStepRequest struct {
 }
 
 type CreateEscalationPolicyRequest struct {
-	Name        string                         `json:"name" validate:"required,min=1,max=200"`
-	Description string                         `json:"description" validate:"max=1000"`
-	IsActive    *bool                          `json:"is_active"`
-	Steps       []EscalationPolicyStepRequest  `json:"steps"`
+	Name        string                        `json:"name" validate:"required,min=1,max=200"`
+	Description string                        `json:"description" validate:"max=1000"`
+	IsActive    *bool                         `json:"is_active"`
+	Steps       []EscalationPolicyStepRequest `json:"steps"`
 }
 
 type UpdateEscalationPolicyRequest struct {
-	Name        *string                        `json:"name" validate:"omitempty,min=1,max=200"`
-	Description *string                        `json:"description" validate:"omitempty,max=1000"`
-	IsActive    *bool                          `json:"is_active"`
-	Steps       []EscalationPolicyStepRequest  `json:"steps"` // nil = no change; non-nil = full replacement
+	Name        *string                       `json:"name" validate:"omitempty,min=1,max=200"`
+	Description *string                       `json:"description" validate:"omitempty,max=1000"`
+	IsActive    *bool                         `json:"is_active"`
+	Steps       []EscalationPolicyStepRequest `json:"steps"` // nil = no change; non-nil = full replacement
 }
 
 // ─── Response types ──────────────────────────────────────────────────────────
@@ -174,13 +174,13 @@ type EscalationPolicyStepResponse struct {
 }
 
 type EscalationPolicyResponse struct {
-	ID          uuid.UUID                       `json:"id"`
-	Name        string                          `json:"name"`
-	Description string                          `json:"description"`
-	IsActive    bool                            `json:"is_active"`
-	Steps       []EscalationPolicyStepResponse  `json:"steps"`
-	CreatedAt   time.Time                       `json:"created_at"`
-	UpdatedAt   time.Time                       `json:"updated_at"`
+	ID          uuid.UUID                      `json:"id"`
+	Name        string                         `json:"name"`
+	Description string                         `json:"description"`
+	IsActive    bool                           `json:"is_active"`
+	Steps       []EscalationPolicyStepResponse `json:"steps"`
+	CreatedAt   time.Time                      `json:"created_at"`
+	UpdatedAt   time.Time                      `json:"updated_at"`
 }
 
 func ToEscalationPolicyResponse(p *EscalationPolicy) EscalationPolicyResponse {

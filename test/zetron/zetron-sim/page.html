@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zetron Simulator</title>
+<style>
+  :root { --bg:#f5f7fa; --card:#fff; --text:#1f2933; --muted:#616e7c; --line:#d9e2ec; --accent:#1f4e79; --red:#b42318; --green:#027a48; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1720; --card:#17212b; --text:#e4e7eb; --muted:#9aa5b1; --line:#2a3642; --accent:#5b9bd5; --red:#f97066; --green:#32d583; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:16px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  .pill { padding:2px 10px; border-radius:999px; border:1px solid var(--line); font-size:12px; }
+  .on { color:var(--green); border-color:var(--green); } .off { color:var(--red); border-color:var(--red); }
+  main { display:grid; gap:16px; padding:16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:6px 0 2px; }
+  input, select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:transparent; color:var(--text); }
+  .row { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  button { margin-top:10px; padding:7px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.danger { background:var(--red); } button.small { padding:3px 8px; margin:0 4px 0 0; font-size:12px; }
+  .calls div { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--line); word-break:break-all; }
+  #log { grid-column: 1 / -1; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  td, th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td.xml { font-family: ui-monospace, monospace; white-space:pre-wrap; word-break:break-all; }
+  .muted { color:var(--muted); }
+  #msg { font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Zetron Simulator</h1>
+  <span id="clients" class="pill off">Automax not connected</span>
+  <span id="console" class="pill off" title="Operator log-on (ConsoleLogOn). Not needed for alarms unless ZETRON_SIM_REQUIRE_ONLINE=true; Automax 1/2 never log on.">operator not logged on</span>
+  <span id="subs" class="pill">0 subscribers</span>
+  <span id="msg"></span>
+</header>
+<main>
+  <section>
+    <h2>Incoming call (CallData)</h2>
+    <div class="row">
+      <div><label>Caller (CLI)</label><input id="cli" value="0551234567"></div>
+      <div><label>Called (CND)</label><input id="cnd" value="940"></div>
+    </div>
+    <div class="row">
+      <div><label>Protocol</label>
+        <select id="protocol"><option>Phone</option><option>PeiTetra</option><option>P25CSSI</option><option>P25DFSI</option><option>DMR</option><option>MotoTRBO</option><option>Radio</option><option>TrunkedPhone</option></select></div>
+      <div><label>Line</label><input id="line" value="10"></div>
+    </div>
+    <div class="row">
+      <div><label>Latitude</label><input id="lat" value="26.4207"></div>
+      <div><label>Longitude</label><input id="lng" value="50.0888"></div>
+    </div>
+    <label><input type="checkbox" id="emergency" style="width:auto"> Emergency alarm</label>
+    <button id="startCall">Start call</button>
+    <h2 style="margin-top:14px">Active calls</h2>
+    <div class="calls" id="calls"><span class="muted">None</span></div>
+  </section>
+  <section>
+    <h2>Other events</h2>
+    <div class="row">
+      <div><label>Cli resource</label><input id="cliRes" value="15"></div>
+      <div><label>Cli number</label><input id="cliNum" value="234517"></div>
+    </div>
+    <button id="sendCli">Send Cli (Radio, SELCAL)</button>
+    <div class="row" style="margin-top:8px">
+      <div><label>PTT source</label><input id="pttSrc" value="4357.232.82"></div>
+      <div><label>PTT talkgroup</label><input id="pttDst" value="4357.232.9"></div>
+    </div>
+    <button id="pttStart">PTT start</button> <button id="pttEnd">PTT end</button>
+    <h2 style="margin-top:14px">Faults and network</h2>
+    <label>Fail next command (root element)</label><input id="failRoot" value="SendDataMessage">
+    <button id="failNext">Arm fault</button>
+    <button id="override" class="danger">Send PTT override fault</button>
+    <button id="drop" class="danger">Drop all connections</button>
+  </section>
+  <section id="log">
+    <h2>Message log</h2>
+    <table><thead><tr><th>#</th><th>Time</th><th>Service</th><th>Dir</th><th>Message</th><th>Result</th></tr></thead><tbody id="rows"></tbody></table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let lastSeq = 0;
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const j = await r.json();
+    $("msg").textContent = r.ok ? JSON.stringify(j) : "Error: " + (j.error || r.status);
+    return j;
+  } catch (e) { $("msg").textContent = "Error: " + e; }
+}
+
+$("startCall").onclick = () => post("/__sim/calls", {
+  cli: $("cli").value, cnd: $("cnd").value, protocol: $("protocol").value, line: $("line").value,
+  emergency: $("emergency").checked, latitude: parseFloat($("lat").value) || 0, longitude: parseFloat($("lng").value) || 0,
+}).then(refresh);
+$("sendCli").onclick = () => post("/__sim/cli", { resource: $("cliRes").value, category: "Radio", number: $("cliNum").value, type: "SELCAL" });
+const ptt = (kind) => post("/__sim/ptt", { type: "Group", sourceId: $("pttSrc").value, destinationId: $("pttDst").value, direction: "Incoming", pttType: kind });
+$("pttStart").onclick = () => ptt("Start");
+$("pttEnd").onclick = () => ptt("End");
+$("failNext").onclick = () => post("/__sim/fail-next", { root: $("failRoot").value, type: "Acom.SimulatedFault", message: "Simulated failure" });
+$("override").onclick = () => post("/__sim/fault", { type: "Acom.PttOverride", message: "PTT overridden by another console" });
+$("drop").onclick = () => post("/__sim/drop");
+
+function callRow(ref) {
+  const row = document.createElement("div");
+  const text = document.createElement("span");
+  text.textContent = ref;
+  const btns = document.createElement("span");
+  for (const action of ["answer", "end", "miss"]) {
+    const b = document.createElement("button");
+    b.className = "small";
+    b.textContent = action[0].toUpperCase() + action.slice(1);
+    b.onclick = () => post("/__sim/calls/" + action, { reference: ref }).then(refresh);
+    btns.appendChild(b);
+  }
+  row.append(text, btns);
+  return row;
+}
+
+async function refresh() {
+  try {
+    const st = await (await fetch("/__sim/state")).json();
+    $("clients").textContent = st.console_clients > 0 ? `Automax connected (${st.console_clients})` : "Automax not connected";
+    $("clients").className = "pill " + (st.console_clients > 0 ? "on" : "off");
+    $("console").textContent = st.console_online ? "operator logged on" : "operator not logged on";
+    $("console").className = "pill " + (st.console_online ? "on" : "off");
+    $("subs").textContent = st.subscribers + " subscriber" + (st.subscribers === 1 ? "" : "s");
+    const calls = $("calls");
+    calls.replaceChildren();
+    if (!st.active_calls.length) { const s = document.createElement("span"); s.className = "muted"; s.textContent = "None"; calls.appendChild(s); }
+    for (const ref of st.active_calls) calls.appendChild(callRow(ref));
+
+    const entries = await (await fetch("/__sim/log?after=" + lastSeq)).json();
+    const rows = $("rows");
+    for (const e of entries) {
+      lastSeq = Math.max(lastSeq, e.seq);
+      const tr = document.createElement("tr");
+      for (const v of [e.seq, new Date(e.time).toLocaleTimeString(), e.service, e.direction, e.xml, e.result || ""]) {
+        const td = document.createElement("td");
+        td.textContent = v;
+        if (v === e.xml) td.className = "xml";
+        tr.appendChild(td);
+      }
+      rows.prepend(tr);
+    }
+    while (rows.children.length > 200) rows.lastChild.remove();
+  } catch (e) { /* simulator restarting */ }
+}
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

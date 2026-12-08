@@ -5,6 +5,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/automax/backend/internal/config"
 	"github.com/automax/backend/internal/database/migrations"
@@ -31,6 +32,29 @@ func Connect(cfg *config.DatabaseConfig) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get sql.DB for pool config: %w", err)
+	}
+	maxOpen, maxIdle := cfg.MaxOpenConns, cfg.MaxIdleConns
+	if maxOpen > 0 && maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	if maxOpen > 0 {
+		sqlDB.SetMaxOpenConns(maxOpen)
+	}
+	if maxIdle >= 0 {
+		sqlDB.SetMaxIdleConns(maxIdle)
+	}
+	if cfg.ConnMaxLifetimeMin > 0 {
+		sqlDB.SetConnMaxLifetime(time.Duration(cfg.ConnMaxLifetimeMin) * time.Minute)
+	}
+	if cfg.ConnMaxIdleTimeMin > 0 {
+		sqlDB.SetConnMaxIdleTime(time.Duration(cfg.ConnMaxIdleTimeMin) * time.Minute)
+	}
+	log.Printf("Database pool: max_open=%d max_idle=%d max_lifetime=%dm max_idle_time=%dm",
+		maxOpen, maxIdle, cfg.ConnMaxLifetimeMin, cfg.ConnMaxIdleTimeMin)
 
 	DB = db
 	log.Println("Database connected successfully")
@@ -99,6 +123,8 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		&models.TransitionAction{},
 		&models.TransitionFieldChange{},
 		&models.CommentTemplate{},
+		&models.IncidentDraft{},
+		&models.IncidentDraftAttachment{},
 		&models.FeedbackTemplate{},
 		// Incident models
 		&models.Incident{},
@@ -358,6 +384,7 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS module_type VARCHAR(50)")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS action_type VARCHAR(50)")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS variables TEXT")
+	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS variable_defaults TEXT")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS provider_template_id VARCHAR(100)")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS transition_id UUID REFERENCES workflow_transitions(id) ON DELETE SET NULL")
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_notification_templates_module_type ON notification_templates(module_type)")
@@ -386,6 +413,8 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	db.Exec("ALTER TABLE notification_templates DROP COLUMN IF EXISTS description")
 	// Enforce uniqueness of (code, channel) for non-deleted templates so duplicate codes
 	// are rejected at the DB level in addition to the service-level check.
+	// Draft numbers (DRF-xxxxx) come from this sequence; it is race-free, unlike MAX()+1.
+	db.Exec(`CREATE SEQUENCE IF NOT EXISTS incident_draft_seq START 1`)
 	db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_notification_templates_code_channel ON notification_templates(code, channel) WHERE deleted_at IS NULL`)
 
 	// Workflow code column was previously VARCHAR(50) which is too short for some existing workflows. Increase to 100 chars. Note: MySQL syntax is ALTER TABLE workflows MODIFY code VARCHAR(100) NOT NULL but Postgres is ALTER TABLE workflows ALTER COLUMN code TYPE VARCHAR(100). GORM's AutoMigrate doesn't handle this edge case, so we run raw SQL. Idempotent: safe to run repeatedly.
@@ -494,12 +523,6 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	// Composite index for the incident communication history query (filter by incident_id, sort by created_at)
 	if err := migrations.MigrateNotificationLogIncidentIndex(db); err != nil {
 		log.Printf("Warning: notification_log incident index migration failed: %v", err)
-	}
-
-	// Default SMS templates replacing formerly hardcoded SMS text (idempotent, never overwrites edits).
-	// can remove after successfull templates migartion.
-	if err := migrations.SeedDefaultSMSTemplates(db); err != nil {
-		log.Printf("Warning: default SMS template seed failed: %v", err)
 	}
 
 	// Assign a unique Organization Code (ORG-######) to any department missing one.

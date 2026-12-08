@@ -22,7 +22,6 @@ import (
 
 	"github.com/automax/backend/pkg/utils"
 
-	intutils "github.com/automax/backend/internal/utils"
 	"github.com/automax/backend/pkg/i18n"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -46,7 +45,7 @@ type UserService interface {
 	UpdateAvatar(ctx context.Context, userID uuid.UUID, avatarURL string) error
 	DeleteUser(ctx context.Context) error
 	AdminDeleteUser(ctx context.Context, userID uuid.UUID) error
-	ListUsers(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, strictDepartment ...bool) ([]models.UserResponse, int64, error)
+	ListUsers(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, isActive *bool, strictDepartment ...bool) ([]models.UserResponse, int64, error)
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	GetUserByEmail(ctx context.Context, email string) (*models.User, error)
 	GetUserByMobile(ctx context.Context, phone string) (*models.User, error)
@@ -2008,8 +2007,8 @@ func (s *userService) AdminDeleteUser(ctx context.Context, userID uuid.UUID) err
 	return err
 }
 
-func (s *userService) ListUsers(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, strictDepartment ...bool) ([]models.UserResponse, int64, error) {
-	users, total, err := s.userRepo.List(ctx, page, limit, search, phone, extension, callStatus, roleIDs, departmentIDs, locationIDs, classificationIDs, withIncident, withIVR, strictDepartment...)
+func (s *userService) ListUsers(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, isActive *bool, strictDepartment ...bool) ([]models.UserResponse, int64, error) {
+	users, total, err := s.userRepo.List(ctx, page, limit, search, phone, extension, callStatus, roleIDs, departmentIDs, locationIDs, classificationIDs, withIncident, withIVR, isActive, strictDepartment...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -2305,6 +2304,8 @@ func (s *userService) ForgotPassword(ctx context.Context, req *models.ForgotPass
 	channel := strings.ToLower(strings.TrimSpace(req.Channel))
 	value := strings.TrimSpace(req.Value)
 
+	otpLog("reset_send", "start", "-", value, "channel=%s", channel)
+
 	var user *models.User
 	var err error
 
@@ -2315,33 +2316,43 @@ func (s *userService) ForgotPassword(ctx context.Context, req *models.ForgotPass
 	}
 
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		otpLog("reset_send", "user", "-", value, "FAILED could not load user: %v", err)
 		return "", fmt.Errorf("%s", i18n.T(ctx, "failed_to_fetch_user"))
 	}
 
 	if user == nil {
+		otpLog("reset_send", "user", "-", value, "FAILED reason=user_not_found")
 		return "", fmt.Errorf("%s", i18n.T(ctx, "user_not_found"))
 	}
 
 	// Block AD users from resetting password
 	if user.IsADUser {
+		otpLog("reset_send", "user", "-", value, "BLOCKED reason=ad_user_cannot_reset user_id=%s", user.ID)
 		return "", errors.New(i18n.T(ctx, "cannot_reset_ad_password_it"))
 	}
+	otpLog("reset_send", "user", "-", value, "OK user_id=%s", user.ID)
 
 	//Generate OTP
 	otp, err := s.otpService.GenerateOTP()
 	if err != nil {
+		otpLog("reset_send", "generate", "-", value, "FAILED %v", err)
 		return "", err
 	}
 	sessionID := uuid.New().String()
+	// Same expiry setting as the login OTP, so the real expiry and the message always match.
+	validity, validitySource := otpExpiry("")
+	otpLog("reset_send", "session", sessionID, value, "created expiry=%s expiry_source=%s validity_minutes=%s", validity, validitySource, OTPValidityMinutes(validity))
 	//Send OTP
 	if channel == "email" {
-		err = s.SendEmailOTP(ctx, value, otp)
+		err = s.SendEmailOTP(ctx, value, otp, validity)
 	} else {
-		err = s.SendSMSOTP(ctx, value, otp)
+		err = s.SendSMSOTP(ctx, value, otp, validity)
 	}
 	if err != nil {
+		otpLog("reset_send", "delivery", sessionID, value, "FAILED channel=%s: %v", channel, err)
 		return "", &OTPDeliveryError{Msg: i18n.T(ctx, "failed_to_send_otp"), Err: err}
 	}
+	otpLog("reset_send", "delivery", sessionID, value, "OK channel=%s", channel)
 
 	if err != nil {
 		return "", err
@@ -2357,14 +2368,19 @@ func (s *userService) ForgotPassword(ctx context.Context, req *models.ForgotPass
 	}
 
 	jsonData, _ := json.Marshal(data)
-	err = s.redis.Set(ctx, key, jsonData, 5*time.Minute).Err()
+	err = s.redis.Set(ctx, key, jsonData, validity).Err()
 	if err != nil {
+		otpLog("reset_send", "store", sessionID, value, "FAILED could not save OTP in Redis: %v", err)
 		return "", err
 	}
+	otpLog("reset_send", "done", sessionID, value, "OK stored in Redis, valid for %s", validity)
 	return sessionID, nil
 }
 
-func (s *userService) SendSMSOTP(ctx context.Context, phone, otp string) error {
+// resetTokenValidity is how long the password-reset token (issued after a correct OTP) stays valid.
+const resetTokenValidity = 10 * time.Minute
+
+func (s *userService) SendSMSOTP(ctx context.Context, phone, otp string, validity time.Duration) error {
 
 	if !strings.HasPrefix(phone, "+") {
 		return errors.New(i18n.T(ctx, "phone_country_code_required"))
@@ -2373,64 +2389,10 @@ func (s *userService) SendSMSOTP(ctx context.Context, phone, otp string) error {
 		return errors.New("notification service is not configured: OTP SMS not sent")
 	}
 	// Same path as login OTP: OTP_SMS template → Amana (when mapped) or Twilio; it writes its own redacted log row.
-	return s.notificationSvc.SendOTPSMS(ctx, phone, otp, nil)
+	return s.notificationSvc.SendOTPSMS(ctx, phone, otp, validity, nil)
 }
 
-// logOTPNotification persists an OTP send attempt (success or failure) to
-// notification_logs so it shows up in the Notification Monitoring Dashboard.
-// This does not alter the OTP send/verify flow in any way: it runs after the
-// send already happened, and a failure here is only logged to stdout — it is
-// never returned to the caller, so it cannot affect password reset/login.
-func (s *userService) logOTPNotification(channel, provider, recipient, body, providerMessageID string, sendErr error) {
-	if s.db == nil {
-		return
-	}
-
-	status := "sent"
-	recipientStatus := "success"
-	errorMessage := ""
-	failureCode := ""
-	if sendErr != nil {
-		status = "failed"
-		recipientStatus = "failed"
-		errorMessage = sendErr.Error()
-		failureCode = ClassifyFailureCode(sendErr)
-	}
-
-	now := time.Now()
-	notification := &models.NotificationLog{
-		Channel:      channel,
-		Direction:    models.DirectionOutbound,
-		Category:     models.CategorySent,
-		TemplateCode: "OTP",
-		Language:     "en",
-		Recipients: models.RecipientArray{{
-			Email:             recipient,
-			Channel:           recipient,
-			Type:              "to",
-			Status:            recipientStatus,
-			Error:             errorMessage,
-			ErrorMessage:      errorMessage,
-			FailureCode:       failureCode,
-			ProviderMessageID: providerMessageID,
-		}},
-		Subject:      "OTP",
-		Body:         body,
-		Status:       status,
-		Provider:     provider,
-		FailureCode:  failureCode,
-		ErrorMessage: errorMessage,
-		SentAt:       &now,
-		CreatedAt:    now,
-		UpdatedAt:    &now,
-	}
-
-	if err := s.db.Create(notification).Error; err != nil {
-		log.Printf("[UserService] failed to persist OTP notification log: %v", err)
-	}
-}
-
-func (s *userService) SendEmailOTP(ctx context.Context, toEmail, otp string) error {
+func (s *userService) SendEmailOTP(ctx context.Context, toEmail, otp string, validity time.Duration) error {
 	toEmail = strings.TrimSpace(toEmail)
 	if toEmail == "" {
 		return errors.New(i18n.T(ctx, "email_address_required"))
@@ -2439,30 +2401,11 @@ func (s *userService) SendEmailOTP(ctx context.Context, toEmail, otp string) err
 	if !strings.Contains(toEmail, "@") {
 		return errors.New(i18n.Tf(ctx, "invalid_email_format", toEmail))
 	}
-	subject := "Your OTP for Password Reset"
-	// HTML body (avoid leading spaces/newlines issues)
-	body := fmt.Sprintf(
-		"<html><body>"+
-			"<h2>OTP Verification</h2>"+
-			"<p>Your OTP is:</p>"+
-			"<h1>%s</h1>"+
-			"<p>This OTP is valid for 5 minutes.</p>"+
-			"</body></html>",
-		otp,
-	)
-
-	to := []string{toEmail}
-
-	_, err := intutils.SendSMTPWithCCBCC(ctx, to, nil, nil, subject, body, nil)
-	s.logOTPNotification("email", "smtp", toEmail, body, "", err)
-	// Logging
-	if err != nil {
-		log.Println("SMTP ERROR:", err)
-		return err
+	if s.notificationSvc == nil {
+		return errors.New("notification service is not configured: OTP email not sent")
 	}
-
-	log.Println("Email sent successfully")
-	return nil
+	// Subject and body come from the OTP_EMAIL template; it also writes its own notification log row.
+	return s.notificationSvc.SendOTPEmail(ctx, toEmail, otp, validity, nil)
 }
 
 func (s *userService) VerifyOTPForReset(ctx context.Context, req *models.VerifyOTPRequest) (string, error) {
@@ -2475,12 +2418,15 @@ func (s *userService) VerifyOTPForReset(ctx context.Context, req *models.VerifyO
 	} else {
 		key = "otp:sms:" + value + ":" + req.SessionID
 	}
+	otpLog("reset_verify", "start", req.SessionID, value, "channel=%s", channel)
 	val, err := s.redis.Get(ctx, key).Result()
 	if err != nil {
+		otpLog("reset_verify", "lookup", req.SessionID, value, "FAILED reason=expired_or_invalid_session")
 		return "", fmt.Errorf("%s", i18n.T(ctx, "otp_expired_invalid_session"))
 	}
 	var data models.RedisOTPData
 	if err := json.Unmarshal([]byte(val), &data); err != nil {
+		otpLog("reset_verify", "lookup", req.SessionID, value, "FAILED reason=stored_data_unreadable: %v", err)
 		return "", fmt.Errorf("%s", i18n.T(ctx, "invalid_stored_otp"))
 	}
 	maxVerifyStr := os.Getenv("VERIFY_OTP_MAX_ATTEMPT")
@@ -2491,6 +2437,7 @@ func (s *userService) VerifyOTPForReset(ctx context.Context, req *models.VerifyO
 
 	if data.Attempts >= maxVerify {
 		s.redis.Del(ctx, key)
+		otpLog("reset_verify", "attempts", req.SessionID, value, "BLOCKED wrong_attempts=%d max=%d OTP discarded", data.Attempts, maxVerify)
 		return "", fmt.Errorf("%s", i18n.T(ctx, "max_verify_attempts_exceeded"))
 	}
 
@@ -2500,15 +2447,19 @@ func (s *userService) VerifyOTPForReset(ctx context.Context, req *models.VerifyO
 		ttl, _ := s.redis.TTL(ctx, key).Result()
 		s.redis.Set(ctx, key, updated, ttl)
 
+		otpLog("reset_verify", "compare", req.SessionID, value, "FAILED wrong code wrong_attempts=%d max=%d time_left=%s", data.Attempts, maxVerify, ttl)
 		return "", fmt.Errorf("%s", i18n.T(ctx, "invalid_otp"))
 	}
+	otpLog("reset_verify", "compare", req.SessionID, value, "OK code matched, OTP consumed (single use) previous_wrong_attempts=%d", data.Attempts)
 
 	//enerate reset token
 	resetToken := uuid.New().String()
 	resetKey := "reset:" + resetToken
 
-	s.redis.Set(ctx, resetKey, value, 10*time.Minute)
+	s.redis.Set(ctx, resetKey, value, resetTokenValidity)
 	s.redis.Del(ctx, key)
+	// The reset token itself is a secret, so it is not logged.
+	otpLog("reset_verify", "done", req.SessionID, value, "OK reset token issued, valid for %s", resetTokenValidity)
 	return resetToken, nil
 }
 
@@ -2516,6 +2467,7 @@ func (s *userService) ResetPassword(ctx context.Context, resetToken, newPassword
 
 	val, err := s.redis.Get(ctx, "reset:"+resetToken).Result()
 	if err != nil {
+		otpLog("reset_password", "token", "-", "", "FAILED reason=invalid_or_expired_reset_token")
 		return fmt.Errorf("%s", i18n.T(ctx, "invalid_or_expired_token"))
 	}
 
@@ -2528,12 +2480,14 @@ func (s *userService) ResetPassword(ctx context.Context, resetToken, newPassword
 		// log.Printf("User found by mobile: %s\n", val, user)
 	}
 	if err != nil || user == nil {
+		otpLog("reset_password", "user", "-", val, "FAILED reason=user_not_found")
 		return fmt.Errorf("%s", i18n.T(ctx, "user_not_found"))
 	}
 
 	//hash password
 	hashed, err := utils.HashPassword(newPassword)
 	if err != nil {
+		otpLog("reset_password", "update", "-", val, "FAILED could not hash the new password user_id=%s: %v", user.ID, err)
 		return err
 	}
 
@@ -2542,12 +2496,14 @@ func (s *userService) ResetPassword(ctx context.Context, resetToken, newPassword
 
 	// call repo correctly
 	if err := s.userRepo.Update(ctx, user); err != nil {
+		otpLog("reset_password", "update", "-", val, "FAILED could not save the new password user_id=%s: %v", user.ID, err)
 		return err
 	}
 
 	// delete reset token after use
 	s.redis.Del(ctx, "reset:"+resetToken)
 
+	otpLog("reset_password", "done", "-", val, "OK password changed, reset token used user_id=%s", user.ID)
 	return nil
 }
 
