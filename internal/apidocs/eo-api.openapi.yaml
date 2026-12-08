@@ -77,8 +77,10 @@ info:
     - The first assignment reaching `active` runs `start_execution` (or `activate` when no plan is needed).
     - An open obstacle (on the decision or any of its assignments) runs `report_obstacle` on the
       assignment and the decision; when every obstacle is closed they `resume`.
-    - When every assignment is `completed` or `verified`, `request_closure` is attempted; it succeeds only
-      once the closure fields are filled in, otherwise the record waits for the assignee to request it.
+    - When every assignment is `completed` or `verified`, `request_closure` runs and the decision becomes
+      `completed`. The closure outcome (`implementation_outcome`, `actual_completion_date`,
+      `final_deliverables`) is required at `closed`: it may be sent with `request_closure` and must be
+      present, on the record or as `values` of the `close` step, before the decision closes.
     - `reject_closure` reopens (`reject`) only the assignments that are still `completed`; verified ones stay
       verified. An assignment rejected while the decision is `completed` moves the decision to
       `closure_rejected`.
@@ -493,6 +495,9 @@ paths:
         Stores the file in Documenta and returns its id. Put that id into the file field's value
         (or a transition's `attachments`) and save — uploading alone does not attach it to a field.
         Answers 503 when Documenta is disabled on the server.
+        A record created while Documenta could not be reached has no folder; the upload creates it first and
+        stores it as the record's `documenta_folder_id`. If Documenta still cannot create it the answer is 503
+        and nothing is stored.
       x-permissions: ["eo:update", "eo:<type_key>:update"]
       requestBody:
         required: true

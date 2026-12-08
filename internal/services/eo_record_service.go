@@ -1092,6 +1092,54 @@ func (s *eoRecordService) createRecordFolder(ctx context.Context, t *models.EORe
 	return nil
 }
 
+type EORecordFolderEnsurer interface {
+	EnsureRecordFolder(ctx context.Context, rec *models.EORecord, actor *models.User) (string, error)
+}
+
+type eoDocumentaFolderSetter interface {
+	SetDocumentaFolder(ctx context.Context, id, recordTypeID uuid.UUID, folderID string) (string, error)
+}
+
+func EOFolderEnsurerOf(svc EORecordService) EORecordFolderEnsurer {
+	s, ok := svc.(*eoRecordService)
+	if !ok || s.folders == nil {
+		return nil
+	}
+	return s
+}
+
+func (s *eoRecordService) EnsureRecordFolder(ctx context.Context, rec *models.EORecord, actor *models.User) (string, error) {
+	if id := strings.TrimSpace(rec.DocumentaFolderID); id != "" || s.folders == nil {
+		return id, nil
+	}
+	setter, ok := s.records.(eoDocumentaFolderSetter)
+	if !ok {
+		return "", fmt.Errorf("the record repository cannot store a documenta folder")
+	}
+	t, err := s.types.GetByID(ctx, rec.RecordTypeID)
+	if err != nil {
+		return "", fmt.Errorf("read the record type of %s: %w", rec.Reference, err)
+	}
+	if t == nil {
+		return "", fmt.Errorf("record type %s of %s not found", rec.RecordTypeID, rec.Reference)
+	}
+	folderID, err := s.folders.createFor(storage.ContextWithOnBehalf(ctx, actor.Email), t, rec)
+	if err != nil {
+		log.Printf("[EO] record %s (%s) still has no documenta folder: %v", rec.Reference, rec.ID, err)
+		return "", err
+	}
+	stored, err := setter.SetDocumentaFolder(ctx, rec.ID, rec.RecordTypeID, folderID)
+	if err != nil {
+		return "", err
+	}
+	if stored != folderID {
+		log.Printf("[EO] record %s: documenta folder %s was created but %s was stored first; %s is unused", rec.Reference, folderID, stored, folderID)
+	}
+	rec.DocumentaFolderID = stored
+	log.Printf("[EO] record %s: documenta folder %s created on first upload", rec.Reference, stored)
+	return stored, nil
+}
+
 // eoFolderFailureComment is the history row an operator reads to find out why
 // a record has no folder, and which record it is.
 //

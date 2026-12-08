@@ -240,6 +240,29 @@ func (r *eoRecordRepository) Update(ctx context.Context, rec *models.EORecord) e
 // it does not mention survive. "values" is a Postgres reserved word: GORM
 // quotes it when it builds a statement from the column tag, but never inside a
 // raw fragment, so it is quoted by hand here.
+func (r *eoRecordRepository) SetDocumentaFolder(ctx context.Context, id, recordTypeID uuid.UUID, folderID string) (string, error) {
+	res := r.db.WithContext(ctx).
+		Model(&models.EORecord{}).
+		Where("eo_records.id = ? AND eo_records.record_type_id = ? AND eo_records.documenta_folder_id = ''", id, recordTypeID).
+		Update("documenta_folder_id", folderID)
+	if res.Error != nil {
+		return "", fmt.Errorf("set the documenta folder of eo record %s: %w", id, res.Error)
+	}
+	if res.RowsAffected == 1 {
+		return folderID, nil
+	}
+	var stored string
+	if err := r.db.WithContext(ctx).Model(&models.EORecord{}).
+		Where("eo_records.id = ? AND eo_records.record_type_id = ?", id, recordTypeID).
+		Limit(1).Pluck("documenta_folder_id", &stored).Error; err != nil {
+		return "", fmt.Errorf("read the documenta folder of eo record %s: %w", id, err)
+	}
+	if stored == "" {
+		return "", fmt.Errorf("set the documenta folder of eo record %s: no live record of type %s", id, recordTypeID)
+	}
+	return stored, nil
+}
+
 func (r *eoRecordRepository) UpdateValues(ctx context.Context, id, recordTypeID uuid.UUID, values map[string]any) error {
 	patch, err := json.Marshal(values)
 	if err != nil {
