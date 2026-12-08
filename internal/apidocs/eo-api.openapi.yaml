@@ -65,7 +65,42 @@ info:
     - Tasks: `sequence` defaults to the next number on the same plan; `planned_percent` and Actual %
       default to 0.
     - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on
-      creation, `actioned_by` / `actioned_on` by `take_action`, `resolved_on` by `close`. Fields required at a state (`required_mode: at_state`) are demanded
+      creation, `actioned_by` / `actioned_on` by `take_action`, `resolved_on` by `close`.
+    - Late items (`late: true`: past `due_date` and not closed): on a Decision/Directive or an Assignment,
+      an edit is refused (`400`) until both `delay_reason` and `corrective_action` are filled. The same
+      check runs on the directive's `request_closure` and `rework` and the assignment's `confirm_receipt`,
+      `activate` and `complete`; those steps list both as optional `field_changes`, so they can be given in
+      the step itself. System runs (timers) are not checked.
+    - Reasoned changes: moving a date (directive `due_date`; assignment `start_date`, `due_date`; task
+      `due_date`; plan `plan_start`, `plan_submission_date`), changing an owner (directive
+      `assigned_user_id`, `owning_body_id`; assignment `assignment_owner`, `assigned_body`; task `owner`,
+      `responsible_party`; plan `plan_owner`) or changing the scope (directive `description`; assignment
+      `scope`; task `task_text`; plan `plan_summary`, `key_deliverables`, `targets`) is refused (`400`,
+      `change_reason` error) unless the same request sends a new `change_reason`. Setting a value that was
+      empty is not a change. The reason is saved on the history row and as a `change_reason` comment.
+    - A task's `start` is open to anyone who may update tasks (no fixed role).
+    - Non-cooperation (AC-19): a task's `report_non_cooperation` step (Open → Open, In progress → In progress)
+      is run by the task owner only (`400`, `transition` error otherwise). It needs a `comment`, at least one
+      file in `attachments` (filed on the task's `attachments` field) and the value `noncoop_request`: a
+      support request raised on this task that the Executive Office approved (`sent` or `closed`). A contact
+      with the assistant must already be recorded for that request (`record_contact`); the engine copies the
+      latest one into `noncoop_contact`. No record is created: the report is the task's history row and
+      revision, which carry the comment, the files, the request and the contact. `noncoop_request` and
+      `noncoop_contact` cannot be changed by a plain edit.
+    - Executive Office meeting (AC-20). `noncoop_status` (engine-written) tracks the report: `reported` →
+      `summoned` → `resolved` | `not_resolved` → `escalated`. Each task step below is a self-loop on Open and
+      In progress, limited to the `admin` and `executive_office` roles, and is listed by
+      `GET /eo-records/{id}/transitions` only while the status allows it (`400`, `transition` error if run
+      anyway):
+      `summon_parties` (status `reported`) needs `meeting_date` and `meeting_summoned`, which must include the
+      task owner and the request's assistant; everyone summoned is notified.
+      `record_meeting_outcome` (status `summoned`) needs a comment, `meeting_attended` (only summoned people)
+      and `meeting_outcome` (`resolved` | `not_resolved`); `meeting_date` may be corrected.
+      `escalate_non_cooperation` (status `not_resolved`) needs a comment.
+      A resolved meeting leaves the task in its state; a new `report_non_cooperation` is offered again once
+      the status is `resolved` or `escalated`. The meeting fields cannot be changed by a plain edit.
+    - Visibility: a user in the department named by an assignment's `assigned_body` (including a
+      supporting department) sees that assignment, as for the owning body. Fields required at a state (`required_mode: at_state`) are demanded
     by the transition that enters it, and are declared as that transition's `field_changes`
     (approval and verification stamps are filled in by the engine).
 
@@ -219,6 +254,9 @@ paths:
         Send `record_type_id` (must match the stored record) and the full set of writable `values`.
         Engine-owned keys (`reference`, `state_id`, `created_by_id`, timestamps) and auto/derived fields are refused.
         A change to `change_reason` is also saved as a `change_reason` comment linked to this revision.
+        When the record is late, `delay_reason` and `corrective_action` must both be filled (`400`). Moving a
+        tracked date or changing an owner or the scope needs a new `change_reason` in the same request
+        (`400`, `change_reason` error); see "Late items" and "Reasoned changes" above.
       x-permissions: ["eo:update", "eo:<type_key>:update"]
       requestBody:
         required: true
@@ -1006,7 +1044,8 @@ components:
         delay_reason: { type: string }
         values: { $ref: "#/components/schemas/Values" }
         documenta_folder_id: { type: string }
-        escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level). Clients show change_reason and delay_reason only when it is true." }
+        escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level). Clients show delay_reason and corrective_action when it or late is true." }
+        late: { type: boolean, readOnly: true, description: "True when due_date has passed and the record is not closed. Edits then need delay_reason and corrective_action." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordEnvelope:

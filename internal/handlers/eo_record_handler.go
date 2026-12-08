@@ -508,6 +508,7 @@ func (h *EORecordHandler) markEscalated(ctx context.Context, recs ...*models.EOR
 	for _, r := range recs {
 		if r != nil {
 			r.Escalated = escalated[r.ID] || services.EORecordLateEscalated(r)
+			r.Late = services.EORecordLate(r)
 		}
 	}
 }

@@ -1289,6 +1289,13 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if err := eoValidationError(capErrs); err != nil {
 			return err
 		}
+		guardErrs, err := eoCapabilitiesCheckUpdate(ctx, caps, fresh, before, eoFlattenStored(fresh), req.Values)
+		if err != nil {
+			return err
+		}
+		if err := eoValidationError(guardErrs); err != nil {
+			return err
+		}
 
 		// The dependency loader is built on the TRANSACTION's repositories, as
 		// it is in Execute: a child or ancestor read on the pooled ones would

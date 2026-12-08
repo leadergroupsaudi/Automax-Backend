@@ -96,7 +96,7 @@ func (e *eoActionExecutor) executeSupportRequest(ctx context.Context, action *mo
 	case eoSupportEventSupport:
 		note = fmt.Sprintf("Support given (%s, %s): %s", rec.Reference, assistantName, comment)
 	case eoSupportEventContact:
-		note = fmt.Sprintf("Contact recorded (%s, %s): %s", rec.Reference, assistantName, comment)
+		note = fmt.Sprintf("%s%s): %s", eoSupportContactPrefix(rec.Reference), assistantName, comment)
 	default:
 		return fmt.Errorf("unknown support_request event %q", cfg.Event)
 	}

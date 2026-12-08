@@ -333,6 +333,11 @@ func (e *eoActionExecutor) resolveRecipients(ctx context.Context, tokens []strin
 				continue
 			}
 			addUser(&id, token)
+		case strings.HasPrefix(token, "field:"):
+			for id := range eoUserIDSet(eoFlattenStored(rec)[strings.TrimPrefix(token, "field:")]) {
+				uid := uuid.MustParse(id)
+				addUser(&uid, token)
+			}
 		case strings.HasPrefix(token, "email:"):
 			addr := strings.TrimSpace(strings.TrimPrefix(token, "email:"))
 			if k := strings.ToLower(addr); addr != "" && !seenEmail[k] {

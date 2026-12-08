@@ -19,6 +19,9 @@ const (
 	eoDirDrfFixesStepKey  = "dir_drf_cff_fixes"
 	eoDirDrfRegisterStep  = "dir_drf_register"
 	eoDirDrfClosureStep   = "dir_drf_closure_fields"
+	eoDirDrfReasonsStep   = "dir_drf_reasons"
+	eoDirDrfNonCoopStep   = "dir_drf_non_cooperation"
+	eoDirDrfMeetingStep   = "dir_drf_noncoop_meeting"
 )
 
 type eoDirDrfStep struct {
@@ -36,6 +39,9 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfClosureStep, eoDDClosureFields, "closure outcome asked at Closed so a decision completes when its assignments do"},
 	{eoDueWarningStepKey, eoEnableDueWarning, "due date warnings turned on for decisions and assignments"},
 	{eoDueEscalationStepKey, eoEnableDueEscalation, "late escalation turned on for decisions and assignments"},
+	{eoDirDrfReasonsStep, eoDDReasons, "late items need a reason and a corrective action; date, owner and scope changes need a reason; task owners start their tasks"},
+	{eoDirDrfNonCoopStep, eoDDNonCooperation, "task owners report an assistant who does not cooperate, inside the task"},
+	{eoDirDrfMeetingStep, eoDDNonCoopMeeting, "the Executive Office summons both parties, records the meeting and escalates when it is not resolved"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1019,6 +1025,12 @@ func eoDDDeclareFieldChanges(tx *gorm.DB, typeKey, transitionCode string, keys .
 				return fmt.Errorf("read field %s.%s: %w", typeKey, key, err)
 			}
 			if def.ID == uuid.Nil {
+				if err := tx.Joins("JOIN eo_record_types rt ON rt.id = eo_field_defs.record_type_id").
+					Where("rt.key = ? AND eo_field_defs.key = ?", eoBaseTypeKey, key).Limit(1).Find(&def).Error; err != nil {
+					return fmt.Errorf("read field %s.%s: %w", eoBaseTypeKey, key, err)
+				}
+			}
+			if def.ID == uuid.Nil {
 				return fmt.Errorf("%s has no field %q to declare on %q", typeKey, key, transitionCode)
 			}
 			var n int64
@@ -1334,4 +1346,306 @@ func eoDDClosureFields(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d of the closure fields %v", eoDirectiveTypeKey, res.RowsAffected, eoDDClosureFieldKeys)
 	}
 	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDClosureFieldKeys...)
+}
+
+var eoDDCorrectiveActionField = eoDDField{key: "corrective_action", label: "Corrective Action", labelAr: "الإجراء التصحيحي",
+	kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+	help:   "Asked once the item is past its due date: what will be done to finish it.",
+	helpAr: "يطلب بعد تجاوز تاريخ الاستحقاق: ما الذي سيتم لإنجاز العمل."}
+
+var eoDDReasonedChanges = []struct {
+	typeKey, config string
+}{
+	{eoDirectiveTypeKey, `{"reason_key":"change_reason","date_keys":["due_date"],"owner_keys":["assigned_user_id","owning_body_id"],"scope_keys":["description"]}`},
+	{eoAssignmentTypeKey, `{"reason_key":"change_reason","date_keys":["start_date","due_date"],"owner_keys":["assignment_owner","assigned_body"],"scope_keys":["scope"]}`},
+	{eoTaskTypeKey, `{"reason_key":"change_reason","date_keys":["due_date"],"owner_keys":["owner","responsible_party"],"scope_keys":["task_text"]}`},
+	{eoExecutionPlanTypeKey, `{"reason_key":"change_reason","date_keys":["plan_start","plan_submission_date"],"owner_keys":["plan_owner"],"scope_keys":["plan_summary","key_deliverables","targets"]}`},
+}
+
+var eoDDLateReasons = []struct {
+	typeKey, config string
+	transitions     []string
+}{
+	{eoDirectiveTypeKey, `{"reason_key":"delay_reason","action_key":"corrective_action","transitions":["request_closure","rework"]}`,
+		[]string{"request_closure", "rework"}},
+	{eoAssignmentTypeKey, `{"reason_key":"delay_reason","action_key":"corrective_action","transitions":["confirm_receipt","activate","complete"]}`,
+		[]string{"confirm_receipt", "activate", "complete"}},
+}
+
+func eoDDReasons(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	for i, l := range eoDDLateReasons {
+		t, err := eoDDTypeByKey(tx, l.typeKey)
+		if err != nil {
+			return err
+		}
+		if err := eoDDApplyFields(tx, t.ID, []eoDDField{eoDDCorrectiveActionField}, nil, baseFields); err != nil {
+			return fmt.Errorf("record type %q: %w", l.typeKey, err)
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", t.ID, "corrective_action").
+			Update("sort_order", 290+i).Error; err != nil {
+			return fmt.Errorf("place corrective_action on %q: %w", l.typeKey, err)
+		}
+		if _, _, err := eoAddCapability(tx, l.typeKey, "late_reason", l.config); err != nil {
+			return err
+		}
+		for _, code := range l.transitions {
+			if err := eoDDDeclareFieldChanges(tx, l.typeKey, code, "delay_reason", "corrective_action"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, r := range eoDDReasonedChanges {
+		if _, _, err := eoAddCapability(tx, r.typeKey, "reasoned_changes", r.config); err != nil {
+			return err
+		}
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	var starts []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "start").Find(&starts).Error; err != nil {
+		return fmt.Errorf("read the start transition of %q: %w", eoTaskTypeKey, err)
+	}
+	if len(starts) == 0 {
+		return fmt.Errorf("workflow of %q has no start transition", eoTaskTypeKey)
+	}
+	for i := range starts {
+		if err := tx.Model(&starts[i]).Association("AllowedRoles").Clear(); err != nil {
+			return fmt.Errorf("open the start of %q to its owner: %w", eoTaskTypeKey, err)
+		}
+	}
+	return nil
+}
+
+const eoNonCoopTransition = "report_non_cooperation"
+
+var eoDDNonCoopFields = []eoDDField{
+	{key: "noncoop_request", label: "Unanswered support request", labelAr: "طلب الدعم الذي لم يُستجب له",
+		kind: models.EOKindLink, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		config: `{"target_type_key":"` + eoSupportRequestTypeKey + `"}`,
+		help:   "The written support request the assistant did not answer. Chosen when reporting non-cooperation.",
+		helpAr: "طلب الدعم المكتوب الذي لم يستجب له المساعد. يُختار عند الإبلاغ عن عدم التعاون."},
+	{key: "noncoop_contact", label: "Recorded contact", labelAr: "التواصل المسجل",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help:   "The last contact with the assistant recorded in this task for that request. Filled in by the system.",
+		helpAr: "آخر تواصل مع المساعد مسجل في هذه المهمة لذلك الطلب. يملؤه النظام."},
+}
+
+const eoNonCoopConfig = `{"transitions":["` + eoNonCoopTransition + `"],"request_key":"noncoop_request","contact_key":"noncoop_contact",` +
+	`"request_type_key":"` + eoSupportRequestTypeKey + `","approved_states":["sent","closed"],"owner_key":"owner"}`
+
+func eoDDNonCooperation(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDNonCoopFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	spec := eoTransitionSpec{code: eoNonCoopTransition, name: "Report non-cooperation", requireComment: true,
+		why: "AC-19: the task owner reports, inside the task, an assistant who did not give the support asked for in writing, with the documents that show it."}
+	for i, code := range []string{"open", "in_progress"} {
+		var st models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+		}
+		if st.ID == uuid.Nil {
+			return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+		}
+		if err := eoSeedPilotTransition(tx, wf.ID, spec, st.ID, st.ID, 20+i, nil); err != nil {
+			return err
+		}
+	}
+	var transitions []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, eoNonCoopTransition).Find(&transitions).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", eoNonCoopTransition, err)
+	}
+	mandatory, multiple := true, true
+	for _, tr := range transitions {
+		if err := tx.Model(&models.WorkflowTransition{}).Where("id = ?", tr.ID).
+			Update("name_ar", "الإبلاغ عن عدم التعاون").Error; err != nil {
+			return fmt.Errorf("name transition %q: %w", eoNonCoopTransition, err)
+		}
+		var n int64
+		if err := tx.Model(&models.TransitionRequirement{}).
+			Where("transition_id = ? AND requirement_type = ?", tr.ID, "attachment").Count(&n).Error; err != nil {
+			return fmt.Errorf("check the attachment requirement of %q: %w", eoNonCoopTransition, err)
+		}
+		if n == 0 {
+			if err := tx.Create(&models.TransitionRequirement{
+				ID: uuid.New(), TransitionID: tr.ID, RequirementType: "attachment",
+				IsMandatory: &mandatory, IsMultiple: &multiple,
+				ErrorMessage: "Attach the documents that show the support was asked for and not given.",
+			}).Error; err != nil {
+				return fmt.Errorf("create the attachment requirement of %q: %w", eoNonCoopTransition, err)
+			}
+		}
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, eoNonCoopTransition, "noncoop_request"); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.TransitionFieldChange{}).
+		Where("field_name = ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", "noncoop_request", wf.ID, eoNonCoopTransition).
+		Update("is_required", true).Error; err != nil {
+		return fmt.Errorf("require %q on %q: %w", "noncoop_request", eoNonCoopTransition, err)
+	}
+	if _, _, err := eoAddCapability(tx, eoTaskTypeKey, "non_cooperation", eoNonCoopConfig); err != nil {
+		return err
+	}
+	return nil
+}
+
+const eoNonCoopOutcomeOptions = `{"options":[` +
+	`{"value":"resolved","label":"Resolved","label_ar":"تم الحل"},` +
+	`{"value":"not_resolved","label":"Not resolved","label_ar":"لم يتم الحل"}]}`
+
+const eoNonCoopStatusOptions = `{"options":[` +
+	`{"value":"reported","label":"Reported","label_ar":"تم الإبلاغ"},` +
+	`{"value":"summoned","label":"Parties summoned","label_ar":"تم استدعاء الطرفين"},` +
+	`{"value":"resolved","label":"Resolved","label_ar":"تم الحل"},` +
+	`{"value":"not_resolved","label":"Not resolved","label_ar":"لم يتم الحل"},` +
+	`{"value":"escalated","label":"Escalated","label_ar":"تم التصعيد"}]}`
+
+var eoDDMeetingFields = []eoDDField{
+	{key: "noncoop_status", label: "Non-cooperation status", labelAr: "حالة بلاغ عدم التعاون",
+		kind: models.EOKindDropdown, provenance: models.EOProvenanceAuto, required: models.EORequiredNever, config: eoNonCoopStatusOptions,
+		help: "Where the non-cooperation report stands. Filled in by the system.", helpAr: "مرحلة بلاغ عدم التعاون. يملؤه النظام."},
+	{key: "meeting_date", label: "Meeting date", labelAr: "تاريخ الاجتماع",
+		kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The date of the Executive Office's meeting with both parties.", helpAr: "تاريخ اجتماع المكتب التنفيذي مع الطرفين."},
+	{key: "meeting_summoned", label: "Summoned", labelAr: "المستدعون",
+		kind: models.EOKindMultiUser, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The people summoned to the meeting: at least the task owner and the assistant.", helpAr: "الأشخاص المستدعون إلى الاجتماع: مالك المهمة والمساعد على الأقل."},
+	{key: "meeting_attended", label: "Attended", labelAr: "الحاضرون",
+		kind: models.EOKindMultiUser, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The summoned people who attended the meeting.", helpAr: "المستدعون الذين حضروا الاجتماع."},
+	{key: "meeting_outcome", label: "Meeting outcome", labelAr: "نتيجة الاجتماع",
+		kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredNever, config: eoNonCoopOutcomeOptions,
+		help: "Whether the meeting resolved the dispute.", helpAr: "هل حسم الاجتماع الخلاف."},
+}
+
+const eoNonCoopMeetingConfig = `{"status_key":"noncoop_status","request_key":"noncoop_request","assistant_key":"assistant","owner_key":"owner",` +
+	`"date_key":"meeting_date","summoned_key":"meeting_summoned","attended_key":"meeting_attended","outcome_key":"meeting_outcome",` +
+	`"report_transitions":["` + eoNonCoopTransition + `"],"summon_transitions":["summon_parties"],` +
+	`"outcome_transitions":["record_meeting_outcome"],"escalate_transitions":["escalate_non_cooperation"]}`
+
+var eoDDMeetingSteps = []struct {
+	spec     eoTransitionSpec
+	nameAr   string
+	required []string
+	optional []string
+}{
+	{eoTransitionSpec{code: "summon_parties", name: "Summon both parties",
+		why: "AC-20.1: on a non-cooperation report the Executive Office summons the task owner and the assistant to a meeting held outside the platform."},
+		"استدعاء الطرفين", []string{"meeting_date", "meeting_summoned"}, nil},
+	{eoTransitionSpec{code: "record_meeting_outcome", name: "Record meeting outcome", requireComment: true,
+		why: "AC-20.2, AC-20.4: the Executive Office records who attended and whether the dispute was resolved."},
+		"تسجيل نتيجة الاجتماع", []string{"meeting_attended", "meeting_outcome"}, []string{"meeting_date"}},
+	{eoTransitionSpec{code: "escalate_non_cooperation", name: "Escalate non-cooperation", requireComment: true,
+		why: "AC-20.3: when the meeting did not resolve the dispute, the escalation step opens."},
+		"تصعيد عدم التعاون", nil, nil},
+}
+
+func eoDDNonCoopMeeting(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDMeetingFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	roles, err := eoPilotTransitionRoles(tx)
+	if err != nil {
+		return err
+	}
+	for n, step := range eoDDMeetingSteps {
+		for i, code := range []string{"open", "in_progress"} {
+			var st models.WorkflowState
+			if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+				return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+			}
+			if st.ID == uuid.Nil {
+				return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+			}
+			if err := eoSeedPilotTransition(tx, wf.ID, step.spec, st.ID, st.ID, 30+2*n+i, roles); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, step.spec.code).
+			Update("name_ar", step.nameAr).Error; err != nil {
+			return fmt.Errorf("name transition %q: %w", step.spec.code, err)
+		}
+		keys := append(append([]string{}, step.required...), step.optional...)
+		if len(keys) > 0 {
+			if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, step.spec.code, keys...); err != nil {
+				return err
+			}
+		}
+		if len(step.required) > 0 {
+			if err := tx.Model(&models.TransitionFieldChange{}).
+				Where("field_name IN ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", step.required, wf.ID, step.spec.code).
+				Update("is_required", true).Error; err != nil {
+				return fmt.Errorf("require the fields of %q: %w", step.spec.code, err)
+			}
+		}
+	}
+	var summons []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "summon_parties").Find(&summons).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "summon_parties", err)
+	}
+	cfg, _ := json.Marshal(map[string]any{
+		"recipients": []string{"field:meeting_summoned"},
+		"title":      "Executive Office meeting on {{reference}}",
+		"message":    "The Executive Office summons you to a meeting on {{meeting_date}} about the non-cooperation report on task {{reference}}.",
+	})
+	for _, tr := range summons {
+		var n int64
+		if err := tx.Model(&models.TransitionAction{}).Where("transition_id = ? AND action_type = ?", tr.ID, "notification").Count(&n).Error; err != nil {
+			return fmt.Errorf("check the summons notice on %q: %w", tr.Code, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if err := tx.Create(&models.TransitionAction{
+			ID: uuid.New(), TransitionID: tr.ID, ActionType: "notification",
+			Name: "Summons notice", Description: "Tells everyone summoned the meeting date.",
+			Config: string(cfg), IsActive: true, ExecutionOrder: 10,
+		}).Error; err != nil {
+			return fmt.Errorf("create the summons notice on %q: %w", tr.Code, err)
+		}
+	}
+	if _, _, err := eoAddCapability(tx, eoTaskTypeKey, "noncoop_meeting", eoNonCoopMeetingConfig); err != nil {
+		return err
+	}
+	return nil
 }
