@@ -1308,4 +1308,10 @@ var messages = map[string][2]string{
 	"eo_change_kind_owner":             {"owner", "المسؤول"},
 	"eo_change_kind_scope":             {"scope", "النطاق"},
 	"eo_change_kind_join":              {", ", " و"},
+	"eo_noncoop_owner_only":            {"Only the task owner can report that an assistant is not cooperating.", "يمكن لمالك المهمة فقط الإبلاغ عن عدم تعاون المساعد."},
+	"eo_noncoop_request_missing":       {"Choose the support request that was not answered.", "اختر طلب الدعم الذي لم تتم الاستجابة له."},
+	"eo_noncoop_request_not_this_task": {"Choose a support request raised on this task.", "اختر طلب دعم مرفوعاً على هذه المهمة."},
+	"eo_noncoop_request_not_approved":  {"Support request %s has not been approved and sent to the assistant, so non-cooperation cannot be reported on it.", "لم يتم اعتماد طلب الدعم %s وإرساله إلى المساعد، لذلك لا يمكن الإبلاغ عن عدم التعاون بشأنه."},
+	"eo_noncoop_set_by_report":         {"This is filled in only by reporting non-cooperation on the task.", "يُملأ هذا الحقل فقط عند الإبلاغ عن عدم التعاون في المهمة."},
+	"eo_noncoop_no_contact":            {"No contact with the assistant is recorded for support request %s. Record the contact on the support request first.", "لا يوجد تواصل مسجل مع المساعد لطلب الدعم %s. سجّل التواصل على طلب الدعم أولاً."},
 }

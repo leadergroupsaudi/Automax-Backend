@@ -20,6 +20,7 @@ const (
 	eoDirDrfRegisterStep  = "dir_drf_register"
 	eoDirDrfClosureStep   = "dir_drf_closure_fields"
 	eoDirDrfReasonsStep   = "dir_drf_reasons"
+	eoDirDrfNonCoopStep   = "dir_drf_non_cooperation"
 )
 
 type eoDirDrfStep struct {
@@ -38,6 +39,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDueWarningStepKey, eoEnableDueWarning, "due date warnings turned on for decisions and assignments"},
 	{eoDueEscalationStepKey, eoEnableDueEscalation, "late escalation turned on for decisions and assignments"},
 	{eoDirDrfReasonsStep, eoDDReasons, "late items need a reason and a corrective action; date, owner and scope changes need a reason; task owners start their tasks"},
+	{eoDirDrfNonCoopStep, eoDDNonCooperation, "task owners report an assistant who does not cooperate, inside the task"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1417,6 +1419,95 @@ func eoDDReasons(tx *gorm.DB) error {
 		if err := tx.Model(&starts[i]).Association("AllowedRoles").Clear(); err != nil {
 			return fmt.Errorf("open the start of %q to its owner: %w", eoTaskTypeKey, err)
 		}
+	}
+	return nil
+}
+
+const eoNonCoopTransition = "report_non_cooperation"
+
+var eoDDNonCoopFields = []eoDDField{
+	{key: "noncoop_request", label: "Unanswered support request", labelAr: "طلب الدعم الذي لم يُستجب له",
+		kind: models.EOKindLink, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		config: `{"target_type_key":"` + eoSupportRequestTypeKey + `"}`,
+		help:   "The written support request the assistant did not answer. Chosen when reporting non-cooperation.",
+		helpAr: "طلب الدعم المكتوب الذي لم يستجب له المساعد. يُختار عند الإبلاغ عن عدم التعاون."},
+	{key: "noncoop_contact", label: "Recorded contact", labelAr: "التواصل المسجل",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help:   "The last contact with the assistant recorded in this task for that request. Filled in by the system.",
+		helpAr: "آخر تواصل مع المساعد مسجل في هذه المهمة لذلك الطلب. يملؤه النظام."},
+}
+
+const eoNonCoopConfig = `{"transitions":["` + eoNonCoopTransition + `"],"request_key":"noncoop_request","contact_key":"noncoop_contact",` +
+	`"request_type_key":"` + eoSupportRequestTypeKey + `","approved_states":["sent","closed"],"owner_key":"owner"}`
+
+func eoDDNonCooperation(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDNonCoopFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	spec := eoTransitionSpec{code: eoNonCoopTransition, name: "Report non-cooperation", requireComment: true,
+		why: "AC-19: the task owner reports, inside the task, an assistant who did not give the support asked for in writing, with the documents that show it."}
+	for i, code := range []string{"open", "in_progress"} {
+		var st models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+		}
+		if st.ID == uuid.Nil {
+			return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+		}
+		if err := eoSeedPilotTransition(tx, wf.ID, spec, st.ID, st.ID, 20+i, nil); err != nil {
+			return err
+		}
+	}
+	var transitions []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, eoNonCoopTransition).Find(&transitions).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", eoNonCoopTransition, err)
+	}
+	mandatory, multiple := true, true
+	for _, tr := range transitions {
+		if err := tx.Model(&models.WorkflowTransition{}).Where("id = ?", tr.ID).
+			Update("name_ar", "الإبلاغ عن عدم التعاون").Error; err != nil {
+			return fmt.Errorf("name transition %q: %w", eoNonCoopTransition, err)
+		}
+		var n int64
+		if err := tx.Model(&models.TransitionRequirement{}).
+			Where("transition_id = ? AND requirement_type = ?", tr.ID, "attachment").Count(&n).Error; err != nil {
+			return fmt.Errorf("check the attachment requirement of %q: %w", eoNonCoopTransition, err)
+		}
+		if n == 0 {
+			if err := tx.Create(&models.TransitionRequirement{
+				ID: uuid.New(), TransitionID: tr.ID, RequirementType: "attachment",
+				IsMandatory: &mandatory, IsMultiple: &multiple,
+				ErrorMessage: "Attach the documents that show the support was asked for and not given.",
+			}).Error; err != nil {
+				return fmt.Errorf("create the attachment requirement of %q: %w", eoNonCoopTransition, err)
+			}
+		}
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, eoNonCoopTransition, "noncoop_request"); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.TransitionFieldChange{}).
+		Where("field_name = ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", "noncoop_request", wf.ID, eoNonCoopTransition).
+		Update("is_required", true).Error; err != nil {
+		return fmt.Errorf("require %q on %q: %w", "noncoop_request", eoNonCoopTransition, err)
+	}
+	if _, _, err := eoAddCapability(tx, eoTaskTypeKey, "non_cooperation", eoNonCoopConfig); err != nil {
+		return err
 	}
 	return nil
 }

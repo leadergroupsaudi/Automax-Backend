@@ -188,6 +188,7 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEODueEscalationCapability())
 	RegisterCapability(NewEOLateReasonCapability())
 	RegisterCapability(NewEOReasonedChangesCapability())
+	RegisterCapability(NewEONonCooperationCapability())
 	eoDefaultCapabilities.seal()
 }
 
@@ -346,6 +347,7 @@ type EOCapabilityReader interface {
 	StateCode(ctx context.Context, stateID *uuid.UUID) (string, error)
 	HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	ReportsTo(ctx context.Context, userID, managerID uuid.UUID) (bool, error)
+	History(ctx context.Context, recordID, recordTypeID uuid.UUID) ([]models.EORecordHistoryEntry, error)
 }
 
 // eoCapabilityReader binds the interface above to one pair of repository
@@ -416,6 +418,20 @@ func (d *eoCapabilityReader) StateCode(ctx context.Context, stateID *uuid.UUID) 
 
 func (d *eoCapabilityReader) HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
 	return d.records.HeadedBodies(ctx, userID)
+}
+
+func (d *eoCapabilityReader) History(ctx context.Context, recordID, recordTypeID uuid.UUID) ([]models.EORecordHistoryEntry, error) {
+	var out []models.EORecordHistoryEntry
+	for page := 1; ; page++ {
+		entries, total, err := d.records.History(ctx, recordID, recordTypeID, page, 100)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entries...)
+		if len(entries) == 0 || int64(len(out)) >= total {
+			return out, nil
+		}
+	}
 }
 
 func (d *eoCapabilityReader) ReportsTo(ctx context.Context, userID, managerID uuid.UUID) (bool, error) {

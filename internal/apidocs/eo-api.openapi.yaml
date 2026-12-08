@@ -79,6 +79,14 @@ info:
       `change_reason` error) unless the same request sends a new `change_reason`. Setting a value that was
       empty is not a change. The reason is saved on the history row and as a `change_reason` comment.
     - A task's `start` is open to anyone who may update tasks (no fixed role).
+    - Non-cooperation (AC-19): a task's `report_non_cooperation` step (Open → Open, In progress → In progress)
+      is run by the task owner only (`400`, `transition` error otherwise). It needs a `comment`, at least one
+      file in `attachments` (filed on the task's `attachments` field) and the value `noncoop_request`: a
+      support request raised on this task that the Executive Office approved (`sent` or `closed`). A contact
+      with the assistant must already be recorded for that request (`record_contact`); the engine copies the
+      latest one into `noncoop_contact`. No record is created: the report is the task's history row and
+      revision, which carry the comment, the files, the request and the contact. `noncoop_request` and
+      `noncoop_contact` cannot be changed by a plain edit.
     - Visibility: a user in the department named by an assignment's `assigned_body` (including a
       supporting department) sees that assignment, as for the owning body. Fields required at a state (`required_mode: at_state`) are demanded
     by the transition that enters it, and are declared as that transition's `field_changes`
