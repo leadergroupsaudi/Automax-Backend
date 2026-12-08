@@ -64,6 +64,8 @@ type EOFileHandler struct {
 	// files uploads are not recorded and the list falls back to Documenta.
 	types repository.EORecordTypeRepository
 	files repository.EORecordFileRepository
+
+	folders services.EORecordFolderEnsurer
 }
 
 func NewEOFileHandler(records repository.EORecordRepository, documenta storage.DocumentaClient) *EOFileHandler {
@@ -78,25 +80,15 @@ func (h *EOFileHandler) WithFileRegister(types repository.EORecordTypeRepository
 	return h
 }
 
-// RegisterRoutes registers the file routes on r — the same /eo-records group
-// the record routes use, so the route SET lives in a function a test can
-// register on a bare app rather than only in main.go.
-//
-// THE UPLOAD IS AN EDIT AND THE READS ARE READS, and the gates say so. The
-// upload is gated exactly as Update is: the module-level eo:update AND the
-// per-type update action (§7.11), because writing into the record's folder is
-// an edit of the record. The two reads are gated exactly as Get is: eo:view
-// and the per-type VIEW action. Conflating them would be the mistake this
-// programme has already made once, on a transition route gated with update —
-// here it would lock a reviewer who may see a register, but not edit it, out
-// of every document in it, which is the commonest role in the pilot.
-//
-// There is no eo:<type_key>:download; inventing one would name a code no role
-// has ever held.
-//
+
 // The paths have three and four segments, so none can be shadowed by /:id or
 // by the literal routes registered before it, and /:file_id/preview cannot be
 // swallowed by /:file_id — Fiber matches on segment count first.
+func (h *EOFileHandler) WithFolderEnsurer(folders services.EORecordFolderEnsurer) *EOFileHandler {
+	h.folders = folders
+	return h
+}
+
 func (h *EOFileHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddleware, typePerm EOTypePermissionMiddleware) {
 	r.Post("/:id/files", perm("eo:update"), typePerm(models.EOTypePermissionUpdate), h.Upload)
 	r.Get("/:id/files", perm("eo:view"), typePerm(models.EOTypePermissionView), h.List)
@@ -140,6 +132,11 @@ func (h *EOFileHandler) Upload(c *fiber.Ctx) error {
 	// (services.createRecordFolder logs and lets the record through, and
 	// nothing in this repository backfills). It names the record because the
 	// reference is the handle an operator has to fix it by hand.
+	if strings.TrimSpace(rec.DocumentaFolderID) == "" && h.folders != nil {
+		if _, err := h.folders.EnsureRecordFolder(c.UserContext(), rec, user); err != nil {
+			return utils.ErrorResponse(c, fiber.StatusServiceUnavailable, i18n.Tf(c.UserContext(), "eo_file_folder_unavailable", rec.Reference))
+		}
+	}
 	if strings.TrimSpace(rec.DocumentaFolderID) == "" {
 		return utils.ErrorResponse(c, fiber.StatusConflict, fmt.Sprintf(
 			"%s has no Documenta folder (documenta_folder_id is empty), so a file cannot be filed against it. Its folder must be created before files can be attached.", rec.Reference))

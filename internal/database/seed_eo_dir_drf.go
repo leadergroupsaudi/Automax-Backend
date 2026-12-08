@@ -18,6 +18,7 @@ const (
 	eoDirDrfRollupStepKey = "dir_drf_status_rollup"
 	eoDirDrfFixesStepKey  = "dir_drf_cff_fixes"
 	eoDirDrfRegisterStep  = "dir_drf_register"
+	eoDirDrfClosureStep   = "dir_drf_closure_fields"
 )
 
 type eoDirDrfStep struct {
@@ -32,6 +33,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfRollupStepKey, eoDDStatusRollup, "parent status follows obstacles, assignments and the active plan"},
 	{eoDirDrfFixesStepKey, eoDDCFFFixes, "managers, receipt, assignment bodies, task plans and approving entity"},
 	{eoDirDrfRegisterStep, eoDDRegister, "completion roll-up, primary assignment, obstacle log and task defaults"},
+	{eoDirDrfClosureStep, eoDDClosureFields, "closure outcome asked at Closed so a decision completes when its assignments do"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1307,4 +1309,27 @@ func eoDDRegister(tx *gorm.DB) error {
 		return fmt.Errorf("number obstacles from their decision: %w", err)
 	}
 	return nil
+}
+
+var eoDDClosureFieldKeys = []string{"implementation_outcome", "actual_completion_date", "final_deliverables"}
+
+func eoDDClosureFields(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	closed, err := eoDDStateIDs(tx, eoDirectiveTypeKey, "closed")
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).
+		Where("record_type_id = ? AND key IN ? AND deleted_at IS NULL", dir.ID, eoDDClosureFieldKeys).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": closed})
+	if res.Error != nil {
+		return fmt.Errorf("ask the closure outcome at closed: %w", res.Error)
+	}
+	if res.RowsAffected != int64(len(eoDDClosureFieldKeys)) {
+		return fmt.Errorf("record type %q has %d of the closure fields %v", eoDirectiveTypeKey, res.RowsAffected, eoDDClosureFieldKeys)
+	}
+	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDClosureFieldKeys...)
 }
