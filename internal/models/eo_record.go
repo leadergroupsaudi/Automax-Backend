@@ -76,6 +76,8 @@ type EORecord struct {
 	// an empty one. Nothing may treat "" as a folder id.
 	DocumentaFolderID string `gorm:"column:documenta_folder_id;size:100;not null;default:''" json:"documenta_folder_id"`
 
+	Escalated bool `gorm:"-" json:"escalated"`
+
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`

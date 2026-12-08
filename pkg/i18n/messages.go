@@ -1299,4 +1299,6 @@ var messages = map[string][2]string{
 	"eo_plan_gate_missing_start":       {"%s needs an execution plan. Prepare it and have it approved before work can start.", "يحتاج %s إلى خطة تنفيذ. أعدّها واحصل على اعتمادها قبل بدء العمل."},
 	"eo_date_after_directive_due":      {"This date cannot be later than the directive's due date (%s).", "لا يمكن أن يكون هذا التاريخ بعد تاريخ استحقاق التوجيه (%s)."},
 	"eo_file_folder_unavailable":       {"The file was not uploaded because the document store could not prepare a folder for %s. Please try again in a few minutes.", "لم يتم رفع الملف لأن نظام حفظ المستندات لم يتمكن من تجهيز مجلد لـ %s. يرجى المحاولة مرة أخرى بعد بضع دقائق."},
+	"eo_change_reason_not_at_create":   {"A change reason is given only after the record has been escalated. Leave it empty when creating the record.", "يُذكر سبب التغيير فقط بعد تصعيد السجل. اتركه فارغاً عند إنشاء السجل."},
+	"eo_delay_reason_not_at_create":    {"A delay reason is given only after the record has been escalated. Leave it empty when creating the record.", "يُذكر سبب التأخير فقط بعد تصعيد السجل. اتركه فارغاً عند إنشاء السجل."},
 }

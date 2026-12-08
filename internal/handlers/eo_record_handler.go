@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log"
 	"sort"
 	"strings"
 
@@ -59,6 +60,7 @@ type EORecordHandler struct {
 	types       repository.EORecordTypeRepository
 	recordSvc   services.EORecordService
 	transitions services.EOTransitionService
+	escalations repository.EOEscalatedRecordsReader
 }
 
 func NewEORecordHandler(
@@ -479,7 +481,50 @@ func eoVisibleScoped(c *fiber.Ctx, records repository.EORecordRepository, rec *m
 	return len(rows) > 0, nil
 }
 
-// ── handlers ────────────────────────────────────────────────────────────────
+
+func (h *EORecordHandler) WithEscalationFlag(escalations repository.EOEscalatedRecordsReader) *EORecordHandler {
+	h.escalations = escalations
+	return h
+}
+
+func (h *EORecordHandler) markEscalated(ctx context.Context, recs ...*models.EORecord) {
+	if h.escalations == nil || len(recs) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(recs))
+	for _, r := range recs {
+		if r != nil {
+			ids = append(ids, r.ID)
+		}
+	}
+	escalated, err := h.escalations.EscalatedRecordIDs(ctx, ids)
+	if err != nil {
+		log.Printf("[EO] reading which records are escalated: %v", err)
+		return
+	}
+	for _, r := range recs {
+		if r != nil {
+			r.Escalated = escalated[r.ID]
+		}
+	}
+}
+
+var eoEscalationOnlyKeys = []string{"change_reason", "delay_reason"}
+
+func eoEscalationOnlyErrors(ctx context.Context, values map[string]any) map[string]string {
+	errs := map[string]string{}
+	for _, key := range eoEscalationOnlyKeys {
+		v, ok := values[key]
+		if !ok || v == nil {
+			continue
+		}
+		if s, isString := v.(string); isString && strings.TrimSpace(s) == "" {
+			continue
+		}
+		errs[key] = i18n.T(ctx, "eo_"+key+"_not_at_create")
+	}
+	return errs
+}
 
 func (h *EORecordHandler) Create(c *fiber.Ctx) error {
 	user, ok, err := eoActor(c)
@@ -492,6 +537,9 @@ func (h *EORecordHandler) Create(c *fiber.Ctx) error {
 	}
 	if req.RecordTypeID == uuid.Nil {
 		return eoFieldErrors(c, map[string]string{"record_type_id": i18n.T(c.UserContext(), "eo_record_type_required")})
+	}
+	if errs := eoEscalationOnlyErrors(c.UserContext(), req.Values); len(errs) > 0 {
+		return eoFieldErrors(c, errs)
 	}
 	// A parent_record_id is a READ of that record, and §7.11 applies to it.
 	// The service loads the parent with GetAnyByID, which crosses every
@@ -606,6 +654,11 @@ func (h *EORecordHandler) list(c *fiber.Ctx, filter *models.EORecordFilter, user
 	if rows == nil {
 		rows = []models.EORecord{}
 	}
+	ptrs := make([]*models.EORecord, len(rows))
+	for i := range rows {
+		ptrs[i] = &rows[i]
+	}
+	h.markEscalated(c.UserContext(), ptrs...)
 	return utils.PaginatedSuccessResponse(c, rows, page, limit, total)
 }
 
@@ -622,6 +675,7 @@ func (h *EORecordHandler) Get(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
+	h.markEscalated(c.UserContext(), rec)
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "eo_record_retrieved"), rec)
 }
 
@@ -663,6 +717,7 @@ func (h *EORecordHandler) Update(c *fiber.Ctx) error {
 	if err != nil {
 		return eoServiceError(c, err)
 	}
+	h.markEscalated(c.UserContext(), rec)
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "eo_record_updated"), rec)
 }
 
@@ -833,6 +888,7 @@ func (h *EORecordHandler) Transition(c *fiber.Ctx) error {
 		}
 		return eoServiceError(c, err)
 	}
+	h.markEscalated(c.UserContext(), out)
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "eo_transition_executed"), out)
 }
 
