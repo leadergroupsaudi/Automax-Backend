@@ -154,8 +154,9 @@ paths:
         Starts the record in its workflow's initial state and gives it a reference number.
         To create a child (plan, assignment, task …) pass `parent_record_id`; fields the child inherits
         from its parent are filled by the engine and must not be sent.
-        `change_reason` and `delay_reason` are refused here with `400` (leave them out or empty); they are
-        given later, once the record is escalated (`escalated: true`).
+        The general `change_reason` and `delay_reason` fields are refused here with `400` (leave them out or
+        empty); they are given later, once the record is escalated (`escalated: true`). A type that defines its
+        own field with one of these keys (the obstacle's required `delay_reason`) is not affected.
       x-permissions: ["eo:create", "eo:<type_key>:create (type from record_type_id)"]
       requestBody:
         required: true
@@ -1005,7 +1006,7 @@ components:
         delay_reason: { type: string }
         values: { $ref: "#/components/schemas/Values" }
         documenta_folder_id: { type: string }
-        escalated: { type: boolean, readOnly: true, description: "True once an escalation has been logged for the record. Clients show change_reason and delay_reason only when it is true." }
+        escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level). Clients show change_reason and delay_reason only when it is true." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordEnvelope:

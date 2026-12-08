@@ -425,3 +425,11 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 	}
 	return nil, nil
 }
+
+func EORecordLateEscalated(rec *models.EORecord) bool {
+	if rec == nil {
+		return false
+	}
+	level, _ := eoTrackerFloat(eoDecodeValues(rec.Values)[eoEscalatedLevelKey])
+	return level > 0
+}

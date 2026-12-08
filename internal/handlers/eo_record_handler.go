@@ -481,30 +481,33 @@ func eoVisibleScoped(c *fiber.Ctx, records repository.EORecordRepository, rec *m
 	return len(rows) > 0, nil
 }
 
-
 func (h *EORecordHandler) WithEscalationFlag(escalations repository.EOEscalatedRecordsReader) *EORecordHandler {
 	h.escalations = escalations
 	return h
 }
 
 func (h *EORecordHandler) markEscalated(ctx context.Context, recs ...*models.EORecord) {
-	if h.escalations == nil || len(recs) == 0 {
+	if len(recs) == 0 {
 		return
 	}
-	ids := make([]uuid.UUID, 0, len(recs))
-	for _, r := range recs {
-		if r != nil {
-			ids = append(ids, r.ID)
+	escalated := map[uuid.UUID]bool{}
+	if h.escalations != nil {
+		ids := make([]uuid.UUID, 0, len(recs))
+		for _, r := range recs {
+			if r != nil {
+				ids = append(ids, r.ID)
+			}
+		}
+		found, err := h.escalations.EscalatedRecordIDs(ctx, ids)
+		if err != nil {
+			log.Printf("[EO] reading which records are escalated: %v", err)
+		} else {
+			escalated = found
 		}
 	}
-	escalated, err := h.escalations.EscalatedRecordIDs(ctx, ids)
-	if err != nil {
-		log.Printf("[EO] reading which records are escalated: %v", err)
-		return
-	}
 	for _, r := range recs {
 		if r != nil {
-			r.Escalated = escalated[r.ID]
+			r.Escalated = escalated[r.ID] || services.EORecordLateEscalated(r)
 		}
 	}
 }
@@ -526,6 +529,28 @@ func eoEscalationOnlyErrors(ctx context.Context, values map[string]any) map[stri
 	return errs
 }
 
+func (h *EORecordHandler) escalationOnlyErrors(ctx context.Context, typeID uuid.UUID, values map[string]any) map[string]string {
+	errs := eoEscalationOnlyErrors(ctx, values)
+	if len(errs) == 0 || h.types == nil {
+		return errs
+	}
+	t, err := h.types.GetByID(ctx, typeID)
+	if err != nil || t == nil {
+		return errs
+	}
+	fields, err := services.EOEffectiveFieldsOf(ctx, h.types, t)
+	if err != nil {
+		log.Printf("[EO] reading the fields of %s: %v", t.Key, err)
+		return errs
+	}
+	for _, f := range fields {
+		if _, refused := errs[f.Key]; refused && f.RecordTypeID == t.ID {
+			delete(errs, f.Key)
+		}
+	}
+	return errs
+}
+
 func (h *EORecordHandler) Create(c *fiber.Ctx) error {
 	user, ok, err := eoActor(c)
 	if !ok {
@@ -538,7 +563,7 @@ func (h *EORecordHandler) Create(c *fiber.Ctx) error {
 	if req.RecordTypeID == uuid.Nil {
 		return eoFieldErrors(c, map[string]string{"record_type_id": i18n.T(c.UserContext(), "eo_record_type_required")})
 	}
-	if errs := eoEscalationOnlyErrors(c.UserContext(), req.Values); len(errs) > 0 {
+	if errs := h.escalationOnlyErrors(c.UserContext(), req.RecordTypeID, req.Values); len(errs) > 0 {
 		return eoFieldErrors(c, errs)
 	}
 	// A parent_record_id is a READ of that record, and §7.11 applies to it.

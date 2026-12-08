@@ -80,7 +80,6 @@ func (h *EOFileHandler) WithFileRegister(types repository.EORecordTypeRepository
 	return h
 }
 
-
 // The paths have three and four segments, so none can be shadowed by /:id or
 // by the literal routes registered before it, and /:file_id/preview cannot be
 // swallowed by /:file_id — Fiber matches on segment count first.
