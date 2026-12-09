@@ -48,18 +48,30 @@ func (f *eoEscTypes) GetByID(_ context.Context, id uuid.UUID) (*models.EORecordT
 	return &models.EORecordType{ID: id, Key: f.key}, nil
 }
 
+// eoEscRoleID gives a role code the same id in every fake
+func eoEscRoleID(code string) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(code))
+}
+
 type eoEscUsers struct {
 	repository.UserRepository
-	byID   map[uuid.UUID]*models.User
-	office []models.User
+	byID    map[uuid.UUID]*models.User
+	holders map[[2]uuid.UUID][]models.User // by department (uuid.Nil for any) and role
 }
 
 func (f *eoEscUsers) FindByID(_ context.Context, id uuid.UUID) (*models.User, error) {
 	return f.byID[id], nil
 }
 
-func (f *eoEscUsers) FindByDepartmentAndRole(_ context.Context, _, _ *uuid.UUID) ([]models.User, error) {
-	return f.office, nil
+func (f *eoEscUsers) FindByDepartmentAndRole(_ context.Context, dept, role *uuid.UUID) ([]models.User, error) {
+	var k [2]uuid.UUID
+	if dept != nil {
+		k[0] = *dept
+	}
+	if role != nil {
+		k[1] = *role
+	}
+	return f.holders[k], nil
 }
 
 type eoEscDepts struct {
@@ -76,7 +88,7 @@ type eoEscRoles struct {
 }
 
 func (f *eoEscRoles) FindByCode(_ context.Context, code string) (*models.Role, error) {
-	return &models.Role{ID: uuid.New(), Code: code}, nil
+	return &models.Role{ID: eoEscRoleID(code), Code: code}, nil
 }
 
 type eoEscSender struct {
@@ -141,24 +153,29 @@ func TestDueEscalationHandler(t *testing.T) {
 	eoSLAFreezeClock(t)
 	user := func(email string) *models.User { return &models.User{ID: uuid.New(), Email: email, IsActive: true} }
 	manager, supervisor, aboveManager, owner := user("manager@example.test"), user("supervisor@example.test"), user("above@example.test"), user("owner@example.test")
+	// people with the Department Manager role, in Legal Affairs and in the department above
+	roleManager, roleManagerAbove := user("rolemanager@example.test"), user("rolemanager.above@example.test")
 	office := []models.User{*user("office1@example.test"), *user("office2@example.test")}
 	above := &models.Department{ID: uuid.New(), Name: "Executive Office", ManagerID: &aboveManager.ID}
 	legal := &models.Department{ID: uuid.New(), Name: "Legal Affairs", ManagerID: &manager.ID, SupervisorID: &supervisor.ID, ParentID: &above.ID}
 	owner.DepartmentID = &legal.ID
 
-	usersByID := map[uuid.UUID]*models.User{manager.ID: manager, supervisor.ID: supervisor, aboveManager.ID: aboveManager, owner.ID: owner}
+	usersByID := map[uuid.UUID]*models.User{manager.ID: manager, supervisor.ID: supervisor, aboveManager.ID: aboveManager, owner.ID: owner,
+		roleManager.ID: roleManager, roleManagerAbove.ID: roleManagerAbove}
 	for i := range office {
 		usersByID[office[i].ID] = &office[i]
 	}
 
 	type setup struct {
-		typeKey  string
-		values   string
-		daysLate int
-		closed   bool
-		level    int
-		dept     func(d *models.Department)
-		columns  func(r *models.EORecord)
+		typeKey       string
+		values        string
+		daysLate      int
+		closed        bool
+		level         int
+		dept          func(d *models.Department)
+		above         func(d *models.Department)
+		noRoleManager bool
+		columns       func(r *models.EORecord)
 	}
 	run := func(t *testing.T, s setup) (*eoEscRecords, *eoSLATimers, *eoEscSender) {
 		if s.typeKey == "" {
@@ -167,9 +184,20 @@ func TestDueEscalationHandler(t *testing.T) {
 		if s.values == "" {
 			s.values = `{"assigned_body":"` + legal.ID.String() + `","assignment_owner":"` + owner.ID.String() + `"}`
 		}
-		d := *legal
+		d, a := *legal, *above
 		if s.dept != nil {
 			s.dept(&d)
+		}
+		if s.above != nil {
+			s.above(&a)
+		}
+		managerRole := eoEscRoleID(eoDepartmentManagerRole)
+		holders := map[[2]uuid.UUID][]models.User{
+			{uuid.Nil, eoEscRoleID(eoExecutiveOfficeRole)}: office,
+			{above.ID, managerRole}:                        {*roleManagerAbove},
+		}
+		if !s.noRoleManager {
+			holders[[2]uuid.UUID{legal.ID, managerRole}] = []models.User{*roleManager}
 		}
 		rec := &models.EORecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001-A1", DueDate: eoEscDaysAgo(s.daysLate), Values: datatypes.JSON(s.values)}
 		if s.closed {
@@ -180,8 +208,8 @@ func TestDueEscalationHandler(t *testing.T) {
 		}
 		records, timers, sender := &eoEscRecords{rec: rec}, &eoSLATimers{}, &eoEscSender{}
 		h := NewEODueEscalationHandler(records, &eoEscTypes{key: s.typeKey}, timers,
-			&eoEscUsers{byID: usersByID, office: office},
-			&eoEscDepts{byID: map[uuid.UUID]*models.Department{legal.ID: &d, above.ID: above}},
+			&eoEscUsers{byID: usersByID, holders: holders},
+			&eoEscDepts{byID: map[uuid.UUID]*models.Department{legal.ID: &d, above.ID: &a}},
 			&eoEscRoles{}, sender)
 		payload := datatypes.JSON(fmt.Sprintf(`{"level":%d,"days":[3,7,14]}`, s.level))
 		if err := h(context.Background(), models.EOTimer{ID: uuid.New(), RecordID: rec.ID, CapabilityKey: EODueEscalationKey, Payload: payload}); err != nil {
@@ -199,8 +227,15 @@ func TestDueEscalationHandler(t *testing.T) {
 		history string
 	}{
 		{"level 1 goes to the department's manager", setup{daysLate: 4, level: 1}, []string{"manager@example.test"}, "Escalation level 1 sent to the direct manager, 4 day(s) late"},
+		{"level 1 with no manager saved goes to the Department Manager role", setup{daysLate: 4, level: 1, dept: func(d *models.Department) { d.ManagerID = nil }},
+			[]string{"rolemanager@example.test"}, "Escalation level 1 sent to the direct manager, 4 day(s) late"},
+		{"level 1 with no manager at all goes to the Executive Office", setup{daysLate: 4, level: 1, dept: func(d *models.Department) { d.ManagerID = nil }, noRoleManager: true},
+			officeEmails, "sent to the Executive Office (nobody found for the direct manager)"},
 		{"level 2 goes to the department's supervisor", setup{daysLate: 8, level: 2}, []string{"supervisor@example.test"}, "Escalation level 2 sent to the grade above, 8 day(s) late"},
 		{"level 2 with no supervisor goes to the manager above", setup{daysLate: 8, level: 2, dept: func(d *models.Department) { d.SupervisorID = nil }}, []string{"above@example.test"}, "sent to the grade above"},
+		{"level 2 with no supervisor and no manager saved above goes to the Department Manager role above", setup{daysLate: 8, level: 2,
+			dept: func(d *models.Department) { d.SupervisorID = nil }, above: func(d *models.Department) { d.ManagerID = nil }},
+			[]string{"rolemanager.above@example.test"}, "sent to the grade above"},
 		{"level 2 with nobody above goes to the Executive Office", setup{daysLate: 8, level: 2, dept: func(d *models.Department) { d.SupervisorID, d.ParentID = nil, nil }}, officeEmails, "sent to the Executive Office (nobody found for the grade above)"},
 		{"level 3 goes to the Executive Office", setup{daysLate: 15, level: 3}, officeEmails, "Escalation level 3 sent to the Executive Office, 15 day(s) late"},
 		{"a task with no department uses its owner's department", setup{typeKey: "eo_task", values: `{"owner":"` + owner.ID.String() + `"}`, daysLate: 4, level: 1}, []string{"manager@example.test"}, "sent to the direct manager"},

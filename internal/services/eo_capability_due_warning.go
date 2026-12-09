@@ -182,9 +182,37 @@ func eoRearmDueTimers(ctx context.Context, r repository.EORecordRepository, rt r
 	return eoRearmTimers(ctx, eoNewCapabilityReader(r, rt), caps, rec, timers)
 }
 
+const eoDepartmentManagerRole = "department_manager"
+
+// eoDepartmentManagers is who manages a department: the manager saved on it, or else its
+// members with the Department Manager role. The department page has no manager field, so
+// the role is what most departments have.
+func eoDepartmentManagers(ctx context.Context, dept *models.Department, users repository.UserRepository, roles repository.RoleRepository) []uuid.UUID {
+	if dept == nil {
+		return nil
+	}
+	if dept.ManagerID != nil {
+		return []uuid.UUID{*dept.ManagerID}
+	}
+	role, err := roles.FindByCode(ctx, eoDepartmentManagerRole)
+	if err != nil || role == nil {
+		return nil
+	}
+	list, err := users.FindByDepartmentAndRole(ctx, &dept.ID, &role.ID)
+	if err != nil {
+		log.Printf("eo: department managers of %q: %v", dept.Name, err)
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(list))
+	for _, u := range list {
+		ids = append(ids, u.ID)
+	}
+	return ids
+}
+
 // NewEODueWarningHandler warns the body's manager and the owner of an open item before its due
 // date, and again on the due date.
-func NewEODueWarningHandler(records repository.EORecordRepository, types repository.EORecordTypeRepository, timers repository.EOTimerRepository, users repository.UserRepository, depts repository.DepartmentRepository, sender EOAssignmentNoticeSender) EOTimerHandler {
+func NewEODueWarningHandler(records repository.EORecordRepository, types repository.EORecordTypeRepository, timers repository.EOTimerRepository, users repository.UserRepository, depts repository.DepartmentRepository, roles repository.RoleRepository, sender EOAssignmentNoticeSender) EOTimerHandler {
 	return func(ctx context.Context, timer models.EOTimer) error {
 		var p eoDueWarningPayload
 		if err := json.Unmarshal(timer.Payload, &p); err != nil {
@@ -239,10 +267,14 @@ func NewEODueWarningHandler(records repository.EORecordRepository, types reposit
 			switch {
 			case err != nil || body == nil:
 				log.Printf("eo: record %s: due warning: body %s not found: %v", rec.Reference, *bodyID, err)
-			case body.ManagerID == nil:
-				log.Printf("eo: record %s: due warning: body %q has no manager to notify", rec.Reference, body.Name)
 			default:
-				recipients.add(ctx, users, *body.ManagerID)
+				managers := eoDepartmentManagers(ctx, body, users, roles)
+				if len(managers) == 0 {
+					log.Printf("eo: record %s: due warning: body %q has no manager to notify", rec.Reference, body.Name)
+				}
+				for _, id := range managers {
+					recipients.add(ctx, users, id)
+				}
 			}
 		}
 		if ownerID := eoNoticeFirstID(values, spec.ownerKeys); ownerID != nil {

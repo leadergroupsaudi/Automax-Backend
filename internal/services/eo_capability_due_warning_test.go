@@ -69,11 +69,19 @@ func (f *eoDueScheduleRecords) Update(_ context.Context, rec *models.EORecord) e
 
 type eoDueUsers struct {
 	repository.UserRepository
-	byID map[uuid.UUID]*models.User
+	byID     map[uuid.UUID]*models.User
+	managers []models.User // the body's people with the Department Manager role
 }
 
 func (f *eoDueUsers) FindByID(_ context.Context, id uuid.UUID) (*models.User, error) {
 	return f.byID[id], nil
+}
+
+func (f *eoDueUsers) FindByDepartmentAndRole(_ context.Context, dept, role *uuid.UUID) ([]models.User, error) {
+	if dept == nil || role == nil || *role != eoEscRoleID(eoDepartmentManagerRole) {
+		return nil, nil
+	}
+	return f.managers, nil
 }
 
 type eoDueDepts struct {
@@ -157,17 +165,19 @@ func TestDueWarningHandler(t *testing.T) {
 	day := 24 * time.Hour
 	manager := &models.User{ID: uuid.New(), Email: "manager@example.test", IsActive: true}
 	owner := &models.User{ID: uuid.New(), Email: "owner@example.test", IsActive: true}
+	roleManager := &models.User{ID: uuid.New(), Email: "rolemanager@example.test", IsActive: true}
 	bodyID := uuid.New()
 	both := []string{"manager@example.test", "owner@example.test"}
 
 	type setup struct {
-		typeKey string
-		values  string
-		due     time.Duration
-		warning int
-		closed  bool
-		sendErr error
-		columns func(r *models.EORecord)
+		typeKey   string
+		values    string
+		due       time.Duration
+		warning   int
+		closed    bool
+		sendErr   error
+		noManager bool
+		columns   func(r *models.EORecord)
 	}
 	run := func(t *testing.T, s setup) (*eoDueRecords, *eoSLATimers, *eoDueSender, error) {
 		if s.typeKey == "" {
@@ -186,10 +196,14 @@ func TestDueWarningHandler(t *testing.T) {
 		if s.columns != nil {
 			s.columns(rec)
 		}
+		body := &models.Department{ID: bodyID, ManagerID: &manager.ID}
+		if s.noManager {
+			body.ManagerID = nil
+		}
 		records, timers, sender := &eoDueRecords{rec: rec}, &eoSLATimers{}, &eoDueSender{err: s.sendErr}
 		h := NewEODueWarningHandler(records, &eoDueTypes{key: s.typeKey}, timers,
-			&eoDueUsers{byID: map[uuid.UUID]*models.User{manager.ID: manager, owner.ID: owner}},
-			&eoDueDepts{dept: &models.Department{ID: bodyID, ManagerID: &manager.ID}}, sender)
+			&eoDueUsers{byID: map[uuid.UUID]*models.User{manager.ID: manager, owner.ID: owner, roleManager.ID: roleManager}, managers: []models.User{*roleManager}},
+			&eoDueDepts{dept: body}, &eoEscRoles{}, sender)
 		payload := datatypes.JSON(fmt.Sprintf(`{"warning":%d,"days":[3,0]}`, s.warning))
 		err := h(context.Background(), models.EOTimer{ID: uuid.New(), RecordID: rec.ID, CapabilityKey: EODueWarningKey, Payload: payload})
 		sort.Strings(sender.to)
@@ -201,16 +215,19 @@ func TestDueWarningHandler(t *testing.T) {
 		s       setup
 		subject string
 		history string
+		to      []string
 	}{
 		{"three days before, the body and the owner are warned", setup{due: 2 * day, warning: 1},
-			"Assignment EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03"},
+			"Assignment EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03", nil},
 		{"on the due date they are warned again", setup{warning: 2,
 			values: `{"assigned_body":"` + bodyID.String() + `","assignment_owner":"` + owner.ID.String() + `","due_warned_for":"2026-03-01","due_warning_sent":1}`},
-			"Assignment EO-DIR-2026-001-A1 is due today", "Due date warning sent on the due date 2026-03-01"},
+			"Assignment EO-DIR-2026-001-A1 is due today", "Due date warning sent on the due date 2026-03-01", nil},
 		{"a directive warns its unit's manager and the person it was delegated to", setup{typeKey: "eo_directive", due: 2 * day, warning: 1,
 			values:  `{"record_kind":"directive"}`,
 			columns: func(r *models.EORecord) { r.OwningBodyID, r.AssignedUserID = &bodyID, &owner.ID }},
-			"Directive EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03"},
+			"Directive EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03", nil},
+		{"with no manager saved, the body's Department Manager is warned with the owner", setup{due: 2 * day, warning: 1, noManager: true},
+			"Assignment EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03", []string{"owner@example.test", "rolemanager@example.test"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,8 +235,12 @@ func TestDueWarningHandler(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(sender.to, both) || !reflect.DeepEqual(sender.subjects, []string{tc.subject}) {
-				t.Errorf("sent %v to %v, want %q to %v", sender.subjects, sender.to, tc.subject, both)
+			want := both
+			if tc.to != nil {
+				want = tc.to
+			}
+			if !reflect.DeepEqual(sender.to, want) || !reflect.DeepEqual(sender.subjects, []string{tc.subject}) {
+				t.Errorf("sent %v to %v, want %q to %v", sender.subjects, sender.to, tc.subject, want)
 			}
 			if records.values[eoDueWarningSentKey] != tc.s.warning || len(records.history) != 1 || !records.history[0].IsSystemAction || records.history[0].Comment != tc.history {
 				t.Errorf("values %v history %v", records.values, records.history)

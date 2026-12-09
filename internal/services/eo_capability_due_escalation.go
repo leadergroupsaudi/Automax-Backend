@@ -212,21 +212,25 @@ func NewEODueEscalationHandler(records repository.EORecordRepository, types repo
 	}
 }
 
-// eoEscalationTargets finds who a level goes to: 1 the department's manager, 2 the department's
-// supervisor or else the manager of the department above, 3 the Executive Office. A level that
+// eoEscalationTargets finds who a level goes to: 1 the department's managers, 2 the department's
+// supervisor or else the managers of the department above, 3 the Executive Office. A level that
 // finds nobody goes to the Executive Office.
 func eoEscalationTargets(ctx context.Context, level int, values map[string]any, spec eoAssignmentNoticeSpec, users repository.UserRepository, depts repository.DepartmentRepository, roles repository.RoleRepository) ([]uuid.UUID, string) {
 	if level < len(eoEscalationLevelNames) {
 		if dept := eoEscalationDepartment(ctx, values, spec, users, depts); dept != nil {
-			if level == 1 && dept.ManagerID != nil {
-				return []uuid.UUID{*dept.ManagerID}, eoEscalationLevelNames[0]
+			if level == 1 {
+				if ids := eoDepartmentManagers(ctx, dept, users, roles); len(ids) > 0 {
+					return ids, eoEscalationLevelNames[0]
+				}
 			}
 			if level == 2 && dept.SupervisorID != nil {
 				return []uuid.UUID{*dept.SupervisorID}, eoEscalationLevelNames[1]
 			}
 			if level == 2 && dept.ParentID != nil {
-				if parent, err := depts.FindByID(ctx, *dept.ParentID); err == nil && parent != nil && parent.ManagerID != nil {
-					return []uuid.UUID{*parent.ManagerID}, eoEscalationLevelNames[1]
+				if parent, err := depts.FindByID(ctx, *dept.ParentID); err == nil && parent != nil {
+					if ids := eoDepartmentManagers(ctx, parent, users, roles); len(ids) > 0 {
+						return ids, eoEscalationLevelNames[1]
+					}
 				}
 			}
 		}
