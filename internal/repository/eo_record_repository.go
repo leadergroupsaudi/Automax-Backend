@@ -985,12 +985,13 @@ func (r *eoRecordRepository) BodyManagers(ctx context.Context, bodyIDs []uuid.UU
 }
 
 type EODirectoryUser struct {
-	ID        uuid.UUID `json:"id"`
-	FirstName string    `json:"first_name"`
-	LastName  string    `json:"last_name"`
-	Username  string    `json:"username"`
-	Email     string    `json:"email"`
-	IsActive  bool      `json:"is_active"`
+	ID            uuid.UUID   `json:"id"`
+	FirstName     string      `json:"first_name"`
+	LastName      string      `json:"last_name"`
+	Username      string      `json:"username"`
+	Email         string      `json:"email"`
+	IsActive      bool        `json:"is_active"`
+	DepartmentIDs []uuid.UUID `gorm:"-" json:"department_ids"`
 }
 
 type EODirectoryBody struct {
@@ -1014,6 +1015,24 @@ func (r *eoRecordRepository) DirectoryUsers(ctx context.Context) ([]EODirectoryU
 		Order("first_name, last_name, username").
 		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read the EO user directory: %w", err)
+	}
+	var links []struct {
+		UserID       uuid.UUID
+		DepartmentID uuid.UUID
+	}
+	if err := r.db.WithContext(ctx).Raw(`SELECT id AS user_id, department_id FROM users WHERE deleted_at IS NULL AND department_id IS NOT NULL
+		UNION SELECT user_id, department_id FROM user_departments`).Scan(&links).Error; err != nil {
+		return nil, fmt.Errorf("read the departments of the EO user directory: %w", err)
+	}
+	byUser := make(map[uuid.UUID][]uuid.UUID, len(links))
+	for _, l := range links {
+		byUser[l.UserID] = append(byUser[l.UserID], l.DepartmentID)
+	}
+	for i := range rows {
+		rows[i].DepartmentIDs = byUser[rows[i].ID]
+		if rows[i].DepartmentIDs == nil {
+			rows[i].DepartmentIDs = []uuid.UUID{}
+		}
 	}
 	return rows, nil
 }

@@ -1351,6 +1351,18 @@ components:
         from_state_name_ar: { type: string }
         to_state_name: { type: string }
         to_state_name_ar: { type: string }
+        changes:
+          type: array
+          description: "The record's fields this entry changed, in field order, with the value before and after. Omitted when nothing changed. Only fields of the record type are listed; internal values are never served."
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              label: { type: string }
+              label_ar: { type: string }
+              kind: { type: string }
+              old: { nullable: true, description: The stored value before the change. }
+              new: { nullable: true, description: The stored value after the change. }
     Revision:
       type: object
       properties:
@@ -1402,6 +1414,7 @@ components:
         username: { type: string }
         email: { type: string }
         is_active: { type: boolean }
+        department_ids: { type: array, items: { type: string, format: uuid }, description: "The user's department and any extra departments linked to them. The form lists only users of the selected organizational unit (or units under it) for Delegated To." }
     DirectoryBody:
       type: object
       properties:

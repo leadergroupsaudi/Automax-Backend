@@ -277,6 +277,20 @@ type EORecordHistoryEntry struct {
 	FromStateNameAr string `json:"from_state_name_ar"`
 	ToStateName     string `json:"to_state_name"`
 	ToStateNameAr   string `json:"to_state_name_ar"`
+
+	Changes []EOHistoryChange `json:"changes,omitempty"`
+
+	OldValues datatypes.JSON `json:"-"`
+	NewValues datatypes.JSON `json:"-"`
+}
+
+type EOHistoryChange struct {
+	Key     string `json:"key"`
+	Label   string `json:"label"`
+	LabelAr string `json:"label_ar"`
+	Kind    string `json:"kind"`
+	Old     any    `json:"old"`
+	New     any    `json:"new"`
 }
 
 // EOHistoryEntryOf is the ONE place a stored row becomes a served entry.
@@ -296,6 +310,8 @@ func EOHistoryEntryOf(h EORecordHistory) EORecordHistoryEntry {
 		Comment:        h.Comment,
 		IsSystemAction: h.IsSystemAction,
 		CreatedAt:      h.CreatedAt,
+		OldValues:      h.OldValues,
+		NewValues:      h.NewValues,
 	}
 }
 

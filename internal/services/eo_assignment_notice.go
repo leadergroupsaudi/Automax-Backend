@@ -75,13 +75,13 @@ func (n *eoAssignmentNotifier) Notify(ctx context.Context, typeKey string, befor
 				log.Printf("eo: record %s: assignment notice panicked: %v", snapshot.Reference, p)
 			}
 		}()
-		if err := n.send(context.WithoutCancel(ctx), spec, before, after, &snapshot, actor); err != nil {
+		if err := n.send(context.WithoutCancel(ctx), typeKey, spec, before, after, &snapshot, actor); err != nil {
 			log.Printf("eo: record %s: assignment notice failed: %v", snapshot.Reference, err)
 		}
 	}()
 }
 
-func (n *eoAssignmentNotifier) send(ctx context.Context, spec eoAssignmentNoticeSpec, before, after map[string]any, rec *models.EORecord, actor *models.User) error {
+func (n *eoAssignmentNotifier) send(ctx context.Context, typeKey string, spec eoAssignmentNoticeSpec, before, after map[string]any, rec *models.EORecord, actor *models.User) error {
 	bodyID := eoNoticeFirstID(after, spec.bodyKeys)
 	newBody := bodyID != nil && (before == nil || !eoNoticeSameID(eoNoticeFirstID(before, spec.bodyKeys), bodyID))
 
@@ -147,6 +147,7 @@ func (n *eoAssignmentNotifier) send(ctx context.Context, spec eoAssignmentNotice
 			log.Printf("eo: record %s: assignment notice Arabic text not stored: %v", rec.Reference, err)
 		}
 	}
+	eoLinkNotice(ctx, n.sender, res, typeKey, rec)
 	log.Printf("eo: record %s: assignment notice sent to %d recipient(s)", rec.Reference, len(recipients.emails))
 	return nil
 }
