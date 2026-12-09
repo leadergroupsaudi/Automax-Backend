@@ -1150,6 +1150,11 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	var supervisorRole models.Role
 	result = db.Where("code = ?", "supervisor").First(&supervisorRole)
 	if result.Error == gorm.ErrRecordNotFound {
+		var namedSupervisor models.Role
+		if err := db.Where("name = ?", "Supervisor").First(&namedSupervisor).Error; err == nil {
+			// A role already uses this name under another code. Do not insert a second one.
+			result = nil
+		} else {
 		var supervisorPerms []models.Permission
 		db.Where("code IN ?", []string{
 			"incidents:view", "incidents:view_all", "incidents:transition", "incidents:assign", "incidents:comment",
@@ -1168,6 +1173,7 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 			Permissions: supervisorPerms,
 		}
 		db.Create(&supervisorRole)
+		}
 	} else if db.Model(&supervisorRole).Association("Permissions").Count() == 0 {
 		var supervisorPerms []models.Permission
 		db.Where("code IN ?", []string{

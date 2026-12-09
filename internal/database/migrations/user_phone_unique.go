@@ -21,10 +21,18 @@ import (
 //     ExistsByPhone only looks at live rows; without this a soft-deleted user
 //     would keep its number reserved forever while the app reported it as free.
 //
+// When the same number is on more than one live user, the oldest account keeps
+// it and the later copies are cleared, then the index is created.
 // Idempotent: safe to run on every startup.
 func MigrateUserPhoneUnique(db *gorm.DB) error {
 	if !hasTable(db, "users") {
 		return nil
+	}
+
+	// Keep the oldest live account for each repeated number and clear the phone
+	// on the later copies, so the unique index can be created.
+	if err := clearDuplicateUserPhones(db); err != nil {
+		log.Printf("Warning: could not clear duplicate user phones: %v", err)
 	}
 
 	if err := db.Exec(`
@@ -32,13 +40,50 @@ func MigrateUserPhoneUnique(db *gorm.DB) error {
 		ON users (phone)
 		WHERE phone <> '' AND deleted_at IS NULL
 	`).Error; err != nil {
-		// Don't block startup, and don't silently blank someone's phone number to
-		// force the index through. Report the offending numbers so they can be
-		// cleaned up by hand; meanwhile ExistsByPhone still guards new writes.
+		// Don't block startup. The duplicates that can be cleared already were.
+		// Report anything still blocking the index.
 		log.Printf("Warning: failed to create unique index on users.phone: %v", err)
 		logDuplicateUserPhones(db)
 	}
 
+	return nil
+}
+
+// clearDuplicateUserPhones keeps the earliest live user for each phone and
+// clears the number on the later accounts that share it.
+func clearDuplicateUserPhones(db *gorm.DB) error {
+	type cleared struct {
+		Email string
+		Phone string
+	}
+	var rows []cleared
+	err := db.Raw(`
+		WITH ranked AS (
+			SELECT id, phone,
+				ROW_NUMBER() OVER (PARTITION BY phone ORDER BY created_at, id) AS n
+			FROM users
+			WHERE phone <> '' AND deleted_at IS NULL
+		),
+		updated AS (
+			UPDATE users u
+			SET phone = '', updated_at = NOW()
+			FROM ranked r
+			WHERE u.id = r.id AND r.n > 1
+			RETURNING u.email, r.phone
+		)
+		SELECT email, phone FROM updated
+	`).Scan(&rows).Error
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(rows))
+	for _, row := range rows {
+		parts = append(parts, fmt.Sprintf("%s (%s)", row.Email, row.Phone))
+	}
+	log.Printf("users.phone: kept the oldest account for each repeated number and cleared it on: %s", strings.Join(parts, ", "))
 	return nil
 }
 

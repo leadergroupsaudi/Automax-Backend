@@ -46,7 +46,8 @@ func (h *AIQualityFeedbackHandler) GetByIncident(c *fiber.Ctx) error {
 	feedback, err := h.repo.FindByIncidentID(c.UserContext(), incidentID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return utils.ErrorResponse(c, fiber.StatusNotFound, i18n.T(c.UserContext(), "no_ai_feedback_found"))
+			// Most incidents have no review yet. That is an empty result, not a missing route.
+			return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "no_ai_feedback_found"), nil)
 		}
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, i18n.T(c.UserContext(), "failed_to_fetch_ai_feedback"))
 	}

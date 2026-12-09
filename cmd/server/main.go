@@ -501,6 +501,10 @@ func main() {
 	app.Use(middleware.ErrorLog())
 	app.Use(logger.New(logger.Config{
 		Format: "[${time}] ${status} - ${latency} ${method} ${path}\n",
+		// Map tiles are fetched in batches. They are not application requests.
+		Next: func(c *fiber.Ctx) bool {
+			return strings.HasPrefix(c.Path(), "/osm-tiles/")
+		},
 	}))
 	// When AllowOrigins is "*", credentials cannot be sent (browser spec).
 	// In that case we allow all origins without the credentials flag.
@@ -514,6 +518,9 @@ func main() {
 
 	app.Use(middleware.RequestContext())
 	app.Use(middleware.ValidationMiddleware())
+
+	// Map tiles. The client loads them from this host.
+	app.Get("/osm-tiles/:z/:x/:y", handlers.OSMTile)
 
 	// Public SSO routes (no auth required — browser redirect landing points)
 	app.Get("/.well-known/jwks.json", jwksHandler.GetJWKS)

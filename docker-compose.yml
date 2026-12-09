@@ -51,8 +51,8 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
 
   backend:
-    #image: yashplg/automax31-backend:latest
-    image: yashplg/automax31-backend-zkff:v6
+    build: .
+    image: automax-backend:local
     container_name: automax-backend
     restart: always
     ports:
@@ -80,7 +80,7 @@ services:
         condition: service_started
 
   frontend:
-    image: yashplg/automax31-frontend-zkff:v1.01.01.01
+    image: automax-frontend:zetron
     container_name: automax-frontend
     restart: always
     ports:
@@ -89,11 +89,6 @@ services:
       VITE_API_URL: http://localhost:8080/api/v1
       VITE_WS_URL: ws://localhost:8080
       VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        sed -i 's|alertFireStations:async a=>(await n(600),{success:!0,alerted:a})|alertFireStations:async a=>(await t.post("/dispatch/fire-station-alerts",{service_point_ids:a,all:!1})).data|' /app/dist/assets/dispatcher-*.js
-        exec /app/docker-entrypoint.sh
     depends_on:
       - backend
 

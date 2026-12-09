@@ -138,8 +138,14 @@ func (h *ConfigHandler) Get(c *fiber.Ctx) error {
 // GetByName GET /admin/configs/by-name/:module/:name
 // Reads from the database, for the server's own environment (APP_ENV).
 func (h *ConfigHandler) GetByName(c *fiber.Ctx) error {
-	resp, err := h.service.GetByName(c.UserContext(), c.Params("module"), c.Params("name"))
+	module, name := c.Params("module"), c.Params("name")
+	resp, err := h.service.GetByName(c.UserContext(), module, name)
 	if err != nil {
+		// The attachment rules are optional. Until an admin saves them, the client
+		// uses its built-in limits. A missing row is not a failed request.
+		if errors.Is(err, models.ErrConfigNotFound) && module == "setting" && name == "attachment_config" {
+			return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "config_retrieved"), nil)
+		}
 		return h.respondError(c, err)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "config_retrieved"), resp)

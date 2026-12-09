@@ -962,6 +962,15 @@ func (s *incidentService) CreateIncident(ctx context.Context, req *models.Incide
 		}
 	}
 
+	// Classification and location decide the department when the request did not
+	// name one. One department linked to both is used. If the location has no
+	// department links, the classification's single department is used.
+	if incident.DepartmentID == nil {
+		s.assignDepartmentFromClassificationAndLocation(ctx, incident)
+		// Keep the association off the insert so GORM writes only the foreign key.
+		incident.Department = nil
+	}
+
 	if req.DueDate != nil && *req.DueDate != "" {
 		dueDate, err := time.Parse(time.RFC3339, *req.DueDate)
 		if err == nil {
@@ -1276,6 +1285,17 @@ func (s *incidentService) GetIncident(ctx context.Context, id uuid.UUID) (*model
 	if s.cfg.IsNazaha() {
 		if err := s.incidentRepo.LoadNazahaRelations(ctx, incident); err != nil {
 			return nil, err
+		}
+	}
+
+	// Older incidents were saved before the department was filled in. Resolve the
+	// same classification and location match and store it so the details screen
+	// receives the department with the incident.
+	if incident.DepartmentID == nil && s.assignDepartmentFromClassificationAndLocation(ctx, incident) {
+		if err := s.incidentRepo.UpdateFields(ctx, incident.ID, map[string]interface{}{
+			"department_id": *incident.DepartmentID,
+		}); err != nil {
+			log.Printf("[IncidentService] failed to store matched department for %s: %v", incident.IncidentNumber, err)
 		}
 	}
 
@@ -6295,6 +6315,224 @@ func (s *incidentService) CreateRevision(ctx context.Context, incidentID uuid.UU
 	}
 
 	return s.incidentRepo.CreateRevision(ctx, revision)
+}
+
+// detachDepartment copies a department without the associations FindMatching
+// preloads, so the incident response stays the department itself.
+func detachDepartment(dept models.Department) *models.Department {
+	dept.Children = nil
+	dept.Locations = nil
+	dept.Classifications = nil
+	dept.Roles = nil
+	dept.Supervisor = nil
+	return &dept
+}
+
+// departmentOutranks reports whether a is a better automatic assignment than b.
+// A deeper department is more specific. Equal depth uses the lower sort order,
+// then the name, so several matches still produce one stable department.
+func departmentOutranks(a, b models.Department) bool {
+	if a.Level != b.Level {
+		return a.Level > b.Level
+	}
+	if a.SortOrder != b.SortOrder {
+		return a.SortOrder < b.SortOrder
+	}
+	if a.Name != b.Name {
+		return a.Name < b.Name
+	}
+	return a.ID.String() < b.ID.String()
+}
+
+// mostSpecificDepartment returns the department to store when one or more match.
+func mostSpecificDepartment(departments []models.Department) *models.Department {
+	if len(departments) == 0 {
+		return nil
+	}
+	best := 0
+	for i := 1; i < len(departments); i++ {
+		if departmentOutranks(departments[i], departments[best]) {
+			best = i
+		}
+	}
+	return detachDepartment(departments[best])
+}
+
+// chooseDepartment picks the department for an incident.
+// both is the intersection of classification and location, including a parent
+// place when the incident's own place has no shared department. Several matches
+// resolve to the most specific one. When the two sides share nothing, the
+// classification decides what the incident is, so its department is used. A
+// side with no links is ignored, which covers the placeholder location Default.
+func chooseDepartment(both, byClass, byLoc []models.Department) *models.Department {
+	if len(both) > 0 {
+		return mostSpecificDepartment(both)
+	}
+	if len(byLoc) == 0 {
+		return mostSpecificDepartment(byClass)
+	}
+	if len(byClass) == 0 {
+		return mostSpecificDepartment(byLoc)
+	}
+	return mostSpecificDepartment(byClass)
+}
+
+// placeholderLocation reports the unset location the incident form stores until
+// a real place is chosen. It is named Default and is not used to pick a department.
+func placeholderLocation(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "Default")
+}
+
+// assignDepartmentFromClassificationAndLocation sets DepartmentID from the
+// classification and location links. It reports whether it assigned one.
+func (s *incidentService) assignDepartmentFromClassificationAndLocation(ctx context.Context, incident *models.Incident) bool {
+	if s.deptRepo == nil || incident == nil || incident.DepartmentID != nil || incident.ClassificationID == nil || incident.LocationID == nil {
+		return false
+	}
+	locID := incident.LocationID
+	if s.locationRepo != nil {
+		loc, err := s.locationRepo.FindByID(ctx, *incident.LocationID)
+		if err != nil {
+			log.Printf("[IncidentService] location lookup for department match failed: %v", err)
+		} else if loc != nil && placeholderLocation(loc.Name) {
+			locID = nil
+		}
+	}
+	classIDs := s.classificationIDs(ctx, incident.ClassificationID)
+	locIDs := s.locationIDs(ctx, locID)
+	var dept *models.Department
+	if len(locIDs) == 0 {
+		for _, classID := range classIDs {
+			matched, err := s.deptRepo.FindMatching(ctx, &classID, nil, nil)
+			if err != nil {
+				log.Printf("[IncidentService] department match failed: %v", err)
+				return false
+			}
+			if dept = mostSpecificDepartment(matched); dept != nil {
+				break
+			}
+		}
+	} else {
+		var both []models.Department
+		for _, classID := range classIDs {
+			for _, id := range locIDs {
+				matched, err := s.deptRepo.FindMatching(ctx, &classID, &id, nil)
+				if err != nil {
+					log.Printf("[IncidentService] department match failed: %v", err)
+					return false
+				}
+				if len(matched) > 0 {
+					both = matched
+					break
+				}
+			}
+			if len(both) > 0 {
+				break
+			}
+		}
+		var byClass, byLoc []models.Department
+		if len(both) == 0 {
+			byClass = s.departmentsForClassification(ctx, classIDs)
+			byLoc = s.departmentsForLocation(ctx, locIDs)
+			if byClass == nil && byLoc == nil {
+				return false
+			}
+		}
+		dept = chooseDepartment(both, byClass, byLoc)
+	}
+	if dept == nil {
+		return false
+	}
+	id := dept.ID
+	incident.DepartmentID = &id
+	incident.Department = dept
+	return true
+}
+
+// classificationIDs is the incident classification followed by its parents.
+// A child with no department of its own can still use the parent's department.
+func (s *incidentService) classificationIDs(ctx context.Context, start *uuid.UUID) []uuid.UUID {
+	if start == nil {
+		return nil
+	}
+	ids := []uuid.UUID{*start}
+	if s.classificationRepo == nil {
+		return ids
+	}
+	seen := map[uuid.UUID]struct{}{*start: {}}
+	current := *start
+	for len(ids) < 20 {
+		row, err := s.classificationRepo.FindByID(ctx, current)
+		if err != nil || row == nil || row.ParentID == nil {
+			break
+		}
+		if _, ok := seen[*row.ParentID]; ok {
+			break
+		}
+		seen[*row.ParentID] = struct{}{}
+		ids = append(ids, *row.ParentID)
+		current = *row.ParentID
+	}
+	return ids
+}
+
+// locationIDs is the incident location followed by its parents. Nil means the
+// location is unset, including the placeholder named Default.
+func (s *incidentService) locationIDs(ctx context.Context, start *uuid.UUID) []uuid.UUID {
+	if start == nil {
+		return nil
+	}
+	ids := []uuid.UUID{*start}
+	if s.locationRepo == nil {
+		return ids
+	}
+	seen := map[uuid.UUID]struct{}{*start: {}}
+	current := *start
+	for len(ids) < 20 {
+		row, err := s.locationRepo.FindByID(ctx, current)
+		if err != nil || row == nil || row.ParentID == nil {
+			break
+		}
+		if _, ok := seen[*row.ParentID]; ok {
+			break
+		}
+		seen[*row.ParentID] = struct{}{}
+		ids = append(ids, *row.ParentID)
+		current = *row.ParentID
+	}
+	return ids
+}
+
+// departmentsForClassification returns the departments of the most specific
+// classification in the chain that has any. A nil slice means the lookup failed.
+func (s *incidentService) departmentsForClassification(ctx context.Context, classIDs []uuid.UUID) []models.Department {
+	for _, id := range classIDs {
+		matched, err := s.deptRepo.FindMatching(ctx, &id, nil, nil)
+		if err != nil {
+			log.Printf("[IncidentService] department match failed: %v", err)
+			return nil
+		}
+		if len(matched) > 0 {
+			return matched
+		}
+	}
+	return []models.Department{}
+}
+
+// departmentsForLocation returns the departments of the most specific location
+// in the chain that has any. A nil slice means the lookup failed.
+func (s *incidentService) departmentsForLocation(ctx context.Context, locIDs []uuid.UUID) []models.Department {
+	for _, id := range locIDs {
+		matched, err := s.deptRepo.FindMatching(ctx, nil, &id, nil)
+		if err != nil {
+			log.Printf("[IncidentService] department match failed: %v", err)
+			return nil
+		}
+		if len(matched) > 0 {
+			return matched
+		}
+	}
+	return []models.Department{}
 }
 
 // applyCreationTimeAssignment applies workflow initial-state assignment rules
