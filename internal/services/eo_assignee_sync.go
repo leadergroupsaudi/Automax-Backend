@@ -30,8 +30,15 @@ func eoSyncAssignee(typeKey string, before map[string]any, rec *models.EORecord)
 			break
 		}
 	}
-	changed := before == nil || !eoNoticeSameID(was, owner)
-	if changed || rec.AssignedUserID == nil {
+	if rec.AssignedUserID == nil {
+		id := *owner
+		rec.AssignedUserID = &id
+		return
+	}
+	if before == nil || eoNoticeSameID(was, owner) {
+		return
+	}
+	if prev := eoMemberID(before["assigned_user_id"]); prev == nil || eoNoticeSameID(prev, was) {
 		id := *owner
 		rec.AssignedUserID = &id
 	}

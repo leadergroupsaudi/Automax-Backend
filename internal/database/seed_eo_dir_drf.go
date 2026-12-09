@@ -13,24 +13,27 @@ import (
 )
 
 const (
-	eoDirDrfStepKey       = "dir_drf_rework"
-	eoDirDrfRetireStepKey = "dir_drf_retire_drafting"
-	eoDirDrfRollupStepKey = "dir_drf_status_rollup"
-	eoDirDrfFixesStepKey  = "dir_drf_cff_fixes"
-	eoDirDrfRegisterStep  = "dir_drf_register"
-	eoDirDrfClosureStep   = "dir_drf_closure_fields"
-	eoDirDrfReasonsStep   = "dir_drf_reasons"
-	eoDirDrfNonCoopStep   = "dir_drf_non_cooperation"
-	eoDirDrfMeetingStep   = "dir_drf_noncoop_meeting"
-	eoDirDrfRaiseHEStep   = "dir_drf_noncoop_raise_he"
-	eoDirDrfEvidenceStep  = "dir_drf_closure_evidence"
-	eoDirDrfReceiptStep   = "dir_drf_receipt_form"
-	eoDirDrfBodiesStep    = "dir_drf_assignment_bodies"
-	eoDirDrfKindPlanStep  = "dir_drf_plan_for_decisions"
-	eoDirDrfPreviousStep  = "dir_drf_previous_link"
-	eoDirDrfAssigneeStep  = "dir_drf_assignment_assignee"
-	eoDirDrfAdminViewStep = "dir_drf_eo_admin_view"
-	eoPreviousLinkKey     = "eo_directive_previous"
+	eoDirDrfStepKey          = "dir_drf_rework"
+	eoDirDrfRetireStepKey    = "dir_drf_retire_drafting"
+	eoDirDrfRollupStepKey    = "dir_drf_status_rollup"
+	eoDirDrfFixesStepKey     = "dir_drf_cff_fixes"
+	eoDirDrfRegisterStep     = "dir_drf_register"
+	eoDirDrfClosureStep      = "dir_drf_closure_fields"
+	eoDirDrfReasonsStep      = "dir_drf_reasons"
+	eoDirDrfNonCoopStep      = "dir_drf_non_cooperation"
+	eoDirDrfMeetingStep      = "dir_drf_noncoop_meeting"
+	eoDirDrfRaiseHEStep      = "dir_drf_noncoop_raise_he"
+	eoDirDrfEvidenceStep     = "dir_drf_closure_evidence"
+	eoDirDrfReceiptStep      = "dir_drf_receipt_form"
+	eoDirDrfBodiesStep       = "dir_drf_assignment_bodies"
+	eoDirDrfKindPlanStep     = "dir_drf_plan_for_decisions"
+	eoDirDrfPreviousStep     = "dir_drf_previous_link"
+	eoDirDrfAssigneeStep     = "dir_drf_assignment_assignee"
+	eoDirDrfAdminViewStep    = "dir_drf_eo_admin_view"
+	eoDirDrfTaskVerifyStep   = "dir_drf_task_verification"
+	eoDirDrfVerifyCloseStep  = "dir_drf_directive_verify_close"
+	eoDirDrfAssignedUserStep = "dir_drf_assignment_assigned_user"
+	eoPreviousLinkKey        = "eo_directive_previous"
 )
 
 type eoDirDrfStep struct {
@@ -59,6 +62,9 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPreviousStep, eoDDPreviousLink, "a selected previous decision or directive is saved as a link between the two records"},
 	{eoDirDrfAssigneeStep, eoDDAssignmentAssignee, "an assignment's assigned user is its point of contact, or the supporting user before receipt"},
 	{eoDirDrfAdminViewStep, eoDDAdminView, "the EO Administrator can view every EO record, of every department and classification"},
+	{eoDirDrfTaskVerifyStep, eoDDTaskVerification, "task owners mark a task completed; the Executive Office verifies and closes it or rejects and reopens it"},
+	{eoDirDrfVerifyCloseStep, eoDDDirectiveVerifyClose, "the Executive Office verifies and closes a decision or directive once every requirement is met"},
+	{eoDirDrfAssignedUserStep, eoDDAssignmentAssignedUser, "an assignment names its assigned user; the assigned user and the point of contact must belong to the assigned body"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1516,6 +1522,127 @@ func eoDDAdminView(tx *gorm.DB) error {
 		return fmt.Errorf("grant view permissions to %q: %w", eoAdminRoleCode, err)
 	}
 	return nil
+}
+
+var eoDDTaskVerifySteps = []struct {
+	spec      eoTransitionSpec
+	from, to  string
+	nameAr    string
+	eoOnly    bool
+	rejection bool
+	fields    []string
+}{
+	{eoTransitionSpec{code: "complete", name: "Mark completed",
+		why: "The task owner reports the work done and sends the task to the Executive Office for verification."},
+		"in_progress", "completed", "تحديد كمكتمل", false, false, []string{"completion_rate"}},
+	{eoTransitionSpec{code: "verify_and_close", name: "Verify and close", requireComment: true,
+		why: "The Executive Office verifies the completed task and closes it."},
+		"completed", "closed", "التحقق والإغلاق", true, false, []string{"evidence", "verified_by"}},
+	{eoTransitionSpec{code: "reject", name: "Reject and reopen", requireComment: true,
+		why: "The Executive Office does not accept the completed task and returns it to its owner, saying why."},
+		"completed", "in_progress", "رفض وإعادة فتح", true, true, nil},
+}
+
+func eoDDTaskVerification(tx *gorm.DB) error {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	completed, err := eoSeedPilotState(tx, wf.ID, eoStateSpec{code: "completed", name: "Completed", stateType: eoStateNormal,
+		why: "The owner has marked the task done; it waits for the Executive Office to verify it."}, 3, nil)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.WorkflowState{}).Where("id = ?", completed).Update("name_ar", "مكتمل").Error; err != nil {
+		return fmt.Errorf("name state %q of %q: %w", "completed", eoTaskTypeKey, err)
+	}
+	roles, err := eoPilotTransitionRoles(tx)
+	if err != nil {
+		return err
+	}
+	for n, step := range eoDDTaskVerifySteps {
+		ids := make([]uuid.UUID, 2)
+		for i, code := range []string{step.from, step.to} {
+			var st models.WorkflowState
+			if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+				return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+			}
+			if st.ID == uuid.Nil {
+				return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+			}
+			ids[i] = st.ID
+		}
+		var allowed []models.Role
+		if step.eoOnly {
+			allowed = roles
+		}
+		if err := eoSeedPilotTransition(tx, wf.ID, step.spec, ids[0], ids[1], 50+n, allowed); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.WorkflowTransition{}).
+			Where("workflow_id = ? AND code = ? AND from_state_id = ?", wf.ID, step.spec.code, ids[0]).
+			Updates(map[string]any{"name_ar": step.nameAr, "is_rejection": step.rejection}).Error; err != nil {
+			return fmt.Errorf("name transition %q: %w", step.spec.code, err)
+		}
+		if len(step.fields) > 0 {
+			if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, step.spec.code, step.fields...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func eoDDDirectiveVerifyClose(tx *gorm.DB) error {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoDirectiveTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoDirectiveTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoDirectiveTypeKey)
+	}
+	why := "AC-14: the Executive Office verifies that every mandatory requirement is met and closes the record. It is refused while an assignment, task or obstacle is still open or a closure field is empty."
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "close").
+		Updates(map[string]any{"name": "Verify and close", "name_ar": "التحقق والإغلاق", "description": why, "description_ar": why}).Error; err != nil {
+		return fmt.Errorf("rename transition %q of %q: %w", "close", eoDirectiveTypeKey, err)
+	}
+	return nil
+}
+
+var eoDDAssignedUserField = eoDDField{key: "assigned_user_id", label: "Assigned User", labelAr: "المستخدم المكلّف",
+	kind: models.EOKindUser, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+	help:   "The person in the assigned body who carries out this assignment. Defaults to the head of the body.",
+	helpAr: "الشخص في الجهة المكلفة الذي ينفذ هذا التكليف. يساوي رئيس الجهة افتراضياً."}
+
+const eoDDAssignmentMembers = `{"pairs":[{"body_key":"assigned_body","user_keys":["assignment_owner","assigned_user_id"]}]}`
+
+func eoDDAssignmentAssignedUser(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, asg.ID, []eoDDField{eoDDAssignedUserField}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoAssignmentTypeKey, err)
+	}
+	var supporting models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", asg.ID, "supporting_user").Limit(1).Find(&supporting).Error; err != nil {
+		return fmt.Errorf("read %s.%s: %w", eoAssignmentTypeKey, "supporting_user", err)
+	}
+	if supporting.ID != uuid.Nil {
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", asg.ID, "assigned_user_id").
+			Update("sort_order", supporting.SortOrder).Error; err != nil {
+			return fmt.Errorf("place %s.%s: %w", eoAssignmentTypeKey, "assigned_user_id", err)
+		}
+	}
+	_, _, err = eoAddCapability(tx, eoAssignmentTypeKey, "body_members", eoDDAssignmentMembers)
+	return err
 }
 
 func eoDDReceiptForm(tx *gorm.DB) error {

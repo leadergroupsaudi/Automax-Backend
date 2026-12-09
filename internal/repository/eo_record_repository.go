@@ -75,6 +75,7 @@ type EORecordRepository interface {
 	HeadedBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	UserBodies(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	BodyManagers(ctx context.Context, bodyIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
+	UserInBody(ctx context.Context, userID, bodyID uuid.UUID) (bool, error)
 	// List is the register query: filtered, row-level-visible, sorted and
 	// paged. It returns the page and the total across all pages. filter is
 	// not modified. An unknown filter.SortBy is an error.
@@ -982,6 +983,22 @@ func (r *eoRecordRepository) BodyManagers(ctx context.Context, bodyIDs []uuid.UU
 		}
 	}
 	return out, nil
+}
+
+func (r *eoRecordRepository) UserInBody(ctx context.Context, userID, bodyID uuid.UUID) (bool, error) {
+	var in bool
+	err := r.db.WithContext(ctx).Raw(`WITH RECURSIVE tree AS (
+			SELECT id FROM departments WHERE id = ? AND deleted_at IS NULL
+			UNION SELECT d.id FROM departments d JOIN tree t ON d.parent_id = t.id WHERE d.deleted_at IS NULL
+		)
+		SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.department_id IN (SELECT id FROM tree))
+			OR EXISTS (SELECT 1 FROM user_departments ud WHERE ud.user_id = ? AND ud.department_id IN (SELECT id FROM tree))
+			OR EXISTS (SELECT 1 FROM departments d WHERE d.id IN (SELECT id FROM tree) AND (d.manager_id = ? OR d.supervisor_id = ?))`,
+		bodyID, userID, userID, userID, userID).Scan(&in).Error
+	if err != nil {
+		return false, fmt.Errorf("check membership of user %s in body %s: %w", userID, bodyID, err)
+	}
+	return in, nil
 }
 
 type EODirectoryUser struct {

@@ -45,6 +45,15 @@ info:
     automatically"). Receipt is per assignment: confirming one leaves the others `assigned`.
     `activate` ("Start work", received → active) is refused until the active plan is approved when the
     decision needs one.
+    An assignment's `assigned_user_id` ("Assigned User") may be sent on create and edit; when it is not
+    sent it defaults to `supporting_user` and then follows `assignment_owner` after receipt, until someone
+    sets it explicitly. `assigned_user_id` and `assignment_owner` must belong to `assigned_body` or one of
+    its units (as a member, its manager or its supervisor); otherwise the save or step answers 400 with
+    the field named. Values saved before this rule are only checked when they change.
+    Task statuses: `open`, `in_progress`, `completed`, `closed`. The owner runs `complete` ("Mark
+    completed", in_progress → completed); the Executive Office runs `verify_and_close` (in_progress or
+    completed → closed) or `reject` ("Reject and reopen", completed → in_progress, comment required).
+    The decision's closing step `close` is named "Verify and close".
 
     **Engine-filled and checked values.**
     - `org_unit_manager` on the decision is the manager of `owning_body_id`, recomputed on every save;
