@@ -965,6 +965,10 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	if err != nil {
 		return nil, fmt.Errorf("create eo record: %w", err)
 	}
+	fieldLinks, err := eoFieldLinks(ctx, s.records, s.types, fields, rec, true, actor)
+	if err != nil {
+		return nil, err
+	}
 
 	// 4. allocate the reference. The number is drawn only once the payload
 	// and the parent link are known to be good; a failure after this point
@@ -1014,6 +1018,11 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 		}
 		if link != nil {
 			if err := r.CreateLink(ctx, link); err != nil {
+				return err
+			}
+		}
+		for _, l := range fieldLinks {
+			if err := r.CreateLink(ctx, l); err != nil {
 				return err
 			}
 		}
@@ -1302,6 +1311,10 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if err := eoValidationError(guardErrs); err != nil {
 			return err
 		}
+		fieldLinks, err := eoFieldLinks(ctx, r, rt, fields, fresh, false, actor)
+		if err != nil {
+			return err
+		}
 
 		// The dependency loader is built on the TRANSACTION's repositories, as
 		// it is in Execute: a child or ancestor read on the pooled ones would
@@ -1320,6 +1333,11 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 			return err
 		}
 		updated = fresh
+		for _, l := range fieldLinks {
+			if err := r.CreateLink(ctx, l); err != nil {
+				return err
+			}
+		}
 		// the timers follow the due date
 		if !eoSameDue(dueBefore, fresh.DueDate) {
 			if err := eoRearmTimers(ctx, capRead, caps, fresh, timers); err != nil {

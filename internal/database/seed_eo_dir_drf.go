@@ -26,6 +26,9 @@ const (
 	eoDirDrfEvidenceStep  = "dir_drf_closure_evidence"
 	eoDirDrfReceiptStep   = "dir_drf_receipt_form"
 	eoDirDrfBodiesStep    = "dir_drf_assignment_bodies"
+	eoDirDrfKindPlanStep  = "dir_drf_plan_for_decisions"
+	eoDirDrfPreviousStep  = "dir_drf_previous_link"
+	eoPreviousLinkKey     = "eo_directive_previous"
 )
 
 type eoDirDrfStep struct {
@@ -50,6 +53,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfEvidenceStep, eoDDClosureEvidence, "a decision cannot close without its completion evidence"},
 	{eoDirDrfReceiptStep, eoDDReceiptForm, "receipt asks for the point of contact and optional notes; the receipt date is set to today"},
 	{eoDirDrfBodiesStep, eoDDAssignmentBodies, "supporting user defaults to the department head and can be changed; assignment due dates stay within the parent's; a record leaves Draft only with its owning-body assignment"},
+	{eoDirDrfKindPlanStep, eoDDPlanForDecisions, "the Plan field applies to decisions only; a directive never takes the plan route"},
+	{eoDirDrfPreviousStep, eoDDPreviousLink, "a selected previous decision or directive is saved as a link between the two records"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1411,6 +1416,60 @@ func eoDDAssignmentBodies(tx *gorm.DB) error {
 	}
 	if res.RowsAffected != 1 {
 		return fmt.Errorf("record type %q has %d %q fields", eoAssignmentTypeKey, res.RowsAffected, "supporting_user")
+	}
+	return nil
+}
+
+const eoDDPlanRouteByKind = `{"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+	`"approved_states":["approved"],"plan_required_key":"plan_required","plan_required_values":["plan"],` +
+	`"plan_transitions":["send_for_plan"],"direct_transitions":["activate"],` +
+	`"approve_transitions":["approve_plan","start_execution"],"kind_key":"record_kind","plan_kinds":["decision"]}`
+
+func eoDDPlanForDecisions(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "plan_route", eoDDPlanRouteByKind); err != nil {
+		return err
+	}
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "plan_required").
+		Updates(map[string]any{"help_text": "Decisions only. Decides whether the planning stages apply.",
+			"help_text_ar": "للقرارات فقط. يحدد ما إذا كانت مراحل التخطيط تنطبق."}).Error; err != nil {
+		return fmt.Errorf("describe %q: %w", "plan_required", err)
+	}
+	return nil
+}
+
+func eoDDPreviousLink(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	var n int64
+	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoPreviousLinkKey).Count(&n).Error; err != nil {
+		return fmt.Errorf("check link type %q: %w", eoPreviousLinkKey, err)
+	}
+	if n == 0 {
+		lt, err := eoLinkTypeRow(eoLinkTypeSpec{
+			key: eoPreviousLinkKey, label: "Previous decision or directive",
+			childTypeKey: eoDirectiveTypeKey, parentTypeKeys: []string{eoDirectiveTypeKey},
+			cardinality: models.EOCardinalityOne,
+		}, map[string]uuid.UUID{eoDirectiveTypeKey: dir.ID})
+		if err != nil {
+			return err
+		}
+		lt.LabelAr = "القرار أو التوجيه السابق"
+		if err := tx.Create(&lt).Error; err != nil {
+			return fmt.Errorf("create link type %q: %w", eoPreviousLinkKey, err)
+		}
+	}
+	config := `{"target_type_key":"` + eoDirectiveTypeKey + `","link_type_key":"` + eoPreviousLinkKey + `"}`
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "previous_record").
+		Updates(map[string]any{"config": datatypes.JSON(config),
+			"help_text":    "Optional. The earlier decision or directive this one follows. Fixed once saved.",
+			"help_text_ar": "اختياري. القرار أو التوجيه السابق الذي يتبعه هذا السجل. لا يمكن تغييره بعد الحفظ."}).Error; err != nil {
+		return fmt.Errorf("link %q: %w", "previous_record", err)
 	}
 	return nil
 }

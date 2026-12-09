@@ -40,6 +40,8 @@ type eoPlanRouteConfig struct {
 	PlanTransitions    []string `json:"plan_transitions"`
 	DirectTransitions  []string `json:"direct_transitions"`
 	ApproveTransitions []string `json:"approve_transitions"`
+	KindKey            string   `json:"kind_key"`
+	PlanKinds          []string `json:"plan_kinds"`
 }
 
 // The field a refusal about an unapproved plan is reported on. No field
@@ -185,10 +187,19 @@ func (c *eoPlanRouteCapability) Validate(ctx context.Context, read EOCapabilityR
 }
 
 func (c *eoPlanRouteCapability) Derive(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]any, error) {
-	if _, err := c.parse(cfg); err != nil {
+	conf, err := c.parse(cfg)
+	if err != nil {
 		return nil, err
 	}
-	return nil, nil
+	if conf.KindKey == "" {
+		return nil, nil
+	}
+	values := eoFlattenStored(rec)
+	kind := strings.TrimSpace(fmt.Sprint(values[conf.KindKey]))
+	if kind == "" || eoPlanRouteHas(conf.PlanKinds, kind) || eoIsEmpty(values[conf.PlanRequiredKey]) {
+		return nil, nil
+	}
+	return map[string]any{conf.PlanRequiredKey: ""}, nil
 }
 
 func (c *eoPlanRouteCapability) Timers(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) ([]models.EOTimer, error) {

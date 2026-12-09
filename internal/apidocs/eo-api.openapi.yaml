@@ -50,6 +50,12 @@ info:
     - `org_unit_manager` on the decision is the manager of `owning_body_id`, recomputed on every save;
       empty when the department has none. `supporting_user` on an assignment defaults to the manager of
       `assigned_body` when it is empty, and may be sent to name someone else.
+    - `plan_required` applies to `record_kind` = `decision` only. For a `directive` it is cleared on every
+      save, so a directive never takes the plan route.
+    - `previous_record` (optional) names an earlier `eo_directive`. When set, the save also writes an
+      `eo_directive_previous` link (this record → the previous one; no closure rule). It cannot be changed or
+      cleared once linked (`400`, `previous_record` error); a missing or unlinkable record is refused the
+      same way. The reference is drawn from the single EO-DIR series for both kinds and is never editable.
     - Assignments: one per department on a decision (`400`, `assigned_body` error); the owning body's
       assignment must have `role` = `primary` and only it may (`400`, `role` error). An assignment's
       `due_date` must not be later than the decision's (`400`, `due_date` error).
