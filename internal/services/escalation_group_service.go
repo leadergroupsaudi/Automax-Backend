@@ -376,7 +376,7 @@ func (s *EscalationGroupService) ProcessGroupEscalations(ctx context.Context) er
 		}
 		groupIncidents = deduped
 
-		// late EO records of the group's record types go out first, then move up the ladder
+		// late EO records of the group's record types go out first, then move up the ladder if that is on
 		hadLateRecords := s.sendLateRecords(ctx, group, recipients)
 		s.moveLateRecordsUp(ctx, group)
 
