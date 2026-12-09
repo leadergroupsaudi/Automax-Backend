@@ -66,6 +66,13 @@ func eoSeedEscalationTestDataErr(ctx context.Context, db *gorm.DB, records servi
 				return fmt.Errorf("find the department of %s: %w", eoEscTestOwner, err)
 			}
 		}
+		if body.ID == uuid.Nil {
+			if err := db.WithContext(ctx).Where("is_active AND id IN (?)",
+				db.Table("user_departments").Select("department_id").Where("user_id = ?", owner.ID)).
+				Order("name").Limit(1).Find(&body).Error; err != nil {
+				return fmt.Errorf("find the departments of %s: %w", eoEscTestOwner, err)
+			}
+		}
 	}
 	if actor.ID == uuid.Nil || owner.ID == uuid.Nil || body.ID == uuid.Nil {
 		log.Printf("EO escalation test data: skipped, needs active user %s (found: %t), active user %s (found: %t) and an active department that %s manages or belongs to (found: %t)",
