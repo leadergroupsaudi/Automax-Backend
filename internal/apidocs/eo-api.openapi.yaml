@@ -39,9 +39,12 @@ info:
     `active`, `obstacles`, `completed`, `closure_rejected`, `closed`. `send_for_plan` runs only when
     `plan_required` is `plan`, `activate` only when it is not; `approve_plan` and `start_execution` need an
     approved plan. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed`, `verified`.
-    The body runs `confirm_receipt` (assigned → received, with `assignment_owner` and `receipt_date`) at
-    any time, before the plan; `activate` ("Start work", received → active) is refused until the active
-    plan is approved when the decision needs one.
+    The body (or the Executive Office on its behalf) runs `confirm_receipt` (assigned → received) at any
+    time, before the plan, with `assignment_owner` (Point of Contact, required) and optional `receipt_notes`.
+    `receipt_date` is set to today by the step and cannot be sent or edited afterwards ("… is filled in
+    automatically"). Receipt is per assignment: confirming one leaves the others `assigned`.
+    `activate` ("Start work", received → active) is refused until the active plan is approved when the
+    decision needs one.
 
     **Engine-filled and checked values.**
     - `org_unit_manager` on the decision and `supporting_user` on an assignment are the manager of
@@ -71,8 +74,9 @@ info:
     - Late items (`late: true`: past `due_date` and not closed): on a Decision/Directive or an Assignment,
       an edit is refused (`400`) until both `delay_reason` and `corrective_action` are filled. The same
       check runs on the directive's `request_closure` and `rework` and the assignment's `confirm_receipt`,
-      `activate` and `complete`; those steps list both as optional `field_changes`, so they can be given in
-      the step itself. System runs (timers) are not checked.
+      `activate` and `complete`; while the record is late, `GET /eo-records/{id}/transitions` lists both as
+      optional `field_changes` on those steps, so they can be given in the step itself. When it is not late
+      they are left out of the list. System runs (timers) are not checked.
     - Reasoned changes: moving a date (directive `due_date`; assignment `start_date`, `due_date`; task
       `due_date`; plan `plan_start`, `plan_submission_date`), changing an owner (directive
       `assigned_user_id`, `owning_body_id`; assignment `assignment_owner`, `assigned_body`; task `owner`,

@@ -24,6 +24,7 @@ const (
 	eoDirDrfMeetingStep   = "dir_drf_noncoop_meeting"
 	eoDirDrfRaiseHEStep   = "dir_drf_noncoop_raise_he"
 	eoDirDrfEvidenceStep  = "dir_drf_closure_evidence"
+	eoDirDrfReceiptStep   = "dir_drf_receipt_form"
 )
 
 type eoDirDrfStep struct {
@@ -46,6 +47,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfMeetingStep, eoDDNonCoopMeeting, "the Executive Office summons both parties, records the meeting and escalates when it is not resolved"},
 	{eoDirDrfRaiseHEStep, eoDDNonCoopRaiseHE, "only the Executive Office raises an unresolved dispute to H.E. and records his direction on his behalf"},
 	{eoDirDrfEvidenceStep, eoDDClosureEvidence, "a decision cannot close without its completion evidence"},
+	{eoDirDrfReceiptStep, eoDDReceiptForm, "receipt asks for the point of contact and optional notes; the receipt date is set to today"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1373,6 +1375,43 @@ func eoDDClosureEvidence(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d %q fields", eoDirectiveTypeKey, res.RowsAffected, eoDDCompletionEvidenceKey)
 	}
 	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDCompletionEvidenceKey)
+}
+
+func eoDDReceiptForm(tx *gorm.DB) error {
+	if err := eoDDDeclareFieldChanges(tx, eoAssignmentTypeKey, "confirm_receipt", "receipt_notes"); err != nil {
+		return err
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoAssignmentTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoAssignmentTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoAssignmentTypeKey)
+	}
+	var ids []uuid.UUID
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "confirm_receipt").
+		Pluck("id", &ids).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "confirm_receipt", err)
+	}
+	if len(ids) == 0 {
+		return fmt.Errorf("workflow of %q has no transition %q", eoAssignmentTypeKey, "confirm_receipt")
+	}
+	order := map[string]int{"assignment_owner": 1, "receipt_notes": 2, "receipt_date": 3}
+	for key, pos := range order {
+		if err := tx.Model(&models.TransitionFieldChange{}).Where("transition_id IN ? AND field_name = ?", ids, key).
+			Updates(map[string]any{"is_required": key == "assignment_owner", "sort_order": pos}).Error; err != nil {
+			return fmt.Errorf("set field change %q on %q: %w", key, "confirm_receipt", err)
+		}
+	}
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", asg.ID, "receipt_date").
+		Updates(map[string]any{"help_text": "Set to today when receipt is confirmed.", "help_text_ar": "يُسجل تاريخ اليوم عند تأكيد الاستلام."}).Error; err != nil {
+		return fmt.Errorf("describe %q: %w", "receipt_date", err)
+	}
+	return nil
 }
 
 var eoDDCorrectiveActionField = eoDDField{key: "corrective_action", label: "Corrective Action", labelAr: "الإجراء التصحيحي",
