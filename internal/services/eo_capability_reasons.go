@@ -209,3 +209,46 @@ func (c *eoReasonedChangesCapability) CheckUpdate(ctx context.Context, rec *mode
 	}
 	return map[string]string{conf.ReasonKey: i18n.Tf(ctx, "eo_change_reason_missing", strings.Join(changed, i18n.T(ctx, "eo_change_kind_join")))}, nil
 }
+
+func eoLateOnlyFieldKeys(caps []EOEnabledCapability, rec *models.EORecord, transitionCode string) map[string]bool {
+	if EORecordLate(rec) {
+		return nil
+	}
+	var keys map[string]bool
+	for _, c := range caps {
+		if c.Key() != EOLateReasonKey {
+			continue
+		}
+		var conf eoLateReasonConfig
+		if err := eoDecodeConfig(c.Config, &conf); err != nil {
+			continue
+		}
+		for _, code := range conf.Transitions {
+			if code != transitionCode {
+				continue
+			}
+			if keys == nil {
+				keys = map[string]bool{}
+			}
+			for _, k := range []string{conf.ReasonKey, conf.ActionKey} {
+				if k != "" {
+					keys[k] = true
+				}
+			}
+		}
+	}
+	return keys
+}
+
+func eoWithoutFieldChanges(changes []models.TransitionFieldChange, keys map[string]bool) []models.TransitionFieldChange {
+	if len(keys) == 0 {
+		return changes
+	}
+	out := make([]models.TransitionFieldChange, 0, len(changes))
+	for _, fc := range changes {
+		if !keys[fc.FieldName] {
+			out = append(out, fc)
+		}
+	}
+	return out
+}

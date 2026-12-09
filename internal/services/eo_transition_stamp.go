@@ -15,6 +15,7 @@ var eoStampedFieldKinds = map[string][]string{
 	"actioned_by":   {models.EOKindUser},
 	"actioned_on":   {models.EOKindDate},
 	"resolved_on":   {models.EOKindDate},
+	"receipt_date":  {models.EOKindDate},
 }
 
 func eoIsStampedField(f models.EOFieldDef) bool {

@@ -257,6 +257,7 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 			}
 			blocked := inputs.blockingChildren(tr, toState)
 			out0 := *tr
+			out0.FieldChanges = eoWithoutFieldChanges(tr.FieldChanges, eoLateOnlyFieldKeys(caps, rec, tr.Code))
 			out0.Blocked = len(blocked) > 0
 			out0.BlockedBy = blocked
 			out = append(out, out0)
