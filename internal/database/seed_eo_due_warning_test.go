@@ -34,8 +34,10 @@ func TestDueAlertsStayOnAfterTheDirDrfRework(t *testing.T) {
 	if got := caps(eoAssignmentTypeKey); !strings.Contains(got, `"plan_gate"`) {
 		t.Errorf("assignment capabilities %s lost the rework's plan_gate", got)
 	}
-	if got := caps(eoTaskTypeKey); strings.Contains(got, `"due_`) {
-		t.Errorf("task capabilities %s, but a task has no due date", got)
+	for _, key := range []string{eoDueWarningCapabilityKey, eoDueEscalationCapabilityKey} {
+		if got := caps(eoTaskTypeKey); strings.Contains(got, `"`+key+`"`) {
+			t.Errorf("task capabilities %s have %s, but a task has no due date", got, key)
+		}
 	}
 
 	// adding it again changes nothing
