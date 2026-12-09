@@ -13,27 +13,28 @@ import (
 )
 
 const (
-	eoDirDrfStepKey          = "dir_drf_rework"
-	eoDirDrfRetireStepKey    = "dir_drf_retire_drafting"
-	eoDirDrfRollupStepKey    = "dir_drf_status_rollup"
-	eoDirDrfFixesStepKey     = "dir_drf_cff_fixes"
-	eoDirDrfRegisterStep     = "dir_drf_register"
-	eoDirDrfClosureStep      = "dir_drf_closure_fields"
-	eoDirDrfReasonsStep      = "dir_drf_reasons"
-	eoDirDrfNonCoopStep      = "dir_drf_non_cooperation"
-	eoDirDrfMeetingStep      = "dir_drf_noncoop_meeting"
-	eoDirDrfRaiseHEStep      = "dir_drf_noncoop_raise_he"
-	eoDirDrfEvidenceStep     = "dir_drf_closure_evidence"
-	eoDirDrfReceiptStep      = "dir_drf_receipt_form"
-	eoDirDrfBodiesStep       = "dir_drf_assignment_bodies"
-	eoDirDrfKindPlanStep     = "dir_drf_plan_for_decisions"
-	eoDirDrfPreviousStep     = "dir_drf_previous_link"
-	eoDirDrfAssigneeStep     = "dir_drf_assignment_assignee"
-	eoDirDrfAdminViewStep    = "dir_drf_eo_admin_view"
-	eoDirDrfTaskVerifyStep   = "dir_drf_task_verification"
-	eoDirDrfVerifyCloseStep  = "dir_drf_directive_verify_close"
-	eoDirDrfAssignedUserStep = "dir_drf_assignment_assigned_user"
-	eoPreviousLinkKey        = "eo_directive_previous"
+	eoDirDrfStepKey            = "dir_drf_rework"
+	eoDirDrfRetireStepKey      = "dir_drf_retire_drafting"
+	eoDirDrfRollupStepKey      = "dir_drf_status_rollup"
+	eoDirDrfFixesStepKey       = "dir_drf_cff_fixes"
+	eoDirDrfRegisterStep       = "dir_drf_register"
+	eoDirDrfClosureStep        = "dir_drf_closure_fields"
+	eoDirDrfReasonsStep        = "dir_drf_reasons"
+	eoDirDrfNonCoopStep        = "dir_drf_non_cooperation"
+	eoDirDrfMeetingStep        = "dir_drf_noncoop_meeting"
+	eoDirDrfRaiseHEStep        = "dir_drf_noncoop_raise_he"
+	eoDirDrfEvidenceStep       = "dir_drf_closure_evidence"
+	eoDirDrfReceiptStep        = "dir_drf_receipt_form"
+	eoDirDrfBodiesStep         = "dir_drf_assignment_bodies"
+	eoDirDrfKindPlanStep       = "dir_drf_plan_for_decisions"
+	eoDirDrfPreviousStep       = "dir_drf_previous_link"
+	eoDirDrfAssigneeStep       = "dir_drf_assignment_assignee"
+	eoDirDrfAdminViewStep      = "dir_drf_eo_admin_view"
+	eoDirDrfTaskVerifyStep     = "dir_drf_task_verification"
+	eoDirDrfVerifyCloseStep    = "dir_drf_directive_verify_close"
+	eoDirDrfAssignedUserStep   = "dir_drf_assignment_assigned_user"
+	eoDirDrfLateEverywhereStep = "dir_drf_late_reason_every_type"
+	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
 type eoDirDrfStep struct {
@@ -65,6 +66,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfTaskVerifyStep, eoDDTaskVerification, "task owners mark a task completed; the Executive Office verifies and closes it or rejects and reopens it"},
 	{eoDirDrfVerifyCloseStep, eoDDDirectiveVerifyClose, "the Executive Office verifies and closes a decision or directive once every requirement is met"},
 	{eoDirDrfAssignedUserStep, eoDDAssignmentAssignedUser, "an assignment names its assigned user; the assigned user and the point of contact must belong to the assigned body"},
+	{eoDirDrfLateEverywhereStep, eoDDLateReasonEveryType, "every late record needs a delay reason and a corrective action before it is edited or moved"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1643,6 +1645,52 @@ func eoDDAssignmentAssignedUser(tx *gorm.DB) error {
 	}
 	_, _, err = eoAddCapability(tx, eoAssignmentTypeKey, "body_members", eoDDAssignmentMembers)
 	return err
+}
+
+const eoDDLateEverywhere = `{"reason_key":"delay_reason","action_key":"corrective_action","all_transitions":true}`
+
+func eoDDLateReasonEveryType(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	var types []models.EORecordType
+	if err := tx.Where("is_abstract = ? AND key NOT IN ?", false, eoDDRetiredDraftingTypes).Order("key").Find(&types).Error; err != nil {
+		return fmt.Errorf("read record types: %w", err)
+	}
+	for _, ty := range types {
+		var n int64
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", ty.ID, "corrective_action").
+			Count(&n).Error; err != nil {
+			return fmt.Errorf("check %s.%s: %w", ty.Key, "corrective_action", err)
+		}
+		if n == 0 {
+			if err := eoDDApplyFields(tx, ty.ID, []eoDDField{eoDDCorrectiveActionField}, nil, baseFields); err != nil {
+				return fmt.Errorf("record type %q: %w", ty.Key, err)
+			}
+			if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", ty.ID, "corrective_action").
+				Update("sort_order", 291).Error; err != nil {
+				return fmt.Errorf("place corrective_action on %q: %w", ty.Key, err)
+			}
+		}
+		_, added, err := eoAddCapability(tx, ty.Key, "late_reason", eoDDLateEverywhere)
+		if err != nil {
+			return err
+		}
+		if added {
+			continue
+		}
+		for _, l := range eoDDLateReasons {
+			if l.typeKey != ty.Key {
+				continue
+			}
+			merged := strings.TrimSuffix(strings.TrimSpace(l.config), "}") + `,"all_transitions":true}`
+			if err := eoDDReplaceCapabilityConfig(tx, ty.Key, "late_reason", merged); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func eoDDReceiptForm(tx *gorm.DB) error {

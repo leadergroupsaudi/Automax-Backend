@@ -89,10 +89,11 @@ info:
       default to 0.
     - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on
       creation, `actioned_by` / `actioned_on` by `take_action`, `resolved_on` by `close`.
-    - Late items (`late: true`: past `due_date` and not closed): on a Decision/Directive or an Assignment,
-      an edit is refused (`400`) until both `delay_reason` and `corrective_action` are filled. The same
-      check runs on the directive's `request_closure` and `rework` and the assignment's `confirm_receipt`,
-      `activate` and `complete`; while the record is late, `GET /eo-records/{id}/transitions` lists both as
+    - Late items (`late: true`: past `due_date` and not closed): on every record type (decision/directive,
+      assignment, task, plan and the others), an edit is refused (`400`) until both `delay_reason` and
+      `corrective_action` are filled, and so is every step a person runs (`POST /eo-records/{id}/transition`);
+      steps the engine runs itself are not affected. The directive's `request_closure` and `rework` and the
+      assignment's `confirm_receipt`, `activate` and `complete` take both values in the step itself; while the record is late, `GET /eo-records/{id}/transitions` lists both as
       optional `field_changes` on those steps, so they can be given in the step itself. When it is not late
       they are left out of the list. System runs (timers) are not checked.
     - Reasoned changes: moving a date (directive `due_date`; assignment `start_date`, `due_date`; task

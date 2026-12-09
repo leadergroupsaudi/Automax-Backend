@@ -68,9 +68,10 @@ func EORecordLate(rec *models.EORecord) bool {
 }
 
 type eoLateReasonConfig struct {
-	ReasonKey   string   `json:"reason_key"`
-	ActionKey   string   `json:"action_key"`
-	Transitions []string `json:"transitions"`
+	ReasonKey      string   `json:"reason_key"`
+	ActionKey      string   `json:"action_key"`
+	Transitions    []string `json:"transitions"`
+	AllTransitions bool     `json:"all_transitions"`
 }
 
 type eoLateReasonCapability struct {
@@ -120,7 +121,7 @@ func (c *eoLateReasonCapability) CheckUpdate(ctx context.Context, rec *models.EO
 
 func (c *eoLateReasonCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
 	conf, err := eoParseLateReason(cfg)
-	if err != nil || t == nil || eoIsSystemRun(ctx) || !eoHas(conf.Transitions, t.Code) {
+	if err != nil || t == nil || eoIsSystemRun(ctx) || (!conf.AllTransitions && !eoHas(conf.Transitions, t.Code)) {
 		return err
 	}
 	return eoValidationError(eoLateReasonErrors(ctx, conf, rec, eoFlattenStored(rec)))
