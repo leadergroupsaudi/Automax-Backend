@@ -16,7 +16,6 @@ const (
 	eoEscTestDataKey   = "eo_escalation_test_data"
 	eoEscTestActor     = "eo.officer@test.local"
 	eoEscTestOwner     = "a.manager@test.local"
-	eoEscTestBody      = "Test Dept A"
 	eoEscTestDirective = "eo_directive"
 )
 
@@ -46,6 +45,7 @@ func eoSeedEscalationTestDataErr(ctx context.Context, db *gorm.DB, records servi
 		return fmt.Errorf("read seed steps: %w", err)
 	}
 	if done > 0 {
+		log.Printf("EO escalation test data: already created; delete eo_seed_steps row %q to create it again", eoEscTestDataKey)
 		return nil
 	}
 
@@ -57,10 +57,19 @@ func eoSeedEscalationTestDataErr(ctx context.Context, db *gorm.DB, records servi
 		return fmt.Errorf("find %s: %w", eoEscTestOwner, err)
 	}
 	var body models.Department
-	if err := db.WithContext(ctx).Where("name = ? AND is_active", eoEscTestBody).Limit(1).Find(&body).Error; err != nil {
-		return fmt.Errorf("find %s: %w", eoEscTestBody, err)
+	if owner.ID != uuid.Nil {
+		if err := db.WithContext(ctx).Where("manager_id = ? AND is_active", owner.ID).Order("name").Limit(1).Find(&body).Error; err != nil {
+			return fmt.Errorf("find the department %s manages: %w", eoEscTestOwner, err)
+		}
+		if body.ID == uuid.Nil && owner.DepartmentID != nil {
+			if err := db.WithContext(ctx).Where("id = ? AND is_active", *owner.DepartmentID).Limit(1).Find(&body).Error; err != nil {
+				return fmt.Errorf("find the department of %s: %w", eoEscTestOwner, err)
+			}
+		}
 	}
 	if actor.ID == uuid.Nil || owner.ID == uuid.Nil || body.ID == uuid.Nil {
+		log.Printf("EO escalation test data: skipped, needs active user %s (found: %t), active user %s (found: %t) and an active department that %s manages or belongs to (found: %t)",
+			eoEscTestActor, actor.ID != uuid.Nil, eoEscTestOwner, owner.ID != uuid.Nil, eoEscTestOwner, body.ID != uuid.Nil)
 		return nil
 	}
 	var rt models.EORecordType
@@ -68,6 +77,7 @@ func eoSeedEscalationTestDataErr(ctx context.Context, db *gorm.DB, records servi
 		return fmt.Errorf("find record type %s: %w", eoEscTestDirective, err)
 	}
 	if rt.ID == uuid.Nil {
+		log.Printf("EO escalation test data: skipped, no record type %s", eoEscTestDirective)
 		return nil
 	}
 
@@ -94,7 +104,7 @@ func eoSeedEscalationTestDataErr(ctx context.Context, db *gorm.DB, records servi
 		if err != nil {
 			return fmt.Errorf("create %q: %w", r.title, err)
 		}
-		log.Printf("EO escalation test data: %s %s, due %s", rec.Reference, r.title, due.Format("2006-01-02"))
+		log.Printf("EO escalation test data: %s %s, due %s, owned by %s", rec.Reference, r.title, due.Format("2006-01-02"), body.Name)
 	}
 	if err := db.WithContext(ctx).Create(&models.EOSeedStep{Key: eoEscTestDataKey}).Error; err != nil {
 		return fmt.Errorf("record seed step: %w", err)
