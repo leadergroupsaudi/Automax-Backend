@@ -25,6 +25,7 @@ const (
 	eoDirDrfRaiseHEStep   = "dir_drf_noncoop_raise_he"
 	eoDirDrfEvidenceStep  = "dir_drf_closure_evidence"
 	eoDirDrfReceiptStep   = "dir_drf_receipt_form"
+	eoDirDrfBodiesStep    = "dir_drf_assignment_bodies"
 )
 
 type eoDirDrfStep struct {
@@ -48,6 +49,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfRaiseHEStep, eoDDNonCoopRaiseHE, "only the Executive Office raises an unresolved dispute to H.E. and records his direction on his behalf"},
 	{eoDirDrfEvidenceStep, eoDDClosureEvidence, "a decision cannot close without its completion evidence"},
 	{eoDirDrfReceiptStep, eoDDReceiptForm, "receipt asks for the point of contact and optional notes; the receipt date is set to today"},
+	{eoDirDrfBodiesStep, eoDDAssignmentBodies, "supporting user defaults to the department head and can be changed; assignment due dates stay within the parent's; a record leaves Draft only with its owning-body assignment"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1375,6 +1377,42 @@ func eoDDClosureEvidence(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d %q fields", eoDirectiveTypeKey, res.RowsAffected, eoDDCompletionEvidenceKey)
 	}
 	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDCompletionEvidenceKey)
+}
+
+const (
+	eoDDAssignmentManagerDefault = `{"pairs":[{"body_key":"assigned_body","manager_key":"supporting_user","default_only":true}]}`
+	eoDDAssignmentBodiesDue      = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","decision_type_key":"` + eoDirectiveTypeKey + `",` +
+		`"body_key":"assigned_body","role_key":"role","primary_value":"primary","owner_key":"owning_body_id","due_key":"due_date"}`
+	eoDDDirectivePrimaryGate = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","link_type_key":"` + eoAssignmentLinkKey + `",` +
+		`"body_key":"owning_body_id","assigned_body_key":"assigned_body","role_key":"role","primary_value":"primary","start_key":"start_date",` +
+		`"required_for":["activate","send_for_plan"]}`
+)
+
+func eoDDAssignmentBodies(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "body_manager", eoDDAssignmentManagerDefault); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "assignment_bodies", eoDDAssignmentBodiesDue); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "primary_assignment", eoDDDirectivePrimaryGate); err != nil {
+		return err
+	}
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", asg.ID, "supporting_user").
+		Updates(map[string]any{"provenance": models.EOProvenanceUser,
+			"help_text":    "Defaults to the head of the assigned department. The Executive Office can change it.",
+			"help_text_ar": "يساوي رئيس الجهة المكلفة افتراضياً، ويمكن للمكتب التنفيذي تغييره."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q editable: %w", "supporting_user", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoAssignmentTypeKey, res.RowsAffected, "supporting_user")
+	}
+	return nil
 }
 
 func eoDDReceiptForm(tx *gorm.DB) error {

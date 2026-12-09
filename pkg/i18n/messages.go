@@ -1322,6 +1322,8 @@ var messages = map[string][2]string{
 	"eo_noncoop_meeting_by_step":       {"The meeting details are recorded only through the Executive Office's meeting steps.", "تُسجل تفاصيل الاجتماع فقط من خلال خطوات الاجتماع لدى المكتب التنفيذي."},
 	"eo_noncoop_owner_cannot_raise":    {"Only the Executive Office can raise the dispute to H.E. The task owner cannot raise it directly.", "يرفع المكتب التنفيذي فقط الخلاف إلى سعادة الأمين العام. لا يمكن لمالك المهمة رفعه مباشرة."},
 	"eo_record_archived":               {"%s is closed and archived. It and the records under it can no longer be changed.", "%s مغلق ومؤرشف. لا يمكن تعديله أو تعديل السجلات التابعة له."},
+	"eo_assignment_due_after_parent":   {"The due date must not be later than the due date of %s (%s).", "يجب ألا يتجاوز تاريخ الاستحقاق تاريخ استحقاق %s (%s)."},
+	"eo_primary_assignment_missing":    {"%s has no assignment for its owning department yet. Add the owning department's assignment first.", "لا يوجد تكليف للجهة المالكة على %s بعد. أضف تكليف الجهة المالكة أولاً."},
 	"eo_noncoop_statement_missing":     {"State that the owner is not receiving the support needed.", "اذكر أن مالك المهمة لا يتلقى الدعم اللازم."},
 	"eo_noncoop_opinion_missing":       {"Give the Executive Office's opinion.", "اذكر رأي المكتب التنفيذي."},
 	"eo_noncoop_direction_missing":     {"Record H.E.'s direction.", "سجّل توجيه سعادة الأمين العام."},

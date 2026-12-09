@@ -86,8 +86,9 @@ func eoIsNewChild(ctx context.Context, read EOCapabilityReader, rec *models.EORe
 
 type eoBodyManagerConfig struct {
 	Pairs []struct {
-		BodyKey    string `json:"body_key"`
-		ManagerKey string `json:"manager_key"`
+		BodyKey     string `json:"body_key"`
+		ManagerKey  string `json:"manager_key"`
+		DefaultOnly bool   `json:"default_only"`
 	} `json:"pairs"`
 }
 
@@ -146,6 +147,9 @@ func (c *eoBodyManagerCapability) Derive(ctx context.Context, read EOCapabilityR
 	values := eoFlattenStored(rec)
 	out := map[string]any{}
 	for _, p := range conf.Pairs {
+		if p.DefaultOnly && eoIDString(values[p.ManagerKey]) != "" {
+			continue
+		}
 		id, err := uuid.Parse(eoIDString(values[p.BodyKey]))
 		if err != nil {
 			out[p.ManagerKey] = nil
@@ -171,6 +175,7 @@ type eoAssignmentBodiesConfig struct {
 	RoleKey           string `json:"role_key"`
 	PrimaryValue      string `json:"primary_value"`
 	OwnerKey          string `json:"owner_key"`
+	DueKey            string `json:"due_key"`
 }
 
 func eoParseAssignmentBodies(cfg datatypes.JSON) (eoAssignmentBodiesConfig, error) {
@@ -242,6 +247,13 @@ func (c *eoAssignmentBodiesCapability) Validate(ctx context.Context, read EOCapa
 		}
 		if role != conf.PrimaryValue && body == owner {
 			errs[conf.RoleKey] = i18n.Tf(ctx, "eo_assignment_owner_primary", parent.Reference)
+		}
+	}
+	if conf.DueKey != "" {
+		due := eoParseDay(values[conf.DueKey])
+		parentDue := eoParseDay(eoFlattenStored(parent)[conf.DueKey])
+		if due != nil && parentDue != nil && due.After(*parentDue) {
+			errs[conf.DueKey] = i18n.Tf(ctx, "eo_assignment_due_after_parent", parent.Reference, eoDay(parentDue))
 		}
 	}
 	if body != "" {
