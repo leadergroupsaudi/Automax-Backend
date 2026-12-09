@@ -1315,6 +1315,7 @@ var messages = map[string][2]string{
 	"eo_noncoop_request_missing":       {"Choose the support request that was not answered.", "اختر طلب الدعم الذي لم تتم الاستجابة له."},
 	"eo_noncoop_request_not_this_task": {"Choose a support request raised on this task.", "اختر طلب دعم مرفوعاً على هذه المهمة."},
 	"eo_noncoop_request_not_approved":  {"Support request %s has not been approved and sent to the assistant, so non-cooperation cannot be reported on it.", "لم يتم اعتماد طلب الدعم %s وإرساله إلى المساعد، لذلك لا يمكن الإبلاغ عن عدم التعاون بشأنه."},
+	"eo_user_not_in_body":              {"Choose someone from the assigned body or one of its units.", "اختر شخصاً من الجهة المكلفة أو إحدى وحداتها."},
 	"eo_noncoop_set_by_report":         {"This is filled in only by reporting non-cooperation on the task.", "يُملأ هذا الحقل فقط عند الإبلاغ عن عدم التعاون في المهمة."},
 	"eo_noncoop_step_not_open":         {"This step is not open for the task's non-cooperation report right now.", "هذه الخطوة غير متاحة حالياً لبلاغ عدم التعاون في هذه المهمة."},
 	"eo_noncoop_party_owner":           {"the task owner", "مالك المهمة"},
