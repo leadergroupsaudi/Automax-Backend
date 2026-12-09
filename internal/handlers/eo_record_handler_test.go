@@ -222,6 +222,10 @@ func (f *eoFakeTypeRepo) GetByID(_ context.Context, _ uuid.UUID) (*models.EOReco
 	return f.byID, nil
 }
 
+func (f *eoFakeTypeRepo) Ancestors(_ context.Context, _ *models.EORecordType) ([]models.EORecordType, error) {
+	return nil, nil
+}
+
 func (f *eoFakeTypeRepo) GetByKey(_ context.Context, _ string) (*models.EORecordType, error) {
 	return nil, nil
 }

@@ -503,11 +503,12 @@ func (e *eoActionExecutor) executeNotification(ctx context.Context, action *mode
 		return nil
 	}
 	vars := eoActionVars(rec, transition, by)
-	_, err := e.notifier.SendNotification(ctx, "notification", nil, "en", to, nil, nil,
+	res, err := e.notifier.SendNotification(ctx, "notification", nil, "en", to, nil, nil,
 		eoRender(cfg.Title, vars, nil), eoRender(cfg.Message, vars, nil), nil, nil, eoSentBy(by), nil)
 	if err != nil {
 		return fmt.Errorf("notification send failed: %w", err)
 	}
+	eoLinkNotice(ctx, e.notifier, res, e.typeKeyOf(ctx, rec), rec)
 	return nil
 }
 

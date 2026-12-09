@@ -595,37 +595,47 @@ func (f *eoDocumentaFolders) leadResolve(ctx context.Context, t *models.EORecord
 // record type at a time. It holds no lock: the calls are HTTP.
 func (f *eoDocumentaFolders) resolveAnchor(ctx context.Context, t *models.EORecordType) (string, error) {
 	name := eoAnchorFolderName(t)
-	// The parent listing, with its error RETURNED. This is the one call
-	// EnsureFolder ignores the failure of.
+	id, err := f.findOrCreateAnchor(ctx, []string{name})
+	if err == nil || !eoDocumentaConflict(err) {
+		return id, err
+	}
+	log.Printf("[EO] the %q folder exists in documenta but is not visible to this user (%v); using the system account", name, err)
+	return f.findOrCreateAnchor(storage.ContextWithOnBehalf(ctx, ""), []string{name, name + " (EO)"})
+}
+
+func (f *eoDocumentaFolders) findOrCreateAnchor(ctx context.Context, names []string) (string, error) {
 	listing, err := f.client.ListFiles(ctx, f.workspaceName, "")
 	if err != nil {
-		return "", fmt.Errorf("list the workspace root for the %q folder: %w", name, err)
+		return "", fmt.Errorf("list the workspace root for the %q folder: %w", names[0], err)
 	}
-	anchorID := ""
 	if listing != nil {
-		// The listing pages nothing and carries no total, so its length is
-		// the only overflow signal there is: an anchor that scrolls off the
-		// one page Documenta returns would be silently re-created. Logged at
-		// resolve time — once per type per process — so an operator can see
-		// the root growing before that happens.
-		log.Printf("[EO] documenta workspace root holds %d entries (resolving the %q folder)", len(listing.Files), name)
-		for _, file := range listing.Files {
-			if file.Type == "folder" && file.Name == name {
-				anchorID = file.UUID
-				break
+		log.Printf("[EO] documenta workspace root holds %d entries (resolving the %q folder)", len(listing.Files), names[0])
+		for _, name := range names {
+			for _, file := range listing.Files {
+				if file.Type == "folder" && file.Name == name {
+					return file.UUID, nil
+				}
 			}
 		}
 	}
-	if anchorID == "" {
-		anchorID, err = f.client.CreateFolder(ctx, f.workspaceName, "", name)
+	for i, name := range names {
+		anchorID, err := f.client.CreateFolder(ctx, f.workspaceName, "", name)
 		if err != nil {
+			if eoDocumentaConflict(err) && i < len(names)-1 {
+				continue
+			}
 			return "", fmt.Errorf("create the %q folder: %w", name, err)
 		}
 		if strings.TrimSpace(anchorID) == "" {
 			return "", fmt.Errorf("documenta returned an empty folder id for %q", name)
 		}
+		return anchorID, nil
 	}
-	return anchorID, nil
+	return "", fmt.Errorf("no name left for the %q folder", names[0])
+}
+
+func eoDocumentaConflict(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "request failed (409)")
 }
 
 // EOCheckDocumentaBaseURL refuses an EO_DOCUMENTA_BASE_URL that cannot address
@@ -983,6 +993,7 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	if err := eoCapabilitiesDerive(ctx, preTxCapRead, caps, rec); err != nil {
 		return nil, fmt.Errorf("create eo record: %w", err)
 	}
+	eoSyncAssignee(t.Key, nil, rec)
 
 	// 6. the record's Documenta folder, BEFORE the transaction is opened and
 	// never inside it. The call is HTTP to another system behind a 30-second
@@ -1324,6 +1335,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if err := eoCapabilitiesDerive(ctx, capRead, caps, fresh); err != nil {
 			return err
 		}
+		eoSyncAssignee(t.Key, before, fresh)
 
 		// A field edit is not a transition, so the history row carries no
 		// transition and no state change — but it is still a change to a

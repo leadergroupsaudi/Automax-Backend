@@ -28,6 +28,8 @@ const (
 	eoDirDrfBodiesStep    = "dir_drf_assignment_bodies"
 	eoDirDrfKindPlanStep  = "dir_drf_plan_for_decisions"
 	eoDirDrfPreviousStep  = "dir_drf_previous_link"
+	eoDirDrfAssigneeStep  = "dir_drf_assignment_assignee"
+	eoDirDrfAdminViewStep = "dir_drf_eo_admin_view"
 	eoPreviousLinkKey     = "eo_directive_previous"
 )
 
@@ -55,6 +57,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfBodiesStep, eoDDAssignmentBodies, "supporting user defaults to the department head and can be changed; assignment due dates stay within the parent's; a record leaves Draft only with its owning-body assignment"},
 	{eoDirDrfKindPlanStep, eoDDPlanForDecisions, "the Plan field applies to decisions only; a directive never takes the plan route"},
 	{eoDirDrfPreviousStep, eoDDPreviousLink, "a selected previous decision or directive is saved as a link between the two records"},
+	{eoDirDrfAssigneeStep, eoDDAssignmentAssignee, "an assignment's assigned user is its point of contact, or the supporting user before receipt"},
+	{eoDirDrfAdminViewStep, eoDDAdminView, "the EO Administrator can view every EO record, of every department and classification"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1470,6 +1474,46 @@ func eoDDPreviousLink(tx *gorm.DB) error {
 			"help_text":    "Optional. The earlier decision or directive this one follows. Fixed once saved.",
 			"help_text_ar": "اختياري. القرار أو التوجيه السابق الذي يتبعه هذا السجل. لا يمكن تغييره بعد الحفظ."}).Error; err != nil {
 		return fmt.Errorf("link %q: %w", "previous_record", err)
+	}
+	return nil
+}
+
+func eoDDAssignmentAssignee(tx *gorm.DB) error {
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	pattern := "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+	if err := tx.Exec(`UPDATE eo_records SET assigned_user_id = CASE
+			WHEN "values"->>'assignment_owner' ~ ? THEN ("values"->>'assignment_owner')::uuid
+			ELSE ("values"->>'supporting_user')::uuid END
+		WHERE record_type_id = ? AND assigned_user_id IS NULL
+			AND ("values"->>'assignment_owner' ~ ? OR "values"->>'supporting_user' ~ ?)`,
+		pattern, asg.ID, pattern, pattern).Error; err != nil {
+		return fmt.Errorf("fill the assigned user of %q records: %w", eoAssignmentTypeKey, err)
+	}
+	return nil
+}
+
+func eoDDAdminView(tx *gorm.DB) error {
+	var role models.Role
+	if err := tx.Where("code = ?", eoAdminRoleCode).Limit(1).Find(&role).Error; err != nil {
+		return fmt.Errorf("read role %q: %w", eoAdminRoleCode, err)
+	}
+	if role.ID == uuid.Nil {
+		log.Printf("EO DIR/DRF seed: role %q not found; its view grants were skipped", eoAdminRoleCode)
+		return nil
+	}
+	var perms []models.Permission
+	if err := tx.Where("code LIKE ? OR code IN ?", "eo:%:view",
+		[]string{"eo:records:view_all_bodies", "eo:records:view_all_classifications"}).Find(&perms).Error; err != nil {
+		return fmt.Errorf("read view permissions for %q: %w", eoAdminRoleCode, err)
+	}
+	if len(perms) == 0 {
+		return nil
+	}
+	if err := tx.Model(&role).Association("Permissions").Append(perms); err != nil {
+		return fmt.Errorf("grant view permissions to %q: %w", eoAdminRoleCode, err)
 	}
 	return nil
 }

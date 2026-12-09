@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"sort"
@@ -1057,7 +1058,52 @@ func (h *EORecordHandler) History(c *fiber.Ctx) error {
 		// An empty ARRAY, never null: the history tab maps over it.
 		rows = []models.EORecordHistoryEntry{}
 	}
+	h.eoHistoryChanges(c.UserContext(), rec.RecordTypeID, rows)
 	return utils.PaginatedSuccessResponse(c, rows, page, limit, total)
+}
+
+var eoHistorySkippedKinds = map[string]bool{
+	models.EOKindAutoNumber:      true,
+	models.EOKindWorkflowState:   true,
+	models.EOKindUserDate:        true,
+	models.EOKindMultiUserStatus: true,
+	models.EOKindMultiUserAck:    true,
+}
+
+func (h *EORecordHandler) eoHistoryChanges(ctx context.Context, typeID uuid.UUID, rows []models.EORecordHistoryEntry) {
+	if h.types == nil || len(rows) == 0 {
+		return
+	}
+	t, err := h.types.GetByID(ctx, typeID)
+	if err != nil || t == nil {
+		return
+	}
+	fields, err := services.EOEffectiveFieldsOf(ctx, h.types, t)
+	if err != nil {
+		log.Printf("[EO] reading the fields of %s for its history: %v", t.Key, err)
+		return
+	}
+	for i := range rows {
+		var before, after map[string]any
+		_ = json.Unmarshal(rows[i].OldValues, &before)
+		_ = json.Unmarshal(rows[i].NewValues, &after)
+		if len(before) == 0 && len(after) == 0 {
+			continue
+		}
+		for _, f := range fields {
+			if eoHistorySkippedKinds[f.Kind] || f.Key == "change_reason" {
+				continue
+			}
+			oldV, inOld := before[f.Key]
+			newV, inNew := after[f.Key]
+			if !inOld && !inNew {
+				continue
+			}
+			rows[i].Changes = append(rows[i].Changes, models.EOHistoryChange{
+				Key: f.Key, Label: f.Label, LabelAr: f.LabelAr, Kind: f.Kind, Old: oldV, New: newV,
+			})
+		}
+	}
 }
 
 // eoLinkRequest asks for one typed link from the record in the path to another

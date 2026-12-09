@@ -494,6 +494,7 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		if err := eoCapabilitiesDerive(ctx, capRead, caps, fresh); err != nil {
 			return err
 		}
+		eoSyncAssignee(recType.Key, before, fresh)
 
 		// 9. the record and its journal entry are one write.
 		if err := r.Update(ctx, fresh); err != nil {

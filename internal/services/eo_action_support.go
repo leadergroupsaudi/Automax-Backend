@@ -32,6 +32,34 @@ type eoArabicNotifier interface {
 	SetArContentOnLogs(ctx context.Context, ids []uuid.UUID, subjectAr, bodyAr string) error
 }
 
+type eoNoticeLinker interface {
+	SetMetaOnLogs(ctx context.Context, ids []uuid.UUID, meta *models.NotificationMeta) error
+}
+
+func eoLinkNotice(ctx context.Context, sender any, res *SendNotificationResult, typeKey string, rec *models.EORecord) {
+	if rec == nil || typeKey == "" || res == nil || len(res.InboxLogIDs) == 0 {
+		return
+	}
+	l, ok := sender.(eoNoticeLinker)
+	if !ok {
+		return
+	}
+	if err := l.SetMetaOnLogs(ctx, res.InboxLogIDs, &models.NotificationMeta{ID: rec.ID.String(), Type: "eo:" + typeKey}); err != nil {
+		log.Printf("eo: record %s: notice link not stored: %v", rec.Reference, err)
+	}
+}
+
+func (e *eoActionExecutor) typeKeyOf(ctx context.Context, rec *models.EORecord) string {
+	if rec == nil || e.types == nil {
+		return ""
+	}
+	t, err := e.types.GetByID(ctx, rec.RecordTypeID)
+	if err != nil || t == nil {
+		return ""
+	}
+	return t.Key
+}
+
 func (e *eoActionExecutor) executeSupportRequest(ctx context.Context, action *models.TransitionAction, rec *models.EORecord, by *models.User) error {
 	var cfg eoSupportActionConfig
 	if err := json.Unmarshal([]byte(action.Config), &cfg); err != nil {
@@ -80,7 +108,7 @@ func (e *eoActionExecutor) executeSupportRequest(ctx context.Context, action *mo
 			return err
 		}
 		note = fmt.Sprintf("Support request %s approved. %s added as Assistant. Needed: %s. Needed by: %s.", rec.Reference, assistantName, needed, neededBy)
-		e.notifyUser(ctx, assistantID, by,
+		e.notifyUser(ctx, assistantID, by, task,
 			fmt.Sprintf("You have been added as Assistant on %s", task.Reference),
 			fmt.Sprintf("You have been asked to support task %s - %s.\nWhat is needed: %s\nNeeded by: %s", task.Reference, eoSubjectEn(task), needed, neededBy),
 			fmt.Sprintf("تمت إضافتك كمساعد في %s", task.Reference),
@@ -88,7 +116,7 @@ func (e *eoActionExecutor) executeSupportRequest(ctx context.Context, action *mo
 	case eoSupportEventRejected:
 		note = fmt.Sprintf("Support request %s rejected. Reason: %s", rec.Reference, comment)
 		requester := rec.CreatedByID
-		e.notifyUser(ctx, &requester, by,
+		e.notifyUser(ctx, &requester, by, rec,
 			fmt.Sprintf("Your support request %s was rejected", rec.Reference),
 			fmt.Sprintf("Your request for support from %s on task %s was rejected.\nReason: %s", assistantName, task.Reference, comment),
 			fmt.Sprintf("تم رفض طلب الدعم %s", rec.Reference),
@@ -164,7 +192,7 @@ func (e *eoActionExecutor) userName(ctx context.Context, id *uuid.UUID) string {
 	return name
 }
 
-func (e *eoActionExecutor) notifyUser(ctx context.Context, userID *uuid.UUID, by *models.User, subjectEn, bodyEn, subjectAr, bodyAr string) {
+func (e *eoActionExecutor) notifyUser(ctx context.Context, userID *uuid.UUID, by *models.User, about *models.EORecord, subjectEn, bodyEn, subjectAr, bodyAr string) {
 	if userID == nil || e.notifier == nil {
 		return
 	}
@@ -183,6 +211,7 @@ func (e *eoActionExecutor) notifyUser(ctx context.Context, userID *uuid.UUID, by
 			log.Printf("eo: support request notice Arabic text not stored: %v", err)
 		}
 	}
+	eoLinkNotice(ctx, e.notifier, res, e.typeKeyOf(ctx, about), about)
 }
 
 func eoSubjectEn(r *models.EORecord) string {
