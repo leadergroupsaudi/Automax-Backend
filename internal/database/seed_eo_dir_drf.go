@@ -25,6 +25,10 @@ const (
 	eoDirDrfRaiseHEStep   = "dir_drf_noncoop_raise_he"
 	eoDirDrfEvidenceStep  = "dir_drf_closure_evidence"
 	eoDirDrfReceiptStep   = "dir_drf_receipt_form"
+	eoDirDrfBodiesStep    = "dir_drf_assignment_bodies"
+	eoDirDrfKindPlanStep  = "dir_drf_plan_for_decisions"
+	eoDirDrfPreviousStep  = "dir_drf_previous_link"
+	eoPreviousLinkKey     = "eo_directive_previous"
 )
 
 type eoDirDrfStep struct {
@@ -48,6 +52,9 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfRaiseHEStep, eoDDNonCoopRaiseHE, "only the Executive Office raises an unresolved dispute to H.E. and records his direction on his behalf"},
 	{eoDirDrfEvidenceStep, eoDDClosureEvidence, "a decision cannot close without its completion evidence"},
 	{eoDirDrfReceiptStep, eoDDReceiptForm, "receipt asks for the point of contact and optional notes; the receipt date is set to today"},
+	{eoDirDrfBodiesStep, eoDDAssignmentBodies, "supporting user defaults to the department head and can be changed; assignment due dates stay within the parent's; a record leaves Draft only with its owning-body assignment"},
+	{eoDirDrfKindPlanStep, eoDDPlanForDecisions, "the Plan field applies to decisions only; a directive never takes the plan route"},
+	{eoDirDrfPreviousStep, eoDDPreviousLink, "a selected previous decision or directive is saved as a link between the two records"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1375,6 +1382,96 @@ func eoDDClosureEvidence(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d %q fields", eoDirectiveTypeKey, res.RowsAffected, eoDDCompletionEvidenceKey)
 	}
 	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDCompletionEvidenceKey)
+}
+
+const (
+	eoDDAssignmentManagerDefault = `{"pairs":[{"body_key":"assigned_body","manager_key":"supporting_user","default_only":true}]}`
+	eoDDAssignmentBodiesDue      = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","decision_type_key":"` + eoDirectiveTypeKey + `",` +
+		`"body_key":"assigned_body","role_key":"role","primary_value":"primary","owner_key":"owning_body_id","due_key":"due_date"}`
+	eoDDDirectivePrimaryGate = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","link_type_key":"` + eoAssignmentLinkKey + `",` +
+		`"body_key":"owning_body_id","assigned_body_key":"assigned_body","role_key":"role","primary_value":"primary","start_key":"start_date",` +
+		`"required_for":["activate","send_for_plan"]}`
+)
+
+func eoDDAssignmentBodies(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "body_manager", eoDDAssignmentManagerDefault); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "assignment_bodies", eoDDAssignmentBodiesDue); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "primary_assignment", eoDDDirectivePrimaryGate); err != nil {
+		return err
+	}
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", asg.ID, "supporting_user").
+		Updates(map[string]any{"provenance": models.EOProvenanceUser,
+			"help_text":    "Defaults to the head of the assigned department. The Executive Office can change it.",
+			"help_text_ar": "يساوي رئيس الجهة المكلفة افتراضياً، ويمكن للمكتب التنفيذي تغييره."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q editable: %w", "supporting_user", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoAssignmentTypeKey, res.RowsAffected, "supporting_user")
+	}
+	return nil
+}
+
+const eoDDPlanRouteByKind = `{"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+	`"approved_states":["approved"],"plan_required_key":"plan_required","plan_required_values":["plan"],` +
+	`"plan_transitions":["send_for_plan"],"direct_transitions":["activate"],` +
+	`"approve_transitions":["approve_plan","start_execution"],"kind_key":"record_kind","plan_kinds":["decision"]}`
+
+func eoDDPlanForDecisions(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "plan_route", eoDDPlanRouteByKind); err != nil {
+		return err
+	}
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "plan_required").
+		Updates(map[string]any{"help_text": "Decisions only. Decides whether the planning stages apply.",
+			"help_text_ar": "للقرارات فقط. يحدد ما إذا كانت مراحل التخطيط تنطبق."}).Error; err != nil {
+		return fmt.Errorf("describe %q: %w", "plan_required", err)
+	}
+	return nil
+}
+
+func eoDDPreviousLink(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	var n int64
+	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoPreviousLinkKey).Count(&n).Error; err != nil {
+		return fmt.Errorf("check link type %q: %w", eoPreviousLinkKey, err)
+	}
+	if n == 0 {
+		lt, err := eoLinkTypeRow(eoLinkTypeSpec{
+			key: eoPreviousLinkKey, label: "Previous decision or directive",
+			childTypeKey: eoDirectiveTypeKey, parentTypeKeys: []string{eoDirectiveTypeKey},
+			cardinality: models.EOCardinalityOne,
+		}, map[string]uuid.UUID{eoDirectiveTypeKey: dir.ID})
+		if err != nil {
+			return err
+		}
+		lt.LabelAr = "القرار أو التوجيه السابق"
+		if err := tx.Create(&lt).Error; err != nil {
+			return fmt.Errorf("create link type %q: %w", eoPreviousLinkKey, err)
+		}
+	}
+	config := `{"target_type_key":"` + eoDirectiveTypeKey + `","link_type_key":"` + eoPreviousLinkKey + `"}`
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "previous_record").
+		Updates(map[string]any{"config": datatypes.JSON(config),
+			"help_text":    "Optional. The earlier decision or directive this one follows. Fixed once saved.",
+			"help_text_ar": "اختياري. القرار أو التوجيه السابق الذي يتبعه هذا السجل. لا يمكن تغييره بعد الحفظ."}).Error; err != nil {
+		return fmt.Errorf("link %q: %w", "previous_record", err)
+	}
+	return nil
 }
 
 func eoDDReceiptForm(tx *gorm.DB) error {

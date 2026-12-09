@@ -11,6 +11,7 @@ import (
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/internal/repository"
+	"github.com/automax/backend/pkg/i18n"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -50,13 +51,14 @@ func eoParseCompletion(cfg datatypes.JSON) (eoCompletionConfig, error) {
 }
 
 type eoPrimaryAssignmentConfig struct {
-	AssignmentTypeKey string `json:"assignment_type_key"`
-	LinkTypeKey       string `json:"link_type_key"`
-	BodyKey           string `json:"body_key"`
-	AssignedBodyKey   string `json:"assigned_body_key"`
-	RoleKey           string `json:"role_key"`
-	PrimaryValue      string `json:"primary_value"`
-	StartKey          string `json:"start_key"`
+	AssignmentTypeKey string   `json:"assignment_type_key"`
+	LinkTypeKey       string   `json:"link_type_key"`
+	BodyKey           string   `json:"body_key"`
+	AssignedBodyKey   string   `json:"assigned_body_key"`
+	RoleKey           string   `json:"role_key"`
+	PrimaryValue      string   `json:"primary_value"`
+	StartKey          string   `json:"start_key"`
+	RequiredFor       []string `json:"required_for"`
 }
 
 func eoParsePrimaryAssignment(cfg datatypes.JSON) (eoPrimaryAssignmentConfig, error) {
@@ -122,10 +124,36 @@ func NewEOCompletionRollupCapability() Capability {
 }
 
 func NewEOPrimaryAssignmentCapability() Capability {
-	return &eoConfigOnlyCapability{key: EOPrimaryAssignmentKey, parse: func(cfg datatypes.JSON) error {
+	return &eoPrimaryAssignmentCapability{eoConfigOnlyCapability{key: EOPrimaryAssignmentKey, parse: func(cfg datatypes.JSON) error {
 		_, err := eoParsePrimaryAssignment(cfg)
 		return err
-	}}
+	}}}
+}
+
+type eoPrimaryAssignmentCapability struct {
+	eoConfigOnlyCapability
+}
+
+func (c *eoPrimaryAssignmentCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
+	conf, err := eoParsePrimaryAssignment(cfg)
+	if err != nil {
+		return err
+	}
+	if t == nil || !eoHas(conf.RequiredFor, t.Code) {
+		return nil
+	}
+	kids, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
+	if err != nil {
+		return fmt.Errorf("%s: read assignments: %w", EOPrimaryAssignmentKey, err)
+	}
+	owner := eoIDString(eoFlattenStored(rec)[conf.BodyKey])
+	for i := range kids {
+		v := eoFlattenStored(&kids[i])
+		if strings.TrimSpace(fmt.Sprint(v[conf.RoleKey])) == conf.PrimaryValue && (owner == "" || eoIDString(v[conf.AssignedBodyKey]) == owner) {
+			return nil
+		}
+	}
+	return eoValidationError(map[string]string{eoStatusRollupErrorKey: i18n.Tf(ctx, "eo_primary_assignment_missing", rec.Reference)})
 }
 
 type eoStampOnCreateCapability struct {

@@ -47,10 +47,18 @@ info:
     decision needs one.
 
     **Engine-filled and checked values.**
-    - `org_unit_manager` on the decision and `supporting_user` on an assignment are the manager of
-      `owning_body_id` / `assigned_body`, recomputed on every save; empty when the department has none.
+    - `org_unit_manager` on the decision is the manager of `owning_body_id`, recomputed on every save;
+      empty when the department has none. `supporting_user` on an assignment defaults to the manager of
+      `assigned_body` when it is empty, and may be sent to name someone else.
+    - `plan_required` applies to `record_kind` = `decision` only. For a `directive` it is cleared on every
+      save, so a directive never takes the plan route.
+    - `previous_record` (optional) names an earlier `eo_directive`. When set, the save also writes an
+      `eo_directive_previous` link (this record → the previous one; no closure rule). It cannot be changed or
+      cleared once linked (`400`, `previous_record` error); a missing or unlinkable record is refused the
+      same way. The reference is drawn from the single EO-DIR series for both kinds and is never editable.
     - Assignments: one per department on a decision (`400`, `assigned_body` error); the owning body's
-      assignment must have `role` = `primary` and only it may (`400`, `role` error).
+      assignment must have `role` = `primary` and only it may (`400`, `role` error). An assignment's
+      `due_date` must not be later than the decision's (`400`, `due_date` error).
     - Tasks hang off an assignment, never the decision itself (`400`, `parent_record_id` error). When the
       decision needs a plan, a new task must name `parent_plan`: a plan of the same decision that is the
       active, non-rejected version (`400`, `parent_plan` error). Tasks may be added while the plan is
@@ -59,7 +67,8 @@ info:
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
       an optional `approving_body` (org unit) for an approving entity.
     - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
-      (`start_date` = today).
+      (`start_date` = today). `activate` and `send_for_plan` (leaving Draft) are refused (`400`, `status`
+      error) while the decision has no Primary assignment for its owning body.
     - Completion (rule C): an assignment's `completion_rate` is its tasks' Actual % (`completion_rate`)
       weighted by `time_standard_days`; when no task has a time standard the tasks count equally, and a
       task without one carries no weight otherwise. The decision's `completion_rate` is the average of its
@@ -1397,6 +1406,7 @@ components:
       type: object
       properties:
         id: { type: string, format: uuid }
+        manager_id: { type: string, format: uuid, nullable: true, description: "The department head; prefills supporting_user." }
         name: { type: string }
         name_ar: { type: string }
         code: { type: string }

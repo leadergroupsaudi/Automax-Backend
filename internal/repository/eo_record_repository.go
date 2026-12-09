@@ -1002,6 +1002,7 @@ type EODirectoryBody struct {
 	ParentID  *uuid.UUID `json:"parent_id"`
 	SortOrder int        `json:"sort_order"`
 	IsActive  bool       `json:"is_active"`
+	ManagerID *uuid.UUID `json:"manager_id"`
 }
 
 func (r *eoRecordRepository) DirectoryUsers(ctx context.Context) ([]EODirectoryUser, error) {
@@ -1021,7 +1022,7 @@ func (r *eoRecordRepository) DirectoryBodies(ctx context.Context) ([]EODirectory
 	var rows []EODirectoryBody
 	if err := r.db.WithContext(ctx).
 		Table("departments").
-		Select("id, name, COALESCE(name_ar, '') AS name_ar, COALESCE(code, '') AS code, COALESCE(type, 'internal') AS type, parent_id, COALESCE(sort_order, 0) AS sort_order, COALESCE(is_active, true) AS is_active").
+		Select("id, name, COALESCE(name_ar, '') AS name_ar, COALESCE(code, '') AS code, COALESCE(type, 'internal') AS type, parent_id, COALESCE(sort_order, 0) AS sort_order, COALESCE(is_active, true) AS is_active, manager_id").
 		Where("deleted_at IS NULL").
 		Order("sort_order, name").
 		Scan(&rows).Error; err != nil {

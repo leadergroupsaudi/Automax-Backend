@@ -540,6 +540,7 @@ func main() {
 	} else {
 		eoTimerMonitor.Start(ctx)
 		defer eoTimerMonitor.Stop()
+		eoSeedEscalationTestData(ctx, db, eoRecordService)
 	}
 
 	// Initialize GIS handler
