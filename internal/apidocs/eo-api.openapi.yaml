@@ -92,6 +92,12 @@ info:
       error on that field). Resending the stored value is allowed.
     - A task's `time_standard_days` must be a whole number of days, 1 or more (`400`,
       `time_standard_days` error).
+    - A task's Actual % (`completion_rate`) is a whole number from 0 to 100 (`400`, `completion_rate`
+      error) and can be changed only while its decision is `active` (`400`, `completion_rate` error
+      otherwise). Saving it at 100 with no file in `evidence` (Completion Evidence) is refused (`400`,
+      `evidence` error "Evidence required to complete task"); so is removing the evidence of a task at 100.
+      `planned_percent` is fixed once the plan is submitted. Every edit is in the record history with the
+      field, old and new value, actor and time.
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
       an optional `approving_body` (org unit) for an approving entity. Approving the active plan moves the
       decision `send_to_approve_plan` → `plan_approved` (`approve_plan`) → `active` (`start_execution`),

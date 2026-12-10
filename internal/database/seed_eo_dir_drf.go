@@ -38,6 +38,7 @@ const (
 	eoDirDrfObstacleStartStep  = "dir_drf_obstacle_started_work"
 	eoDirDrfPlanScopeStep      = "dir_drf_plan_scope"
 	eoDirDrfPlanDecisionStep   = "dir_drf_plan_decision"
+	eoDirDrfTaskProgressStep   = "dir_drf_task_progress"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -75,6 +76,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfObstacleStartStep, eoDDObstacleNeedsStartedWork, "an obstacle is raised only on an assignment whose work has started"},
 	{eoDirDrfPlanScopeStep, eoDDPlanScope, "decision plans carry milestones, are prepared only when the decision asks for one, need a task before submission, lock their tasks once submitted and their header once approved"},
 	{eoDirDrfPlanDecisionStep, eoDDPlanDecision, "approving a plan moves the decision on to Active; rejecting one needs a reason of 20 characters or more, keeps it read-only and sends the decision back to Send to Plan Adding"},
+	{eoDirDrfTaskProgressStep, eoDDTaskProgress, "a task's Actual % is a whole number from 0 to 100, typed only while the decision is Active, and 100% needs completion evidence"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2481,4 +2483,27 @@ func eoDDPlanDecision(tx *gorm.DB) error {
 		return err
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "plan_tasks", eoDDPlanTasksDecision)
+}
+
+const eoDDTaskProgressConfig = `{"decision_type_key":"` + eoDirectiveTypeKey + `","progress_key":"completion_rate",` +
+	`"open_states":["active"],"evidence_key":"evidence","full_value":100}`
+
+func eoDDTaskProgress(tx *gorm.DB) error {
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "evidence").
+		Updates(map[string]any{"label": "Completion Evidence", "label_ar": "أدلة الإنجاز",
+			"help_text":    "Needed before Actual % can reach 100.",
+			"help_text_ar": "مطلوبة قبل أن تصل النسبة الفعلية إلى 100."}).Error; err != nil {
+		return fmt.Errorf("relabel %s.%s: %w", eoTaskTypeKey, "evidence", err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "completion_rate").
+		Updates(map[string]any{"help_text": "A whole number from 0 to 100, updated while the decision is Active.",
+			"help_text_ar": "عدد صحيح من 0 إلى 100، يحدَّث أثناء كون القرار جارياً."}).Error; err != nil {
+		return fmt.Errorf("describe %s.%s: %w", eoTaskTypeKey, "completion_rate", err)
+	}
+	_, _, err = eoAddCapability(tx, eoTaskTypeKey, "task_progress", eoDDTaskProgressConfig)
+	return err
 }
