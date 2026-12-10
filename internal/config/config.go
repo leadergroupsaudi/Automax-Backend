@@ -285,6 +285,9 @@ type EscalationConfig struct {
 	// ladder step (Executive Office, HE Secretaries, H.E.)
 	LateRecordsLimit int
 	LadderDaysLate   []int
+	// MoveLateRecords moves late records up the ladder. Off by default: the client wants
+	// late records to stay with their department and only send a notice.
+	MoveLateRecords bool
 }
 
 // SmsFeedbackConfig controls the delayed SMS fallback sent when the WhatsApp chatbot
@@ -534,6 +537,7 @@ func Load() *Config {
 
 			LateRecordsLimit: getEnvAsInt("ESCALATION_LATE_RECORDS_LIMIT", 100),
 			LadderDaysLate:   getEnvAsIntSlice("ESCALATION_LADDER_DAYS_LATE", []int{3, 7, 14}),
+			MoveLateRecords:  getEnvAsBool("ESCALATION_MOVE_LATE_RECORDS", false),
 		},
 		Documenta: DocumentaConfig{
 			BaseURL:       getEnv("DOCUMENTA_BASE_URL", "http://localhost:8090"),

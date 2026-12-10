@@ -147,8 +147,19 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 
 	t.Run("wrong number of days moves nothing", func(t *testing.T) {
 		records := &eoLadderRecords{}
-		s := &EscalationGroupService{eoRecords: records, departments: depts, cfg: config.EscalationConfig{LadderDaysLate: []int{3, 7}}}
+		s := &EscalationGroupService{eoRecords: records, departments: depts, cfg: config.EscalationConfig{LadderDaysLate: []int{3, 7}, MoveLateRecords: true}}
 		group := models.EscalationGroup{Name: "two days only", RecordTypeIDs: models.TextArray{uuid.New().String()}}
+		s.moveLateRecordsUp(context.Background(), group)
+		if records.values != nil || records.updated != nil || len(records.history) != 0 {
+			t.Errorf("nothing should move, got values %v history %v", records.values, records.history)
+		}
+	})
+
+	t.Run("switched off moves nothing", func(t *testing.T) {
+		// the fakes have no FindByCode or List, so this panics if the ladder still runs
+		records := &eoLadderRecords{}
+		s := &EscalationGroupService{eoRecords: records, departments: depts, cfg: config.EscalationConfig{LadderDaysLate: []int{3, 7, 14}}}
+		group := models.EscalationGroup{Name: "ladder off", RecordTypeIDs: models.TextArray{uuid.New().String()}}
 		s.moveLateRecordsUp(context.Background(), group)
 		if records.values != nil || records.updated != nil || len(records.history) != 0 {
 			t.Errorf("nothing should move, got values %v history %v", records.values, records.history)

@@ -171,10 +171,11 @@ func eoLateRecordsEmail(lang, firstName string, rows []models.EORecord, total in
 }
 
 // moveLateRecordsUp moves each late record of the group's record types up the ladder.
-// The days come from ESCALATION_LADDER_DAYS_LATE, by default 3 days late to Executive Office,
-// 7 to HE Secretaries and 14 to H.E.
+// It only runs when ESCALATION_MOVE_LATE_RECORDS is true (off by default, the client wants
+// late records to stay where they are). The days come from ESCALATION_LADDER_DAYS_LATE,
+// by default 3 days late to Executive Office, 7 to HE Secretaries and 14 to H.E.
 func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group models.EscalationGroup) {
-	if len(group.RecordTypeIDs) == 0 || s.eoRecords == nil || s.departments == nil {
+	if !s.cfg.MoveLateRecords || len(group.RecordTypeIDs) == 0 || s.eoRecords == nil || s.departments == nil {
 		return
 	}
 	days := s.cfg.LadderDaysLate
