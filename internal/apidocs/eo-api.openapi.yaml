@@ -93,7 +93,18 @@ info:
     - A task's `time_standard_days` must be a whole number of days, 1 or more (`400`,
       `time_standard_days` error).
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
-      an optional `approving_body` (org unit) for an approving entity.
+      an optional `approving_body` (org unit) for an approving entity. Approving the active plan moves the
+      decision `send_to_approve_plan` → `plan_approved` (`approve_plan`) → `active` (`start_execution`),
+      two history rows. An assignment's `activate` is refused until the decision's plan is approved.
+    - The plan's `reject` needs a `comment` of at least 20 characters (`400`, `comment` error); the
+      comment is saved on the plan as `rejection_reason`. The decision then moves `send_to_approve_plan`
+      → `plan_rejected` (`reject_plan`) → `send_to_plan_adding` (`reopen_plan`), two history rows. A
+      rejected plan is read-only: any update is refused (`400`, `record` error). Its `version`, its
+      `closed_at` (the rejection date) and `rejection_reason` stay on it; list the decision's
+      `eo_execution_plan` children for the version history.
+    - The decision's plan-driven steps (`submit_plan`, `resubmit_plan`, `approve_plan`, `reject_plan`,
+      `reopen_plan`, `start_execution`) run automatically from the plan and are never listed by
+      `GET /eo-records/{id}/transitions`.
     - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
       (`start_date` = today). `activate` and `send_for_plan` (leaving Draft) are refused (`400`, `status`
       error) while the decision has no Primary assignment for its owning body.

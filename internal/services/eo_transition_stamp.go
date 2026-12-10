@@ -2,20 +2,22 @@ package services
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/automax/backend/internal/models"
 )
 
 var eoStampedFieldKinds = map[string][]string{
-	"approved_by":   {models.EOKindUser},
-	"approval_date": {models.EOKindDate},
-	"verified_by":   {models.EOKindUser, models.EOKindUserDate},
-	"verified_on":   {models.EOKindDate},
-	"actioned_by":   {models.EOKindUser},
-	"actioned_on":   {models.EOKindDate},
-	"resolved_on":   {models.EOKindDate},
-	"receipt_date":  {models.EOKindDate},
+	"approved_by":      {models.EOKindUser},
+	"approval_date":    {models.EOKindDate},
+	"verified_by":      {models.EOKindUser, models.EOKindUserDate},
+	"verified_on":      {models.EOKindDate},
+	"actioned_by":      {models.EOKindUser},
+	"actioned_on":      {models.EOKindDate},
+	"resolved_on":      {models.EOKindDate},
+	"receipt_date":     {models.EOKindDate},
+	"rejection_reason": {models.EOKindLongText},
 }
 
 func eoIsStampedField(f models.EOFieldDef) bool {
@@ -53,7 +55,7 @@ func eoStampedFieldErrors(fields []models.EOFieldDef, stored, submitted map[stri
 	return errs
 }
 
-func eoStampTransitionValues(fields []models.EOFieldDef, transition *models.WorkflowTransition, values map[string]any, actor *models.User) map[string]any {
+func eoStampTransitionValues(fields []models.EOFieldDef, transition *models.WorkflowTransition, values map[string]any, actor *models.User, comment string) map[string]any {
 	declared := make(map[string]bool, len(transition.FieldChanges))
 	for _, fc := range transition.FieldChanges {
 		declared[fc.FieldName] = true
@@ -74,6 +76,8 @@ func eoStampTransitionValues(fields []models.EOFieldDef, transition *models.Work
 			}
 		case models.EOKindDate:
 			out[f.Key] = today
+		case models.EOKindLongText:
+			out[f.Key] = strings.TrimSpace(comment)
 		}
 	}
 	return out

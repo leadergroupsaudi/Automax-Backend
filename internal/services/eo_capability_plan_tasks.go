@@ -14,6 +14,8 @@ import (
 const (
 	EOPlanTasksKey        = "plan_tasks"
 	eoPlanTasksErrorKey   = "tasks"
+	eoPlanTasksFrozenKey  = "record"
+	eoPlanReasonErrorKey  = "comment"
 	eoMilestoneSeparator  = "|"
 	eoMilestoneDateLayout = "2006-01-02"
 )
@@ -24,6 +26,10 @@ type eoPlanTasksConfig struct {
 	PlanKey           string   `json:"plan_key"`
 	SubmitTransitions []string `json:"submit_transitions"`
 	MilestonesKey     string   `json:"milestones_key"`
+	RejectTransitions []string `json:"reject_transitions"`
+	ReasonKey         string   `json:"reason_key"`
+	MinReason         int      `json:"min_reason"`
+	FrozenStates      []string `json:"frozen_states"`
 }
 
 type eoPlanTasksCapability struct {
@@ -92,13 +98,25 @@ func eoMilestoneNames(v any) []string {
 
 func (c *eoPlanTasksCapability) Validate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]string, error) {
 	conf, err := eoParsePlanTasks(cfg)
-	if err != nil || rec == nil || conf.MilestonesKey == "" || eoIsSystemRun(ctx) {
+	if err != nil || rec == nil || eoIsSystemRun(ctx) {
 		return nil, err
 	}
 	values := eoFlattenStored(rec)
 	prior, err := read.Record(ctx, rec.ID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: read stored plan: %w", EOPlanTasksKey, err)
+	}
+	if prior != nil && len(conf.FrozenStates) > 0 {
+		code, err := read.StateCode(ctx, prior.StateID)
+		if err != nil {
+			return nil, fmt.Errorf("%s: read plan state: %w", EOPlanTasksKey, err)
+		}
+		if eoHas(conf.FrozenStates, code) {
+			return map[string]string{eoPlanTasksFrozenKey: i18n.Tf(ctx, "eo_plan_frozen", prior.Reference)}, nil
+		}
+	}
+	if conf.MilestonesKey == "" {
+		return nil, nil
 	}
 	if prior != nil && eoComparable(eoFlattenStored(prior)[conf.MilestonesKey]) == eoComparable(values[conf.MilestonesKey]) {
 		return nil, nil
@@ -120,8 +138,17 @@ func (c *eoPlanTasksCapability) Validate(ctx context.Context, read EOCapabilityR
 
 func (c *eoPlanTasksCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
 	conf, err := eoParsePlanTasks(cfg)
-	if err != nil || t == nil || rec == nil || eoIsSystemRun(ctx) || !eoHas(conf.SubmitTransitions, t.Code) {
+	if err != nil || t == nil || rec == nil || eoIsSystemRun(ctx) {
 		return err
+	}
+	if eoHas(conf.RejectTransitions, t.Code) && conf.ReasonKey != "" && conf.MinReason > 0 {
+		reason := strings.TrimSpace(fmt.Sprint(eoFlattenStored(rec)[conf.ReasonKey]))
+		if eoIsEmpty(eoFlattenStored(rec)[conf.ReasonKey]) || len([]rune(reason)) < conf.MinReason {
+			return eoValidationError(map[string]string{eoPlanReasonErrorKey: i18n.Tf(ctx, "eo_plan_reason_short", conf.MinReason)})
+		}
+	}
+	if !eoHas(conf.SubmitTransitions, t.Code) {
+		return nil
 	}
 	n, err := eoPlanTaskCount(ctx, read, conf, rec)
 	if err != nil {

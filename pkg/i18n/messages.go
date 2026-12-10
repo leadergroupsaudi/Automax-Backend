@@ -1325,6 +1325,8 @@ var messages = map[string][2]string{
 	"eo_task_plan_closed_for_new":      {"Plan %s has been submitted, so no new tasks can be added to it.", "تم تقديم الخطة %s، لذلك لا يمكن إضافة مهام جديدة إليها."},
 	"eo_task_milestone_missing":        {"Choose the milestone of plan %s this task belongs to.", "اختر مرحلة الخطة %s التي تنتمي إليها هذه المهمة."},
 	"eo_task_milestone_unknown":        {"%s is not a milestone of plan %s.", "%s ليست مرحلة من مراحل الخطة %s."},
+	"eo_plan_frozen":                   {"Plan %s was rejected and is kept read-only. Prepare a new version instead.", "تم رفض الخطة %s وهي محفوظة للقراءة فقط. أعدّ نسخة جديدة بدلاً من ذلك."},
+	"eo_plan_reason_short":             {"Give the reason for rejecting the plan in at least %d characters.", "اكتب سبب رفض الخطة في %d حرفاً على الأقل."},
 	"eo_user_not_in_body":              {"Choose someone from the assigned body or one of its units.", "اختر شخصاً من الجهة المكلفة أو إحدى وحداتها."},
 	"eo_noncoop_set_by_report":         {"This is filled in only by reporting non-cooperation on the task.", "يُملأ هذا الحقل فقط عند الإبلاغ عن عدم التعاون في المهمة."},
 	"eo_noncoop_step_not_open":         {"This step is not open for the task's non-cooperation report right now.", "هذه الخطوة غير متاحة حالياً لبلاغ عدم التعاون في هذه المهمة."},

@@ -427,7 +427,7 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		if err != nil {
 			return err
 		}
-		input.Values = eoStampTransitionValues(fields, transition, input.Values, actor)
+		input.Values = eoStampTransitionValues(fields, transition, input.Values, actor, input.Comment)
 		if err := s.applyFieldChanges(fields, before, fresh, transition, input, entered); err != nil {
 			return err
 		}
