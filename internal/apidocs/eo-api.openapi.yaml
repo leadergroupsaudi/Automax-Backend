@@ -121,6 +121,14 @@ info:
       weighted figure over the tasks whose `parent_plan` is that plan. All three are engine-written and
       refreshed after every task create, edit or transition.
     - Where the decision has a plan, `actual_completion_date` is the date the last task closed.
+    - Closure request (`request_closure`, Active → Completed / Request for Closure): run by hand, never
+      automatically. It takes `implementation_outcome`, `final_deliverables` and `completion_evidence`
+      (at least one file), all required (`400` on that field), plus optional `closure_notes`.
+      `actual_completion_date` is filled in by the engine for a decision with a plan (the date the last
+      task closed, else today) and is required for a directive (`400`, `actual_completion_date`
+      error). It is refused (`400`, `status` error) while the record has no task, or while any
+      assignment has a task below 100% Actual % and no open obstacle. On success every Executive Office
+      user gets an in-app notification and the step is in the history.
     - Tasks: `sequence` defaults to the next number on the same plan; `planned_percent` and Actual %
       default to 0.
     - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on

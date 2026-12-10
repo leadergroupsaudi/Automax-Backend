@@ -1,0 +1,146 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/pkg/i18n"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+)
+
+const (
+	EOClosureRequestKey      = "closure_request"
+	eoClosureRequestErrorKey = "status"
+)
+
+type eoClosureRequestConfig struct {
+	Transitions          []string `json:"transitions"`
+	AssignmentTypeKey    string   `json:"assignment_type_key"`
+	TaskTypeKey          string   `json:"task_type_key"`
+	ObstacleTypeKey      string   `json:"obstacle_type_key"`
+	ObstacleClosedStates []string `json:"obstacle_closed_states"`
+	ProgressKey          string   `json:"progress_key"`
+	FullValue            float64  `json:"full_value"`
+	DateKey              string   `json:"date_key"`
+	PlanRequiredKey      string   `json:"plan_required_key"`
+	PlanRequiredValues   []string `json:"plan_required_values"`
+	KindKey              string   `json:"kind_key"`
+	PlanKinds            []string `json:"plan_kinds"`
+}
+
+type eoClosureRequestCapability struct {
+	eoConfigOnlyCapability
+}
+
+func NewEOClosureRequestCapability() Capability {
+	return &eoClosureRequestCapability{eoConfigOnlyCapability{key: EOClosureRequestKey, parse: func(cfg datatypes.JSON) error {
+		_, err := eoParseClosureRequest(cfg)
+		return err
+	}}}
+}
+
+func eoParseClosureRequest(cfg datatypes.JSON) (eoClosureRequestConfig, error) {
+	var conf eoClosureRequestConfig
+	if err := eoDecodeStrict(cfg, EOClosureRequestKey, &conf); err != nil {
+		return conf, err
+	}
+	if len(conf.Transitions) == 0 || conf.AssignmentTypeKey == "" || conf.TaskTypeKey == "" || conf.ProgressKey == "" || conf.FullValue <= 0 {
+		return conf, fmt.Errorf("%s: config needs transitions, assignment_type_key, task_type_key, progress_key and a positive full_value", EOClosureRequestKey)
+	}
+	return conf, nil
+}
+
+func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
+	conf, err := eoParseClosureRequest(cfg)
+	if err != nil || t == nil || rec == nil || eoIsSystemRun(ctx) || !eoHas(conf.Transitions, t.Code) {
+		return err
+	}
+	assignments, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
+	if err != nil {
+		return fmt.Errorf("%s: read assignments: %w", EOClosureRequestKey, err)
+	}
+	var pending []models.EORecord
+	var lastClosed *time.Time
+	total := 0
+	for i := range assignments {
+		tasks, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
+		if err != nil {
+			return fmt.Errorf("%s: read tasks: %w", EOClosureRequestKey, err)
+		}
+		total += len(tasks)
+		short := false
+		for j := range tasks {
+			if n, ok := eoFloat(eoFlattenStored(&tasks[j])[conf.ProgressKey]); !ok || n < conf.FullValue {
+				short = true
+			}
+			if cl := tasks[j].ClosedAt; cl != nil && (lastClosed == nil || cl.After(*lastClosed)) {
+				lastClosed = cl
+			}
+		}
+		if !short {
+			continue
+		}
+		blocked, err := c.hasOpenObstacle(ctx, read, conf, assignments[i].ID)
+		if err != nil {
+			return err
+		}
+		if !blocked {
+			pending = append(pending, assignments[i])
+		}
+	}
+	if total == 0 {
+		return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_no_tasks", rec.Reference)})
+	}
+	if len(pending) > 0 {
+		return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_tasks_short", eoRefs(pending))})
+	}
+	if conf.DateKey == "" {
+		return nil
+	}
+	values := eoFlattenStored(rec)
+	if c.planned(conf, values) {
+		day := time.Now().In(eoDateRuleLocation)
+		if lastClosed != nil {
+			day = lastClosed.In(eoDateRuleLocation)
+		}
+		return eoValidationError(eoApplyValues(rec, map[string]any{conf.DateKey: day.Format("2006-01-02")}))
+	}
+	if eoIsEmpty(values[conf.DateKey]) {
+		return eoValidationError(map[string]string{conf.DateKey: i18n.T(ctx, "eo_closure_date_missing")})
+	}
+	return nil
+}
+
+func (c *eoClosureRequestCapability) planned(conf eoClosureRequestConfig, values map[string]any) bool {
+	if conf.KindKey != "" && len(conf.PlanKinds) > 0 {
+		kind := strings.TrimSpace(fmt.Sprint(values[conf.KindKey]))
+		if !eoHas(conf.PlanKinds, kind) {
+			return false
+		}
+	}
+	return conf.PlanRequiredKey != "" && eoPlanNeeded(conf.PlanRequiredValues, values[conf.PlanRequiredKey])
+}
+
+func (c *eoClosureRequestCapability) hasOpenObstacle(ctx context.Context, read EOCapabilityReader, conf eoClosureRequestConfig, assignmentID uuid.UUID) (bool, error) {
+	if conf.ObstacleTypeKey == "" {
+		return false, nil
+	}
+	obstacles, err := read.Children(ctx, assignmentID, conf.ObstacleTypeKey)
+	if err != nil {
+		return false, fmt.Errorf("%s: read obstacles: %w", EOClosureRequestKey, err)
+	}
+	for i := range obstacles {
+		code, err := read.StateCode(ctx, obstacles[i].StateID)
+		if err != nil {
+			return false, fmt.Errorf("%s: read obstacle state: %w", EOClosureRequestKey, err)
+		}
+		if !eoHas(conf.ObstacleClosedStates, code) {
+			return true, nil
+		}
+	}
+	return false, nil
+}

@@ -39,6 +39,7 @@ const (
 	eoDirDrfPlanScopeStep      = "dir_drf_plan_scope"
 	eoDirDrfPlanDecisionStep   = "dir_drf_plan_decision"
 	eoDirDrfTaskProgressStep   = "dir_drf_task_progress"
+	eoDirDrfClosureRequestStep = "dir_drf_closure_request"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -77,6 +78,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanScopeStep, eoDDPlanScope, "decision plans carry milestones, are prepared only when the decision asks for one, need a task before submission, lock their tasks once submitted and their header once approved"},
 	{eoDirDrfPlanDecisionStep, eoDDPlanDecision, "approving a plan moves the decision on to Active; rejecting one needs a reason of 20 characters or more, keeps it read-only and sends the decision back to Send to Plan Adding"},
 	{eoDirDrfTaskProgressStep, eoDDTaskProgress, "a task's Actual % is a whole number from 0 to 100, typed only while the decision is Active, and 100% needs completion evidence"},
+	{eoDirDrfClosureRequestStep, eoDDClosureRequest, "the DA requests closure with the outcome, deliverables and evidence once the tasks reach 100%; the Executive Office is notified"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2506,4 +2508,93 @@ func eoDDTaskProgress(tx *gorm.DB) error {
 	}
 	_, _, err = eoAddCapability(tx, eoTaskTypeKey, "task_progress", eoDDTaskProgressConfig)
 	return err
+}
+
+const (
+	eoDDDirectiveRollupManualClosure = `{"obstacle_type_key":"` + eoObstacleTypeKey + `","obstacle_via":["` + eoAssignmentTypeKey + `"],` +
+		`"obstacle_transition":"report_obstacle","resume_transition":"resume",` +
+		`"work_type_key":"` + eoAssignmentTypeKey + `","start_transitions":["start_execution","activate"],"start_states":["active"],` +
+		`"reopen_transition":"reject_closure","reopen_states":["completed"],"child_reopen_transition":"reject",` +
+		`"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+		`"plan_transitions":{"submitted":["submit_plan","resubmit_plan"],"approved":["approve_plan","start_execution"],"rejected":["reject_plan","reopen_plan"]}}`
+	eoDDClosureRequestConfig = `{"transitions":["request_closure"],"assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"task_type_key":"` + eoTaskTypeKey + `","obstacle_type_key":"` + eoObstacleTypeKey + `","obstacle_closed_states":["closed"],` +
+		`"progress_key":"completion_rate","full_value":100,"date_key":"actual_completion_date",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"],"kind_key":"record_kind","plan_kinds":["decision"]}`
+)
+
+var eoDDClosureRequestKeys = []string{"implementation_outcome", "final_deliverables", eoDDCompletionEvidenceKey}
+
+func eoDDClosureRequest(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	atStates, err := eoDDStateIDs(tx, eoDirectiveTypeKey, "completed", "closed")
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).
+		Where("record_type_id = ? AND key IN ? AND deleted_at IS NULL", dir.ID, eoDDClosureRequestKeys).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": atStates})
+	if res.Error != nil {
+		return fmt.Errorf("ask the closure fields at the closure request: %w", res.Error)
+	}
+	if res.RowsAffected != int64(len(eoDDClosureRequestKeys)) {
+		return fmt.Errorf("record type %q has %d of the closure fields %v", eoDirectiveTypeKey, res.RowsAffected, eoDDClosureRequestKeys)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "actual_completion_date").
+		Updates(map[string]any{"help_text": "Filled in automatically for a decision with a plan; entered by hand for a directive.",
+			"help_text_ar": "يعبأ تلقائياً للقرار ذي الخطة، ويُدخل يدوياً للتوجيه."}).Error; err != nil {
+		return fmt.Errorf("describe %q: %w", "actual_completion_date", err)
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "request_closure",
+		"implementation_outcome", "actual_completion_date", "final_deliverables", eoDDCompletionEvidenceKey, "closure_notes"); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", eoDDDirectiveRollupManualClosure); err != nil {
+		return err
+	}
+	if _, _, err := eoAddCapability(tx, eoDirectiveTypeKey, "closure_request", eoDDClosureRequestConfig); err != nil {
+		return err
+	}
+
+	var role models.Role
+	if err := tx.Where("code = ?", "executive_office").Limit(1).Find(&role).Error; err != nil {
+		return fmt.Errorf("read role %q: %w", "executive_office", err)
+	}
+	if role.ID == uuid.Nil {
+		log.Printf("EO DIR/DRF seed: role %q not found; the closure request notice was skipped", "executive_office")
+		return nil
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoDirectiveTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoDirectiveTypeKey, err)
+	}
+	var steps []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "request_closure").Find(&steps).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "request_closure", err)
+	}
+	cfg, _ := json.Marshal(map[string]any{
+		"recipients": []string{"role_id:" + role.ID.String()},
+		"title":      "Closure requested on {{reference}}",
+		"message":    "Closure of {{reference}} has been requested with its outcome, deliverables and evidence. Review it and close it or reject the closure.",
+	})
+	for _, tr := range steps {
+		var n int64
+		if err := tx.Model(&models.TransitionAction{}).Where("transition_id = ? AND action_type = ?", tr.ID, "notification").Count(&n).Error; err != nil {
+			return fmt.Errorf("check the closure notice on %q: %w", tr.Code, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if err := tx.Create(&models.TransitionAction{
+			ID: uuid.New(), TransitionID: tr.ID, ActionType: "notification",
+			Name: "Closure request notice", Description: "Tells the Executive Office that closure was requested.",
+			Config: string(cfg), IsActive: true, ExecutionOrder: 10,
+		}).Error; err != nil {
+			return fmt.Errorf("create the closure notice on %q: %w", tr.Code, err)
+		}
+	}
+	return nil
 }
