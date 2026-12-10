@@ -12,6 +12,7 @@ info:
     - a module permission such as `eo:view`, `eo:create`, `eo:update`, `eo:transition`, `eo:types:manage`;
     - and, for record routes, a per-type permission `eo:<type_key>:view|create|update`
       (for example `eo:eo_directive:view`). Without it the API answers 403.
+    Creating a record needs `eo:view` and the type's `eo:<type_key>:create`; the module `eo:create` is not required.
     Records the user may not see (classification, owning body) answer **404**, exactly like a record that does not exist.
 
     **Record values.** A record has fixed columns (`subject_ar`, `priority`, `due_date` …) and a `values`
@@ -234,7 +235,7 @@ paths:
         The general `change_reason` and `delay_reason` fields are refused here with `400` (leave them out or
         empty); they are given later, once the record is escalated (`escalated: true`). A type that defines its
         own field with one of these keys (the obstacle's required `delay_reason`) is not affected.
-      x-permissions: ["eo:create", "eo:<type_key>:create (type from record_type_id)"]
+      x-permissions: ["eo:view", "eo:<type_key>:create (type from record_type_id)"]
       requestBody:
         required: true
         content:
