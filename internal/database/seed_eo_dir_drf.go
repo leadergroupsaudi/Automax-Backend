@@ -34,6 +34,7 @@ const (
 	eoDirDrfVerifyCloseStep    = "dir_drf_directive_verify_close"
 	eoDirDrfAssignedUserStep   = "dir_drf_assignment_assigned_user"
 	eoDirDrfLateEverywhereStep = "dir_drf_late_reason_every_type"
+	eoDirDrfSRSv04Step         = "dir_drf_srs_v04_sync"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -67,6 +68,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfVerifyCloseStep, eoDDDirectiveVerifyClose, "the Executive Office verifies and closes a decision or directive once every requirement is met"},
 	{eoDirDrfAssignedUserStep, eoDDAssignmentAssignedUser, "an assignment names its assigned user; the assigned user and the point of contact must belong to the assigned body"},
 	{eoDirDrfLateEverywhereStep, eoDDLateReasonEveryType, "every late record needs a delay reason and a corrective action before it is edited or moved"},
+	{eoDirDrfSRSv04Step, eoDDSyncSRSv04, "aligned with SRS v0.4: delay reasons live on obstacles only, tasks track progress only, the assignment owner is the body head, Delegated To is set at execution"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -1691,6 +1693,115 @@ func eoDDLateReasonEveryType(tx *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+const eoDDAssignmentMembersSRS = `{"pairs":[{"body_key":"assigned_body","user_keys":["supporting_user","assignment_owner"]}]}`
+
+func eoDDRemoveCapability(tx *gorm.DB, ty models.EORecordType, capKey string) error {
+	if len(ty.Capabilities) == 0 {
+		return nil
+	}
+	var caps []map[string]json.RawMessage
+	if err := json.Unmarshal(ty.Capabilities, &caps); err != nil {
+		return fmt.Errorf("%s capabilities do not decode: %w", ty.Key, err)
+	}
+	kept := make([]map[string]json.RawMessage, 0, len(caps))
+	for _, c := range caps {
+		var key string
+		if err := json.Unmarshal(c["key"], &key); err == nil && key == capKey {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	if len(kept) == len(caps) {
+		return nil
+	}
+	blob, err := json.Marshal(kept)
+	if err != nil {
+		return fmt.Errorf("encode %s capabilities: %w", ty.Key, err)
+	}
+	return tx.Model(&models.EORecordType{}).Where("id = ?", ty.ID).Update("capabilities", datatypes.JSON(blob)).Error
+}
+
+func eoDDSyncSRSv04(tx *gorm.DB) error {
+	var types []models.EORecordType
+	if err := tx.Where("is_abstract = ?", false).Find(&types).Error; err != nil {
+		return fmt.Errorf("read record types: %w", err)
+	}
+	var workflows []uuid.UUID
+	for _, ty := range types {
+		if err := eoDDRemoveCapability(tx, ty, "late_reason"); err != nil {
+			return err
+		}
+		if ty.Key == eoObstacleTypeKey {
+			continue
+		}
+		if err := tx.Where("record_type_id = ? AND key = ?", ty.ID, "corrective_action").Delete(&models.EOFieldDef{}).Error; err != nil {
+			return fmt.Errorf("retire %s.%s: %w", ty.Key, "corrective_action", err)
+		}
+		if ty.WorkflowID != nil {
+			workflows = append(workflows, *ty.WorkflowID)
+		}
+	}
+	if len(workflows) > 0 {
+		if err := tx.Where("field_name IN ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id IN ?)",
+			[]string{"delay_reason", "corrective_action"}, workflows).Delete(&models.TransitionFieldChange{}).Error; err != nil {
+			return fmt.Errorf("drop the delay fields from the steps: %w", err)
+		}
+	}
+
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID != uuid.Nil {
+		var completed, inProgress models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "completed").Limit(1).Find(&completed).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", "completed", eoTaskTypeKey, err)
+		}
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "in_progress").Limit(1).Find(&inProgress).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", "in_progress", eoTaskTypeKey, err)
+		}
+		if completed.ID != uuid.Nil && inProgress.ID != uuid.Nil {
+			if err := tx.Model(&models.EORecord{}).Where("state_id = ?", completed.ID).
+				Updates(map[string]any{"state_id": inProgress.ID, "closed_at": nil}).Error; err != nil {
+				return fmt.Errorf("move completed tasks back to in progress: %w", err)
+			}
+			if err := tx.Where("workflow_id = ? AND (code IN ? OR from_state_id = ? OR to_state_id = ?)",
+				wf.ID, []string{"complete", "reject"}, completed.ID, completed.ID).Delete(&models.WorkflowTransition{}).Error; err != nil {
+				return fmt.Errorf("retire the task verification steps: %w", err)
+			}
+			if err := tx.Delete(&models.WorkflowState{}, "id = ?", completed.ID).Error; err != nil {
+				return fmt.Errorf("retire state %q of %q: %w", "completed", eoTaskTypeKey, err)
+			}
+		}
+	}
+
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Where("record_type_id = ? AND key = ?", asg.ID, "assigned_user_id").Delete(&models.EOFieldDef{}).Error; err != nil {
+		return fmt.Errorf("retire %s.%s: %w", eoAssignmentTypeKey, "assigned_user_id", err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", asg.ID, "supporting_user").
+		Updates(map[string]any{"label": "Owner", "label_ar": "المالك",
+			"help_text":    "The head of the assigned body, filled in automatically. It can be changed to another person of the body.",
+			"help_text_ar": "رئيس الجهة المكلفة، يعبأ تلقائياً. يمكن تغييره إلى شخص آخر من الجهة."}).Error; err != nil {
+		return fmt.Errorf("relabel %s.%s: %w", eoAssignmentTypeKey, "supporting_user", err)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "body_members", eoDDAssignmentMembersSRS); err != nil {
+		return err
+	}
+
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	return tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", dir.ID, "assigned_user_id").
+		Updates(map[string]any{"required_mode": models.EORequiredNever,
+			"help_text":    "The person the work is delegated to. Set at execution; it can be left empty when registering.",
+			"help_text_ar": "الشخص المفوض بالعمل. يحدد عند التنفيذ ويمكن تركه فارغاً عند التسجيل."}).Error
 }
 
 func eoDDReceiptForm(tx *gorm.DB) error {
