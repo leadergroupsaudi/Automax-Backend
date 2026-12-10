@@ -254,8 +254,16 @@ func (c *eoStatusRollupCapability) Key() string { return EOStatusRollupKey }
 
 func (c *eoStatusRollupCapability) Offers(rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) (bool, error) {
 	conf, err := eoParseStatusRollup(cfg)
-	if err != nil || t == nil || conf.ObstacleTypeKey == "" {
+	if err != nil || t == nil {
 		return err == nil, err
+	}
+	for _, codes := range conf.PlanTransitions {
+		if eoHas(codes, t.Code) {
+			return false, nil
+		}
+	}
+	if conf.ObstacleTypeKey == "" {
+		return true, nil
 	}
 	return t.Code != conf.ObstacleTransition && t.Code != conf.ResumeTransition, nil
 }
