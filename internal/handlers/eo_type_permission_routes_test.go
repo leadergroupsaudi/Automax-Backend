@@ -61,7 +61,7 @@ func TestEORecordRoutesCarryThePerTypeGate(t *testing.T) {
 		wantModule []string
 		wantAction string
 	}{
-		{"Create", "POST", "/eo-records", []string{"eo:create"}, models.EOTypePermissionCreate},
+		{"Create", "POST", "/eo-records", []string{"eo:view"}, models.EOTypePermissionCreate},
 		{"List", "GET", "/eo-records", []string{"eo:view"}, ""},
 		{"MyAssigned", "GET", "/eo-records/my-assigned", []string{"eo:view"}, ""},
 		{"Search", "POST", "/eo-records/search", []string{"eo:view"}, ""},

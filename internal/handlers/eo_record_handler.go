@@ -113,7 +113,7 @@ func (h *EORecordHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddle
 		create = models.EOTypePermissionCreate
 		update = models.EOTypePermissionUpdate
 	)
-	r.Post("/", perm("eo:create"), typePerm(create), h.Create)
+	r.Post("/", perm("eo:view"), typePerm(create), h.Create)
 	r.Get("/", perm("eo:view"), h.List)
 	r.Get("/my-assigned", perm("eo:view"), h.MyAssigned)
 	r.Get("/tracker", perm("eo:view"), h.TrackerList)
