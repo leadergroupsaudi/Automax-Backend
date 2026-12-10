@@ -266,7 +266,7 @@ func (c *eoNonCoopMeetingCapability) OnTransition(ctx context.Context, read EOCa
 	return nil
 }
 
-func (c *eoNonCoopMeetingCapability) CheckUpdate(ctx context.Context, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
+func (c *eoNonCoopMeetingCapability) CheckUpdate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
 	conf, err := eoParseNonCoopMeeting(cfg)
 	if err != nil {
 		return nil, err

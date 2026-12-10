@@ -10,6 +10,7 @@ import (
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/pkg/i18n"
+	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
 
@@ -19,10 +20,10 @@ const (
 )
 
 type eoUpdateGuard interface {
-	CheckUpdate(ctx context.Context, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error)
+	CheckUpdate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error)
 }
 
-func eoCapabilitiesCheckUpdate(ctx context.Context, caps []EOEnabledCapability, rec *models.EORecord, before, after, submitted map[string]any) (map[string]string, error) {
+func eoCapabilitiesCheckUpdate(ctx context.Context, read EOCapabilityReader, caps []EOEnabledCapability, rec *models.EORecord, before, after, submitted map[string]any) (map[string]string, error) {
 	out := map[string]string{}
 	if eoIsSystemRun(ctx) {
 		return out, nil
@@ -32,7 +33,7 @@ func eoCapabilitiesCheckUpdate(ctx context.Context, caps []EOEnabledCapability, 
 		if !ok {
 			continue
 		}
-		errs, err := guard.CheckUpdate(ctx, rec, before, after, submitted, c.Config)
+		errs, err := guard.CheckUpdate(ctx, read, rec, before, after, submitted, c.Config)
 		if err != nil {
 			return nil, fmt.Errorf("capability %q: %w", c.Key(), err)
 		}
@@ -111,7 +112,7 @@ func eoLateReasonErrors(ctx context.Context, conf eoLateReasonConfig, rec *model
 	return errs
 }
 
-func (c *eoLateReasonCapability) CheckUpdate(ctx context.Context, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
+func (c *eoLateReasonCapability) CheckUpdate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
 	conf, err := eoParseLateReason(cfg)
 	if err != nil {
 		return nil, err
@@ -128,10 +129,13 @@ func (c *eoLateReasonCapability) OnTransition(ctx context.Context, read EOCapabi
 }
 
 type eoReasonedChangesConfig struct {
-	ReasonKey string   `json:"reason_key"`
-	DateKeys  []string `json:"date_keys"`
-	OwnerKeys []string `json:"owner_keys"`
-	ScopeKeys []string `json:"scope_keys"`
+	ReasonKey    string   `json:"reason_key"`
+	DateKeys     []string `json:"date_keys"`
+	OwnerKeys    []string `json:"owner_keys"`
+	ScopeKeys    []string `json:"scope_keys"`
+	WaiveLinkKey string   `json:"waive_link_key"`
+	WaiveStates  []string `json:"waive_states"`
+	WaiveOwn     []string `json:"waive_own_states"`
 }
 
 type eoReasonedChangesCapability struct {
@@ -183,7 +187,7 @@ func eoComparable(v any) string {
 	return string(b)
 }
 
-func (c *eoReasonedChangesCapability) CheckUpdate(ctx context.Context, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
+func (c *eoReasonedChangesCapability) CheckUpdate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
 	conf, err := eoParseReasonedChanges(cfg)
 	if err != nil {
 		return nil, err
@@ -204,11 +208,46 @@ func (c *eoReasonedChangesCapability) CheckUpdate(ctx context.Context, rec *mode
 	if len(changed) == 0 {
 		return nil, nil
 	}
+	waived, err := eoReasonWaived(ctx, read, conf, rec, before)
+	if err != nil || waived {
+		return nil, err
+	}
 	given := submitted[conf.ReasonKey]
 	if eoFilled(given) && eoComparable(given) != eoComparable(before[conf.ReasonKey]) {
 		return nil, nil
 	}
 	return map[string]string{conf.ReasonKey: i18n.Tf(ctx, "eo_change_reason_missing", strings.Join(changed, i18n.T(ctx, "eo_change_kind_join")))}, nil
+}
+
+func eoReasonWaived(ctx context.Context, read EOCapabilityReader, conf eoReasonedChangesConfig, rec *models.EORecord, before map[string]any) (bool, error) {
+	if read == nil {
+		return false, nil
+	}
+	if len(conf.WaiveOwn) > 0 && rec != nil {
+		code, err := read.StateCode(ctx, rec.StateID)
+		if err != nil {
+			return false, fmt.Errorf("%s: read state of %s: %w", EOReasonedChangesKey, rec.Reference, err)
+		}
+		if eoHas(conf.WaiveOwn, code) {
+			return true, nil
+		}
+	}
+	if conf.WaiveLinkKey == "" || len(conf.WaiveStates) == 0 {
+		return false, nil
+	}
+	id, err := uuid.Parse(eoIDString(before[conf.WaiveLinkKey]))
+	if err != nil {
+		return false, nil
+	}
+	linked, err := read.Record(ctx, id)
+	if err != nil || linked == nil {
+		return false, err
+	}
+	code, err := read.StateCode(ctx, linked.StateID)
+	if err != nil {
+		return false, fmt.Errorf("%s: read state of %s: %w", EOReasonedChangesKey, linked.Reference, err)
+	}
+	return eoHas(conf.WaiveStates, code), nil
 }
 
 func eoLateOnlyFieldKeys(caps []EOEnabledCapability, rec *models.EORecord, transitionCode string) map[string]bool {

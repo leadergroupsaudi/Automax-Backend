@@ -281,6 +281,11 @@ type eoTaskPlanConfig struct {
 	RejectedStates     []string `json:"rejected_states"`
 	SequenceKey        string   `json:"sequence_key"`
 	ZeroKeys           []string `json:"zero_keys"`
+	WholeKeys          []string `json:"whole_keys"`
+	LockedStates       []string `json:"locked_states"`
+	LockedKeys         []string `json:"locked_keys"`
+	MilestoneKey       string   `json:"milestone_key"`
+	MilestonesKey      string   `json:"milestones_key"`
 }
 
 func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
@@ -382,22 +387,96 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 	if err != nil {
 		return nil, fmt.Errorf("%s: read tasks: %w", EOTaskPlanKey, err)
 	}
+	values := eoFlattenStored(rec)
+	var before map[string]any
+	if !isNew {
+		prior, err := read.Record(ctx, rec.ID)
+		if err != nil {
+			return nil, fmt.Errorf("%s: read stored task: %w", EOTaskPlanKey, err)
+		}
+		if prior != nil {
+			before = eoFlattenStored(prior)
+		}
+	}
+	errs := eoTaskWholeErrors(ctx, conf.WholeKeys, values, before)
 
 	if parent.RecordTypeID == types[conf.DecisionTypeKey].ID {
-		if !isNew {
-			return nil, nil
+		if isNew {
+			errs["parent_record_id"] = i18n.Tf(ctx, "eo_task_under_decision", parent.Reference)
 		}
-		return map[string]string{"parent_record_id": i18n.Tf(ctx, "eo_task_under_decision", parent.Reference)}, nil
+		return errs, nil
 	}
 	if parent.RecordTypeID != types[conf.AssignmentTypeKey].ID || parent.ParentRecordID == nil {
-		return nil, nil
+		return errs, nil
 	}
 	decision, err := read.Record(ctx, *parent.ParentRecordID)
 	if err != nil || decision == nil || decision.RecordTypeID != types[conf.DecisionTypeKey].ID {
+		return errs, err
+	}
+	planErrs, err := c.planErrors(ctx, read, conf, types[conf.PlanTypeKey], decision, values, before, isNew)
+	if err != nil {
 		return nil, err
 	}
+	return eoMergeFieldErrors(errs, planErrs), nil
+}
 
-	planRef := eoIDString(eoFlattenStored(rec)[conf.PlanKey])
+func eoTaskWholeErrors(ctx context.Context, keys []string, values, before map[string]any) map[string]string {
+	errs := map[string]string{}
+	for _, key := range keys {
+		v := values[key]
+		if eoIsEmpty(v) || (before != nil && eoComparable(before[key]) == eoComparable(v)) {
+			continue
+		}
+		n, ok := eoFloat(v)
+		if !ok || n < 1 || n != float64(int64(n)) {
+			errs[key] = i18n.T(ctx, "eo_task_whole_days")
+		}
+	}
+	return errs
+}
+
+func (c *eoTaskPlanCapability) stateOf(ctx context.Context, read EOCapabilityReader, planType *models.EORecordType, ref string) (*models.EORecord, string, error) {
+	id, err := uuid.Parse(ref)
+	if err != nil {
+		return nil, "", nil
+	}
+	plan, err := read.Record(ctx, id)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: read plan: %w", EOTaskPlanKey, err)
+	}
+	if plan == nil || plan.RecordTypeID != planType.ID {
+		return nil, "", nil
+	}
+	code, err := read.StateCode(ctx, plan.StateID)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: read plan state: %w", EOTaskPlanKey, err)
+	}
+	return plan, code, nil
+}
+
+func (c *eoTaskPlanCapability) lockErrors(ctx context.Context, conf eoTaskPlanConfig, plan *models.EORecord, values, before map[string]any) map[string]string {
+	errs := map[string]string{}
+	for _, key := range conf.LockedKeys {
+		if eoComparable(before[key]) != eoComparable(values[key]) {
+			errs[key] = i18n.Tf(ctx, "eo_task_plan_locked", plan.Reference)
+		}
+	}
+	return errs
+}
+
+func (c *eoTaskPlanCapability) planErrors(ctx context.Context, read EOCapabilityReader, conf eoTaskPlanConfig, planType *models.EORecordType, decision *models.EORecord, values, before map[string]any, isNew bool) (map[string]string, error) {
+	checkLocks := len(conf.LockedStates) > 0 && !eoIsSystemRun(ctx)
+	planRef := eoIDString(values[conf.PlanKey])
+	priorRef := eoIDString(before[conf.PlanKey])
+	if checkLocks && !isNew && priorRef != "" && priorRef != planRef {
+		prior, code, err := c.stateOf(ctx, read, planType, priorRef)
+		if err != nil {
+			return nil, err
+		}
+		if prior != nil && eoHas(conf.LockedStates, code) {
+			return c.lockErrors(ctx, conf, prior, values, before), nil
+		}
+	}
 	if planRef == "" {
 		if isNew && conf.PlanRequiredKey != "" &&
 			eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(decision)[conf.PlanRequiredKey]) {
@@ -405,37 +484,63 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 		}
 		return nil, nil
 	}
-	planID, err := uuid.Parse(planRef)
-	if err != nil {
+	if _, err := uuid.Parse(planRef); err != nil {
 		return map[string]string{conf.PlanKey: i18n.T(ctx, "eo_task_plan_invalid")}, nil
 	}
-	plan, err := read.Record(ctx, planID)
+	plan, code, err := c.stateOf(ctx, read, planType, planRef)
 	if err != nil {
-		return nil, fmt.Errorf("%s: read plan: %w", EOTaskPlanKey, err)
+		return nil, err
 	}
-	if plan == nil || plan.RecordTypeID != types[conf.PlanTypeKey].ID ||
-		plan.ParentRecordID == nil || *plan.ParentRecordID != decision.ID {
+	if plan == nil || plan.ParentRecordID == nil || *plan.ParentRecordID != decision.ID {
 		return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_other_directive", decision.Reference)}, nil
 	}
-	if !isNew {
-		return nil, nil
+	if checkLocks && eoHas(conf.LockedStates, code) {
+		if isNew {
+			return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_closed_for_new", plan.Reference)}, nil
+		}
+		if errs := c.lockErrors(ctx, conf, plan, values, before); len(errs) > 0 {
+			return errs, nil
+		}
 	}
-	plans, err := read.Children(ctx, decision.ID, conf.PlanTypeKey)
-	if err != nil {
-		return nil, fmt.Errorf("%s: read plans: %w", EOTaskPlanKey, err)
+	if isNew {
+		plans, err := read.Children(ctx, decision.ID, conf.PlanTypeKey)
+		if err != nil {
+			return nil, fmt.Errorf("%s: read plans: %w", EOTaskPlanKey, err)
+		}
+		active := eoActivePlan(plans)
+		if active != nil && active.ID != plan.ID {
+			return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_replaced", plan.Reference, active.Reference)}, nil
+		}
+		if eoHas(conf.RejectedStates, code) {
+			return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_rejected", plan.Reference)}, nil
+		}
 	}
-	active := eoActivePlan(plans)
-	if active != nil && active.ID != plan.ID {
-		return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_replaced", plan.Reference, active.Reference)}, nil
+	return c.milestoneErrors(ctx, conf, plan, values, before, isNew), nil
+}
+
+func (c *eoTaskPlanCapability) milestoneErrors(ctx context.Context, conf eoTaskPlanConfig, plan *models.EORecord, values, before map[string]any, isNew bool) map[string]string {
+	if conf.MilestoneKey == "" || conf.MilestonesKey == "" || eoIsSystemRun(ctx) {
+		return nil
 	}
-	code, err := read.StateCode(ctx, plan.StateID)
-	if err != nil {
-		return nil, fmt.Errorf("%s: read plan state: %w", EOTaskPlanKey, err)
+	chosen := strings.TrimSpace(eoComparable(values[conf.MilestoneKey]))
+	changed := isNew || eoComparable(before[conf.MilestoneKey]) != eoComparable(values[conf.MilestoneKey]) ||
+		eoIDString(before[conf.PlanKey]) != eoIDString(values[conf.PlanKey])
+	if !changed {
+		return nil
 	}
-	if eoHas(conf.RejectedStates, code) {
-		return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_rejected", plan.Reference)}, nil
+	names := eoMilestoneNames(eoFlattenStored(plan)[conf.MilestonesKey])
+	if chosen == "" {
+		if len(names) > 0 {
+			return map[string]string{conf.MilestoneKey: i18n.Tf(ctx, "eo_task_milestone_missing", plan.Reference)}
+		}
+		return nil
 	}
-	return nil, nil
+	for _, n := range names {
+		if n == chosen {
+			return nil
+		}
+	}
+	return map[string]string{conf.MilestoneKey: i18n.Tf(ctx, "eo_task_milestone_unknown", chosen, plan.Reference)}
 }
 
 func EORecordLateEscalated(rec *models.EORecord) bool {

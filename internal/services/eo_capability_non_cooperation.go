@@ -121,7 +121,7 @@ func (c *eoNonCooperationCapability) OnTransition(ctx context.Context, read EOCa
 	return nil
 }
 
-func (c *eoNonCooperationCapability) CheckUpdate(ctx context.Context, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
+func (c *eoNonCooperationCapability) CheckUpdate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, before, after, submitted map[string]any, cfg datatypes.JSON) (map[string]string, error) {
 	conf, err := eoParseNonCooperation(cfg)
 	if err != nil {
 		return nil, err

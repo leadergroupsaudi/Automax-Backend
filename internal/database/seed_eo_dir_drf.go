@@ -36,6 +36,7 @@ const (
 	eoDirDrfLateEverywhereStep = "dir_drf_late_reason_every_type"
 	eoDirDrfSRSv04Step         = "dir_drf_srs_v04_sync"
 	eoDirDrfObstacleStartStep  = "dir_drf_obstacle_started_work"
+	eoDirDrfPlanScopeStep      = "dir_drf_plan_scope"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -71,6 +72,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfLateEverywhereStep, eoDDLateReasonEveryType, "every late record needs a delay reason and a corrective action before it is edited or moved"},
 	{eoDirDrfSRSv04Step, eoDDSyncSRSv04, "aligned with SRS v0.4: delay reasons live on obstacles only, tasks track progress only, the assignment owner is the body head, Delegated To is set at execution"},
 	{eoDirDrfObstacleStartStep, eoDDObstacleNeedsStartedWork, "an obstacle is raised only on an assignment whose work has started"},
+	{eoDirDrfPlanScopeStep, eoDDPlanScope, "decision plans carry milestones, are prepared only when the decision asks for one, need a task before submission, lock their tasks once submitted and their header once approved"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2282,4 +2284,114 @@ const eoDDObstacleParentState = `{"parent_type_key":"` + eoAssignmentTypeKey + `
 func eoDDObstacleNeedsStartedWork(tx *gorm.DB) error {
 	_, _, err := eoAddCapability(tx, eoObstacleTypeKey, "parent_state", eoDDObstacleParentState)
 	return err
+}
+
+const (
+	eoDDPlanParentState = `{"parent_type_key":"` + eoDirectiveTypeKey + `","states":["send_to_plan_adding","plan_rejected"],"message_key":"eo_plan_not_open_for_plans"}`
+	eoDDPlanTasks       = `{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"plan_key":"parent_plan","submit_transitions":["submit"],"milestones_key":"milestones"}`
+	eoDDTaskPlanScope = `{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"],` +
+		`"sequence_key":"sequence","zero_keys":["planned_percent","completion_rate"],"whole_keys":["time_standard_days"],` +
+		`"locked_states":["submitted","approved","closed"],` +
+		`"locked_keys":["task_text","owner","time_standard_days","planned_percent","sequence","parent_plan","milestone"],` +
+		`"milestone_key":"milestone","milestones_key":"milestones"}`
+	eoDDTaskReasonsDraft = `{"reason_key":"change_reason","date_keys":["due_date"],"owner_keys":["owner","responsible_party"],"scope_keys":["task_text"],` +
+		`"waive_link_key":"parent_plan","waive_states":["draft"]}`
+	eoDDPlanReasonsDraft = `{"reason_key":"change_reason","date_keys":["plan_start","plan_submission_date"],"owner_keys":["plan_owner"],` +
+		`"scope_keys":["plan_summary","key_deliverables","targets"],"waive_own_states":["draft"]}`
+)
+
+var eoDDPlanHeaderKeys = []string{"plan_name", "plan_summary", "plan_owner", "plan_start", "plan_submission_date",
+	"key_deliverables", "targets", "monitoring_indicators", "key_risks", "milestones", "approving_body", "approved_by", "approval_date"}
+
+func eoDDPlanScope(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoExecutionPlanTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	var states []models.WorkflowState
+	if err := tx.Where("workflow_id = ? AND code IN ?", wf.ID, []string{"submitted", "approved"}).Find(&states).Error; err != nil {
+		return fmt.Errorf("read states of %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	stateIDs := map[string]uuid.UUID{}
+	for _, st := range states {
+		stateIDs[st.Code] = st.ID
+	}
+	if stateIDs["submitted"] == uuid.Nil || stateIDs["approved"] == uuid.Nil {
+		return fmt.Errorf("workflow of %q lacks submitted or approved", eoExecutionPlanTypeKey)
+	}
+	milestones := []eoDDField{{key: "milestones", label: "Milestones", labelAr: "المراحل الرئيسية",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, atStates: []string{"submitted"},
+		help:   "One milestone per line. Optionally add | and a target date, for example: Design approved | 2027-03-31",
+		helpAr: "مرحلة واحدة في كل سطر. يمكن إضافة | وتاريخ مستهدف، مثل: اعتماد التصميم | 2027-03-31"}}
+	if err := eoDDApplyFields(tx, plan.ID, milestones, stateIDs, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	var deliverables models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ?", plan.ID, "key_deliverables").Limit(1).Find(&deliverables).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "key_deliverables", err)
+	}
+	if err := eoDDInsertAfter(tx, plan.ID, deliverables.SortOrder, "milestones"); err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key IN ? AND deleted_at IS NULL", plan.ID, eoDDPlanHeaderKeys).
+		Update("is_locked_after_state_id", stateIDs["approved"])
+	if res.Error != nil {
+		return fmt.Errorf("lock the header of %q after approval: %w", eoExecutionPlanTypeKey, res.Error)
+	}
+
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	milestone := []eoDDField{{key: "milestone", label: "Milestone", labelAr: "المرحلة",
+		kind: models.EOKindText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The milestone of the selected plan this task belongs to.", helpAr: "مرحلة الخطة المختارة التي تنتمي إليها هذه المهمة."}}
+	if err := eoDDApplyFields(tx, task.ID, milestone, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	var parentPlan models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ?", task.ID, "parent_plan").Limit(1).Find(&parentPlan).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "parent_plan", err)
+	}
+	if err := eoDDInsertAfter(tx, task.ID, parentPlan.SortOrder, "milestone"); err != nil {
+		return err
+	}
+
+	if err := eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanScope); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "reasoned_changes", eoDDTaskReasonsDraft); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "reasoned_changes", eoDDPlanReasonsDraft); err != nil {
+		return err
+	}
+	if _, _, err := eoAddCapability(tx, eoExecutionPlanTypeKey, "parent_state", eoDDPlanParentState); err != nil {
+		return err
+	}
+	_, _, err = eoAddCapability(tx, eoExecutionPlanTypeKey, "plan_tasks", eoDDPlanTasks)
+	return err
+}
+
+func eoDDInsertAfter(tx *gorm.DB, typeID uuid.UUID, after int, key string) error {
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND sort_order > ? AND key <> ?", typeID, after, key).
+		Update("sort_order", gorm.Expr("sort_order + 1")).Error; err != nil {
+		return fmt.Errorf("make room for %q: %w", key, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", typeID, key).
+		Update("sort_order", after+1).Error; err != nil {
+		return fmt.Errorf("place %q: %w", key, err)
+	}
+	return nil
 }
