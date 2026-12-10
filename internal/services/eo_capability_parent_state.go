@@ -17,6 +17,7 @@ const (
 type eoParentStateConfig struct {
 	ParentTypeKey string   `json:"parent_type_key"`
 	States        []string `json:"states"`
+	MessageKey    string   `json:"message_key"`
 }
 
 type eoParentStateCapability struct {
@@ -71,5 +72,9 @@ func (c *eoParentStateCapability) Validate(ctx context.Context, read EOCapabilit
 	if eoHas(conf.States, code) {
 		return nil, nil
 	}
-	return map[string]string{eoParentStateErrorKey: i18n.Tf(ctx, "eo_parent_not_started", parent.Reference)}, nil
+	msg := conf.MessageKey
+	if msg == "" {
+		msg = "eo_parent_not_started"
+	}
+	return map[string]string{eoParentStateErrorKey: i18n.Tf(ctx, msg, parent.Reference)}, nil
 }

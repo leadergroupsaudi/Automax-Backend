@@ -1318,7 +1318,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if err := eoValidationError(capErrs); err != nil {
 			return err
 		}
-		guardErrs, err := eoCapabilitiesCheckUpdate(ctx, caps, fresh, before, eoFlattenStored(fresh), req.Values)
+		guardErrs, err := eoCapabilitiesCheckUpdate(ctx, capRead, caps, fresh, before, eoFlattenStored(fresh), req.Values)
 		if err != nil {
 			return err
 		}

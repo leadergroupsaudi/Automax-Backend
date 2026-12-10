@@ -72,9 +72,26 @@ info:
       `due_date` must not be later than the decision's (`400`, `due_date` error).
     - Tasks hang off an assignment, never the decision itself (`400`, `parent_record_id` error). When the
       decision needs a plan, a new task must name `parent_plan`: a plan of the same decision that is the
-      active, non-rejected version (`400`, `parent_plan` error). Tasks may be added while the plan is
-      still a draft. Task, Obstacle, Plan and Assignment take priority, classification and owning body
-      from the decision.
+      active, non-rejected version (`400`, `parent_plan` error). Tasks may be added only while the plan is
+      a draft: once it is `submitted`, `approved` or `closed`, a new task naming it is refused (`400`,
+      `parent_plan` error) and an edit to a task's `task_text`, `owner`, `time_standard_days`,
+      `planned_percent`, `sequence`, `parent_plan` or `milestone` is refused (`400`, error on that field).
+      Actual %, steps and other fields stay editable. Task, Obstacle, Plan and Assignment take priority,
+      classification and owning body from the decision.
+    - Plan creation: an `eo_execution_plan` is created only while its decision is in `send_to_plan_adding`
+      or `plan_rejected` (`400`, `parent_record_id` error).
+    - Milestones: a plan's `milestones` is text with one milestone per line, optionally followed by `|`
+      and a target date (`Design approved | 2027-03-31`). It is required to `submit`; a malformed line
+      or a repeated name is refused (`400`, `milestones` error). A task's `milestone` must be one of the
+      names on its plan's list and is required when that plan lists milestones (`400`, `milestone`
+      error); it is checked on create and whenever the milestone or the plan changes.
+    - Plan `submit` is refused (`400`, `tasks` error) while no task names the plan in `parent_plan`.
+    - Once a plan has been `approved`, its header (`plan_name`, `plan_summary`, `plan_owner`, `plan_start`,
+      `plan_submission_date`, `key_deliverables`, `targets`, `monitoring_indicators`, `key_risks`,
+      `milestones`, `approving_body`, `approved_by`, `approval_date`) can no longer be changed (`400`,
+      error on that field). Resending the stored value is allowed.
+    - A task's `time_standard_days` must be a whole number of days, 1 or more (`400`,
+      `time_standard_days` error).
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
       an optional `approving_body` (org unit) for an approving entity.
     - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
@@ -100,7 +117,9 @@ info:
       `responsible_party`; plan `plan_owner`) or changing the scope (directive `description`; assignment
       `scope`; task `task_text`; plan `plan_summary`, `key_deliverables`, `targets`) is refused (`400`,
       `change_reason` error) unless the same request sends a new `change_reason`. Setting a value that was
-      empty is not a change. The reason is saved on the history row and as a `change_reason` comment.
+      empty is not a change. No reason is asked for a plan edited while it is a `draft`, nor for a task
+      whose `parent_plan` is a `draft` plan. The reason is saved on the history row and as a
+      `change_reason` comment.
     - A task's `start` is open to anyone who may update tasks (no fixed role).
     - Non-cooperation (AC-19): a task's `report_non_cooperation` step (Open → Open, In progress → In progress)
       is run by the task owner only (`400`, `transition` error otherwise). It needs a `comment`, at least one
