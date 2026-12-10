@@ -198,12 +198,15 @@ func eoMergeFieldErrors(dst, src map[string]string) map[string]string {
 func eoDiffValues(before, after map[string]any) (old, updated map[string]any) {
 	old, updated = map[string]any{}, map[string]any{}
 	for k, v := range after {
+		if eoIsEmpty(before[k]) && eoIsEmpty(v) {
+			continue
+		}
 		if !eoValuesEqual(before[k], v) {
 			old[k], updated[k] = before[k], v
 		}
 	}
 	for k, v := range before {
-		if _, ok := after[k]; !ok {
+		if _, ok := after[k]; !ok && !eoIsEmpty(v) {
 			old[k], updated[k] = v, nil
 		}
 	}
