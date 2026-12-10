@@ -964,7 +964,7 @@ type IncidentResponse struct {
 	CurrentState          *WorkflowStateResponse  `json:"current_state,omitempty"`
 	Assignee              *UserResponse           `json:"assignee,omitempty"`
 	Assignees             []UserResponse          `json:"assignees,omitempty"`
-	DriverName            *string                 `json:"driver_name,omitempty"`
+	DriverName            *string                 `json:"driver_name"`
 	Department            *DepartmentResponse     `json:"department,omitempty"`
 	Location              *LocationResponse       `json:"location,omitempty"`
 	Latitude              *float64                `json:"latitude,omitempty"`

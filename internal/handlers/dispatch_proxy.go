@@ -100,7 +100,14 @@ func (h *DispatchProxy) SetUsers(users dispatchUserLookup) {
 
 func (h *DispatchProxy) assignmentBody(c *fiber.Ctx, tail string) []byte {
 	body := c.Body()
-	if h == nil || !assignmentWrite(c.Method(), tail) || len(bytes.TrimSpace(body)) == 0 {
+	if h == nil || len(bytes.TrimSpace(body)) == 0 {
+		return body
+	}
+	tail = strings.Trim(tail, "/")
+	if c.Method() == http.MethodPost && (tail == "fire-station-alerts" || strings.HasSuffix(tail, "/fire-station-alerts")) {
+		return h.stampLoginName(c, body, "user_name")
+	}
+	if !assignmentWrite(c.Method(), tail) {
 		return body
 	}
 	userID, _ := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
@@ -119,6 +126,27 @@ func (h *DispatchProxy) assignmentBody(c *fiber.Ctx, tail string) []byte {
 	} else {
 		delete(payload, "accepted_by_name")
 	}
+	stamped, err := json.Marshal(payload)
+	if err != nil {
+		return body
+	}
+	return stamped
+}
+
+func (h *DispatchProxy) stampLoginName(c *fiber.Ctx, body []byte, field string) []byte {
+	userID, _ := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
+	if userID == uuid.Nil {
+		return body
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+		return body
+	}
+	name := h.userName(c.UserContext(), userID)
+	if name == "" {
+		return body
+	}
+	payload[field] = name
 	stamped, err := json.Marshal(payload)
 	if err != nil {
 		return body

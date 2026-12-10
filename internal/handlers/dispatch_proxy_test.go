@@ -91,6 +91,35 @@ func TestDispatchProxyForwardsFireStationAlert(t *testing.T) {
 	}
 }
 
+func TestDispatchProxyStampsDispatcherOnFireStationAlert(t *testing.T) {
+	var got string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"message":"fire stations alerted"}`))
+	}))
+	t.Cleanup(upstream.Close)
+	proxy := NewDispatchProxy(upstream.URL)
+	proxy.SetUsers(fakeDispatchUsers{})
+	userID := uuid.New()
+	app := fiber.New()
+	app.Post("/api/v1/dispatch/*", func(c *fiber.Ctx) error {
+		c.Locals(constants.ContextKeys.UserID, userID)
+		return proxy.Forward(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/dispatch/fire-station-alerts", strings.NewReader(`{"service_point_ids":["6fe332a8-dee8-40c6-ba6b-c1436c7963e4"],"all":false,"user_name":"Someone Else"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(got, `"user_name":"Super Admin"`) || strings.Contains(got, "Someone Else") {
+		t.Fatalf("status %d body %s", resp.StatusCode, got)
+	}
+}
+
 func TestDispatchProxyReportsMissingRegistry(t *testing.T) {
 	app := fiber.New()
 	app.Get("/api/v1/dispatch/*", NewDispatchProxy("").Forward)
