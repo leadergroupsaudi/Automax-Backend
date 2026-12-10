@@ -140,6 +140,9 @@ info:
     - The first assignment reaching `active` runs `start_execution` (or `activate` when no plan is needed).
     - An open obstacle (on the decision or any of its assignments) runs `report_obstacle` on the
       assignment and the decision; when every obstacle is closed they `resume`.
+    - An obstacle can be created only under an assignment that is `active` or `obstacles` (work has
+      started). Under an `assigned` or `received` assignment the create returns 400 with an error on
+      `parent_record_id`.
     - When every assignment is `completed` or `verified`, `request_closure` runs and the decision becomes
       `completed`. The closure outcome (`implementation_outcome`, `actual_completion_date`,
       `final_deliverables`) is required at `closed`: it may be sent with `request_closure` and must be
@@ -161,6 +164,9 @@ info:
     matching state; `report_obstacle` needs an open obstacle and `resume` needs none; `request_closure`
     needs every assignment completed. `activate` ("Assign directly") and `start_execution` may also be
     run by hand without waiting for an assignment to start.
+    `report_obstacle` and `resume` are never listed by `GET /eo-records/{id}/transitions` on a decision
+    or an assignment: the system runs them when an obstacle is created or the last one closes. To
+    report an obstacle, create an `eo_obstacle` record under the assignment.
     An obstacle needs `corrective_action` before it can be actioned or closed, and the Office's
     `office_action` to close.
 

@@ -35,6 +35,7 @@ const (
 	eoDirDrfAssignedUserStep   = "dir_drf_assignment_assigned_user"
 	eoDirDrfLateEverywhereStep = "dir_drf_late_reason_every_type"
 	eoDirDrfSRSv04Step         = "dir_drf_srs_v04_sync"
+	eoDirDrfObstacleStartStep  = "dir_drf_obstacle_started_work"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -69,6 +70,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfAssignedUserStep, eoDDAssignmentAssignedUser, "an assignment names its assigned user; the assigned user and the point of contact must belong to the assigned body"},
 	{eoDirDrfLateEverywhereStep, eoDDLateReasonEveryType, "every late record needs a delay reason and a corrective action before it is edited or moved"},
 	{eoDirDrfSRSv04Step, eoDDSyncSRSv04, "aligned with SRS v0.4: delay reasons live on obstacles only, tasks track progress only, the assignment owner is the body head, Delegated To is set at execution"},
+	{eoDirDrfObstacleStartStep, eoDDObstacleNeedsStartedWork, "an obstacle is raised only on an assignment whose work has started"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2273,4 +2275,11 @@ func eoDDNonCoopRaiseHE(tx *gorm.DB) error {
 		}
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "noncoop_meeting", eoNonCoopMeetingConfigHE)
+}
+
+const eoDDObstacleParentState = `{"parent_type_key":"` + eoAssignmentTypeKey + `","states":["active","obstacles"]}`
+
+func eoDDObstacleNeedsStartedWork(tx *gorm.DB) error {
+	_, _, err := eoAddCapability(tx, eoObstacleTypeKey, "parent_state", eoDDObstacleParentState)
+	return err
 }
