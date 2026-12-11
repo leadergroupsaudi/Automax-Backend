@@ -61,6 +61,9 @@ info:
     - `org_unit_manager` on the decision is the manager of `owning_body_id`, recomputed on every save;
       empty when the department has none. `supporting_user` on an assignment defaults to the manager of
       `assigned_body` when it is empty, and may be sent to name someone else.
+    - `role` on an assignment is no longer asked. The decision's own unit gets the Primary assignment
+      automatically; an assignment created by a user with no `role` is saved as `supporting`. Sending
+      `primary` for any other body, or naming the decision's own unit again, still answers 400.
     - `plan_required` applies to `record_kind` = `decision` only. For a `directive` it is cleared on every
       save, so a directive never takes the plan route.
     - `previous_record` (optional) names an earlier `eo_directive`. When set, the save also writes an
@@ -111,6 +114,10 @@ info:
     - The decision's plan-driven steps (`submit_plan`, `resubmit_plan`, `approve_plan`, `reject_plan`,
       `reopen_plan`, `start_execution`) run automatically from the plan and are never listed by
       `GET /eo-records/{id}/transitions`.
+    - `org_unit_manager` defaults to the head (manager) of `owning_body_id` and may be changed to another
+      user of that unit or one of its sub-units (`400`, `org_unit_manager` error otherwise). Changing
+      `owning_body_id` without sending a new `org_unit_manager` resets it to the new unit's head.
+      `origin_date` is labelled "Decision/Directive Date".
     - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
       (`start_date` = today). `activate` and `send_for_plan` (leaving Draft) are refused (`400`, `status`
       error) while the decision has no Primary assignment for its owning body.

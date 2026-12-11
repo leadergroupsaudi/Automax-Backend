@@ -40,6 +40,8 @@ const (
 	eoDirDrfPlanDecisionStep   = "dir_drf_plan_decision"
 	eoDirDrfTaskProgressStep   = "dir_drf_task_progress"
 	eoDirDrfClosureRequestStep = "dir_drf_closure_request"
+	eoDirDrfRegisterFormStep   = "dir_drf_register_form"
+	eoDirDrfSupportingOnlyStep = "dir_drf_assignment_supporting_only"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -79,6 +81,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanDecisionStep, eoDDPlanDecision, "approving a plan moves the decision on to Active; rejecting one needs a reason of 20 characters or more, keeps it read-only and sends the decision back to Send to Plan Adding"},
 	{eoDirDrfTaskProgressStep, eoDDTaskProgress, "a task's Actual % is a whole number from 0 to 100, typed only while the decision is Active, and 100% needs completion evidence"},
 	{eoDirDrfClosureRequestStep, eoDDClosureRequest, "the DA requests closure with the outcome, deliverables and evidence once the tasks reach 100%; the Executive Office is notified"},
+	{eoDirDrfRegisterFormStep, eoDDRegisterForm, "the organizational unit manager defaults to the unit's head and can be changed to someone of that unit; Decision Date reads Decision/Directive Date"},
+	{eoDirDrfSupportingOnlyStep, eoDDAssignmentSupportingOnly, "an assignment added by hand is a supporting one: its role is no longer asked and defaults to Supporting"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2597,4 +2601,58 @@ func eoDDClosureRequest(tx *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+const (
+	eoDDDirectiveManagerEditable = `{"pairs":[{"body_key":"owning_body_id","manager_key":"org_unit_manager","default_only":true}]}`
+	eoDDDirectiveMembers         = `{"pairs":[{"body_key":"owning_body_id","user_keys":["org_unit_manager"]}]}`
+)
+
+func eoDDRegisterForm(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "org_unit_manager").
+		Updates(map[string]any{"provenance": models.EOProvenanceUser, "formula": "", "recompute_on": datatypes.JSON(`[]`),
+			"help_text":    "Defaults to the head of the selected organizational unit. It can be changed to another person of that unit.",
+			"help_text_ar": "يساوي رئيس الوحدة التنظيمية المختارة افتراضياً، ويمكن تغييره إلى شخص آخر من الوحدة نفسها."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q editable: %w", "org_unit_manager", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoDirectiveTypeKey, res.RowsAffected, "org_unit_manager")
+	}
+	res = tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "origin_date").
+		Updates(map[string]any{"label": "Decision/Directive Date", "label_ar": "تاريخ القرار أو التوجيه"})
+	if res.Error != nil {
+		return fmt.Errorf("rename %q: %w", "origin_date", res.Error)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "body_manager", eoDDDirectiveManagerEditable); err != nil {
+		return err
+	}
+	_, _, err = eoAddCapability(tx, eoDirectiveTypeKey, "body_members", eoDDDirectiveMembers)
+	return err
+}
+
+const eoDDAssignmentBodiesSupporting = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","decision_type_key":"` + eoDirectiveTypeKey + `",` +
+	`"body_key":"assigned_body","role_key":"role","primary_value":"primary","owner_key":"owning_body_id","due_key":"due_date",` +
+	`"default_value":"supporting"}`
+
+func eoDDAssignmentSupportingOnly(tx *gorm.DB) error {
+	at, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", at.ID, "role").
+		Updates(map[string]any{"required_mode": models.EORequiredNever, "required_at_state_ids": datatypes.JSON(`[]`),
+			"help_text":    "Set by the system: the decision's own unit is the Primary assignment, every other assignment is Supporting.",
+			"help_text_ar": "يحدده النظام: جهة القرار هي التكليف الرئيسي، وكل تكليف آخر مساند."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q optional: %w", "role", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoAssignmentTypeKey, res.RowsAffected, "role")
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "assignment_bodies", eoDDAssignmentBodiesSupporting)
 }
