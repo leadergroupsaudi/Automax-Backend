@@ -295,6 +295,7 @@ func NewEODueWarningHandler(records repository.EORecordRepository, types reposit
 				log.Printf("eo: record %s: due warning Arabic text not stored: %v", rec.Reference, err)
 			}
 		}
+		eoLinkNotice(ctx, sender, res, t.Key, rec)
 
 		day := eoDueDay(rec.DueDate)
 		if err := records.UpdateValues(ctx, rec.ID, rec.RecordTypeID, map[string]any{

@@ -195,6 +195,7 @@ func NewEODueEscalationHandler(records repository.EORecordRepository, types repo
 				log.Printf("eo: record %s: escalation Arabic text not stored: %v", rec.Reference, err)
 			}
 		}
+		eoLinkNotice(ctx, sender, res, t.Key, rec)
 
 		if err := records.UpdateValues(ctx, rec.ID, rec.RecordTypeID, map[string]any{
 			eoEscalatedForKey:   eoEscalationDay(rec.DueDate),

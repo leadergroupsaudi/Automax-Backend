@@ -92,12 +92,18 @@ func (f *eoEscRoles) FindByCode(_ context.Context, code string) (*models.Role, e
 }
 
 type eoEscSender struct {
-	to []string
+	to   []string
+	meta []*models.NotificationMeta
 }
 
 func (f *eoEscSender) SendNotification(_ context.Context, _ string, _ *string, _ string, to []string, _, _ []string, _, _ string, _ map[string]string, _ []models.AttachmentData, _ *uuid.UUID, _ *uuid.UUID) (*SendNotificationResult, error) {
 	f.to = append(f.to, to...)
-	return nil, nil
+	return &SendNotificationResult{InboxLogIDs: []uuid.UUID{uuid.New()}}, nil
+}
+
+func (f *eoEscSender) SetMetaOnLogs(_ context.Context, _ []uuid.UUID, meta *models.NotificationMeta) error {
+	f.meta = append(f.meta, meta)
+	return nil
 }
 
 func (f *eoEscSender) SetArContentOnLogs(_ context.Context, _ []uuid.UUID, _, _ string) error {
@@ -250,6 +256,13 @@ func TestDueEscalationHandler(t *testing.T) {
 			}
 			if records.values[eoEscalatedLevelKey] != tc.s.level || len(records.history) != 1 || !strings.Contains(records.history[0].Comment, tc.history) {
 				t.Errorf("values %v history %v", records.values, records.history)
+			}
+			key := tc.s.typeKey
+			if key == "" {
+				key = "eo_assignment"
+			}
+			if len(sender.meta) != 1 || sender.meta[0].Type != "eo:"+key || sender.meta[0].ID != records.rec.ID.String() {
+				t.Errorf("escalation not linked to its record: %+v", sender.meta)
 			}
 		})
 	}

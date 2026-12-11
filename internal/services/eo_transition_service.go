@@ -137,6 +137,8 @@ type eoTransitionService struct {
 	// policies loads the escalation policy of a state being entered. Nil means
 	// SLA clocks are not wired: no timer is scheduled or cancelled.
 	policies repository.EscalationPolicyRepository
+	// notices sends the plan and closure notices. Nil means none are sent.
+	notices EOTransitionNotifier
 }
 
 // NewEOTransitionService builds the executor. actions may be nil until Task 15
@@ -576,6 +578,9 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		if err := s.actions.ExecuteActions(ctx, updated, transition, actor); err != nil {
 			log.Printf("eo: record %s: actions of transition %q failed after commit: %v", updated.Reference, transition.Code, err)
 		}
+	}
+	if s.notices != nil {
+		s.notices.Notify(ctx, recType.Key, updated, transition, actor)
 	}
 	s.rollupAfterTransition(ctx, recType, caps, updated, transition, actor, input.Comment)
 	return updated, nil

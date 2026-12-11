@@ -96,13 +96,19 @@ func (f *eoDueDepts) FindByID(_ context.Context, _ uuid.UUID) (*models.Departmen
 type eoDueSender struct {
 	to       []string
 	subjects []string
+	meta     []*models.NotificationMeta
 	err      error
 }
 
 func (f *eoDueSender) SendNotification(_ context.Context, _ string, _ *string, _ string, to []string, _, _ []string, subject, _ string, _ map[string]string, _ []models.AttachmentData, _ *uuid.UUID, _ *uuid.UUID) (*SendNotificationResult, error) {
 	f.to = append(f.to, to...)
 	f.subjects = append(f.subjects, subject)
-	return nil, f.err
+	return &SendNotificationResult{InboxLogIDs: []uuid.UUID{uuid.New()}}, f.err
+}
+
+func (f *eoDueSender) SetMetaOnLogs(_ context.Context, _ []uuid.UUID, meta *models.NotificationMeta) error {
+	f.meta = append(f.meta, meta)
+	return nil
 }
 
 func (f *eoDueSender) SetArContentOnLogs(_ context.Context, _ []uuid.UUID, _, _ string) error {
@@ -244,6 +250,13 @@ func TestDueWarningHandler(t *testing.T) {
 			}
 			if records.values[eoDueWarningSentKey] != tc.s.warning || len(records.history) != 1 || !records.history[0].IsSystemAction || records.history[0].Comment != tc.history {
 				t.Errorf("values %v history %v", records.values, records.history)
+			}
+			key := tc.s.typeKey
+			if key == "" {
+				key = "eo_assignment"
+			}
+			if len(sender.meta) != 1 || sender.meta[0].Type != "eo:"+key || sender.meta[0].ID != records.rec.ID.String() {
+				t.Errorf("warning not linked to its record: %+v", sender.meta)
 			}
 		})
 	}
