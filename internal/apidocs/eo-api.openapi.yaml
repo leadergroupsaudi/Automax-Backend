@@ -1488,7 +1488,7 @@ components:
       type: object
       properties:
         id: { type: string, format: uuid }
-        manager_id: { type: string, format: uuid, nullable: true, description: "The department head: its manager, or its supervisor when no manager is set. Prefills org_unit_manager and supporting_user." }
+        manager_id: { type: string, format: uuid, nullable: true, description: "The department head: its manager; else its supervisor; else the earliest active member of the department holding the Department Manager role. Prefills org_unit_manager and supporting_user." }
         name: { type: string }
         name_ar: { type: string }
         code: { type: string }

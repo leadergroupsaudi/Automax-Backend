@@ -961,6 +961,11 @@ func (r *eoRecordRepository) UserBodies(ctx context.Context, userID uuid.UUID) (
 	return ids, nil
 }
 
+const eoBodyHeadSQL = "COALESCE(departments.manager_id, departments.supervisor_id, (SELECT u.id FROM users u " +
+	"JOIN user_departments ud ON ud.user_id = u.id JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id " +
+	"WHERE ud.department_id = departments.id AND u.is_active AND u.deleted_at IS NULL AND r.deleted_at IS NULL AND r.is_active " +
+	"AND (r.is_department_manager OR r.code = 'department_manager') ORDER BY u.created_at, u.id LIMIT 1))"
+
 func (r *eoRecordRepository) BodyManagers(ctx context.Context, bodyIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	out := map[uuid.UUID]uuid.UUID{}
 	if len(bodyIDs) == 0 {
@@ -972,8 +977,8 @@ func (r *eoRecordRepository) BodyManagers(ctx context.Context, bodyIDs []uuid.UU
 	}
 	if err := r.db.WithContext(ctx).
 		Table("departments").
-		Select("id, COALESCE(manager_id, supervisor_id) AS manager_id").
-		Where("id IN ? AND deleted_at IS NULL", bodyIDs).
+		Select("departments.id, "+eoBodyHeadSQL+" AS manager_id").
+		Where("departments.id IN ? AND departments.deleted_at IS NULL", bodyIDs).
 		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read body managers: %w", err)
 	}
@@ -1058,7 +1063,7 @@ func (r *eoRecordRepository) DirectoryBodies(ctx context.Context) ([]EODirectory
 	var rows []EODirectoryBody
 	if err := r.db.WithContext(ctx).
 		Table("departments").
-		Select("id, name, COALESCE(name_ar, '') AS name_ar, COALESCE(code, '') AS code, COALESCE(type, 'internal') AS type, parent_id, COALESCE(sort_order, 0) AS sort_order, COALESCE(is_active, true) AS is_active, COALESCE(manager_id, supervisor_id) AS manager_id").
+		Select("id, name, COALESCE(name_ar, '') AS name_ar, COALESCE(code, '') AS code, COALESCE(type, 'internal') AS type, parent_id, COALESCE(sort_order, 0) AS sort_order, COALESCE(is_active, true) AS is_active, "+eoBodyHeadSQL+" AS manager_id").
 		Where("deleted_at IS NULL").
 		Order("sort_order, name").
 		Scan(&rows).Error; err != nil {
