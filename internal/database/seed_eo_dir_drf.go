@@ -44,6 +44,7 @@ const (
 	eoDirDrfSupportingOnlyStep = "dir_drf_assignment_supporting_only"
 	eoDirDrfClosureNoticeStep  = "dir_drf_closure_notice_removed"
 	eoDirDrfPlanOptionalStep   = "dir_drf_plan_optional"
+	eoDirDrfConfidentialStep   = "dir_drf_confidentiality_label"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -87,6 +88,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfSupportingOnlyStep, eoDDAssignmentSupportingOnly, "an assignment added by hand is a supporting one: its role is no longer asked and defaults to Supporting"},
 	{eoDirDrfClosureNoticeStep, eoDDRemoveClosureNotice, "the closure request notice is removed; the plan and closure notices tell the Executive Office instead"},
 	{eoDirDrfPlanOptionalStep, eoDDPlanOptional, "a decision that needs no plan may still be sent for plan preparation; a plan is added only while the decision is in Send to Plan Adding"},
+	{eoDirDrfConfidentialStep, eoDDConfidentialityLabel, "Classification reads Confidentiality Level on the decision plan, the assignment and the task"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2653,4 +2655,19 @@ func eoDDPlanOptional(tx *gorm.DB) error {
 		return err
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "parent_state", eoDDPlanParentStateAdding)
+}
+
+func eoDDConfidentialityLabel(tx *gorm.DB) error {
+	for _, key := range []string{eoExecutionPlanTypeKey, eoAssignmentTypeKey, eoTaskTypeKey} {
+		rt, err := eoDDTypeByKey(tx, key)
+		if err != nil {
+			return err
+		}
+		res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", rt.ID, "sensitivity").
+			Updates(map[string]any{"label": "Confidentiality Level", "label_ar": "مستوى السرية"})
+		if res.Error != nil {
+			return fmt.Errorf("relabel %q on %q: %w", "sensitivity", key, res.Error)
+		}
+	}
+	return nil
 }
