@@ -97,6 +97,48 @@ var defaultSMSTemplates = []smsSeed{
 		BodyAR:    "عزيزي {{first_name}} {{last_name}}، هذا تنبيه آلي بتجاوز SLA. عدد البلاغات المتجاوزة: {{incident_count}}. التصنيف: {{classification_name}}. عرض البلاغات: {{sla_page_url}}",
 		Variables: `["first_name","last_name","incident_count","classification_name","sla_page_url"]`,
 	},
+	{
+		Code: "EO_PLAN_REQUESTED_SMS", Name: "EO plan requested", ModuleType: "eo",
+		BodyEN:    "{{reference}}: The Executive Office asked for a plan. Action required: prepare the plan and submit it for approval.",
+		BodyAR:    "{{reference}}: طلب المكتب التنفيذي إعداد خطة. الإجراء المطلوب: إعداد الخطة وتقديمها للاعتماد.",
+		Variables: `["reference"]`,
+	},
+	{
+		Code: "EO_PLAN_SUBMITTED_SMS", Name: "EO plan submitted for approval", ModuleType: "eo",
+		BodyEN:    "{{reference}}: A plan was submitted for approval. Action required: review the plan and approve or reject it.",
+		BodyAR:    "{{reference}}: تم تقديم خطة للاعتماد. الإجراء المطلوب: مراجعة الخطة واعتمادها أو رفضها.",
+		Variables: `["reference"]`,
+	},
+	{
+		Code: "EO_PLAN_APPROVED_SMS", Name: "EO plan approved", ModuleType: "eo",
+		BodyEN:    "{{reference}}: The plan was approved. Action required: start the work and update the progress of your tasks.",
+		BodyAR:    "{{reference}}: تم اعتماد الخطة. الإجراء المطلوب: البدء في التنفيذ وتحديث نسب إنجاز المهام.",
+		Variables: `["reference"]`,
+	},
+	{
+		Code: "EO_PLAN_REJECTED_SMS", Name: "EO plan rejected", ModuleType: "eo",
+		BodyEN:    "{{reference}}: The plan was rejected. Action required: read the reason, fix the plan and submit it again.",
+		BodyAR:    "{{reference}}: تم رفض الخطة. الإجراء المطلوب: مراجعة سبب الرفض وتعديل الخطة وإعادة تقديمها.",
+		Variables: `["reference"]`,
+	},
+	{
+		Code: "EO_CLOSURE_REQUESTED_SMS", Name: "EO closure requested", ModuleType: "eo",
+		BodyEN:    "{{reference}}: Closure was requested. Action required: review the evidence, then close it or reject the closure.",
+		BodyAR:    "{{reference}}: تم طلب الإغلاق. الإجراء المطلوب: مراجعة الأدلة ثم الإغلاق أو رفض الإغلاق.",
+		Variables: `["reference"]`,
+	},
+	{
+		Code: "EO_CLOSURE_APPROVED_SMS", Name: "EO closure approved", ModuleType: "eo",
+		BodyEN:    "{{reference}}: The Executive Office closed this record. Action required: none, the record is archived.",
+		BodyAR:    "{{reference}}: أغلق المكتب التنفيذي هذا السجل. الإجراء المطلوب: لا يوجد، تمت أرشفة السجل.",
+		Variables: `["reference"]`,
+	},
+	{
+		Code: "EO_CLOSURE_REJECTED_SMS", Name: "EO closure rejected", ModuleType: "eo",
+		BodyEN:    "{{reference}}: Closure was rejected. Action required: read the reason, finish the work and request closure again.",
+		BodyAR:    "{{reference}}: تم رفض الإغلاق. الإجراء المطلوب: مراجعة السبب واستكمال العمل ثم طلب الإغلاق مرة أخرى.",
+		Variables: `["reference"]`,
+	},
 }
 
 // SeedDefaultSMSTemplates inserts the default SMS templates that replace formerly

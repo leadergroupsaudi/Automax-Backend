@@ -504,6 +504,7 @@ func main() {
 	services.EOSetAssignmentNotifier(eoRecordService, services.NewEOAssignmentNotifier(userRepo, departmentRepo, notificationService))
 	eoActionExecutor := services.NewEOActionExecutor(eoRecordService, eoRecordRepo, eoTypeRepo, userRepo, departmentRepo, notificationService)
 	eoTransitionService := services.NewEOTransitionServiceWithSLA(eoRecordRepo, eoTypeRepo, workflowRepo, eoActionExecutor, escalationPolicyRepo)
+	services.EOSetTransitionNotifier(eoTransitionService, services.NewEOPlanClosureNotifier(eoRecordRepo, eoTypeRepo, userRepo, departmentRepo, roleRepo, notificationService, redisClient, cfg.FrontendURL))
 
 	eoActionExecutor.SetTransitions(eoTransitionService)
 	services.EOSetStatusRollup(eoRecordService, eoTransitionService)

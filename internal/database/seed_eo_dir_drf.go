@@ -42,6 +42,7 @@ const (
 	eoDirDrfClosureRequestStep = "dir_drf_closure_request"
 	eoDirDrfRegisterFormStep   = "dir_drf_register_form"
 	eoDirDrfSupportingOnlyStep = "dir_drf_assignment_supporting_only"
+	eoDirDrfClosureNoticeStep  = "dir_drf_closure_notice_removed"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -83,6 +84,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfClosureRequestStep, eoDDClosureRequest, "the DA requests closure with the outcome, deliverables and evidence once the tasks reach 100%; the Executive Office is notified"},
 	{eoDirDrfRegisterFormStep, eoDDRegisterForm, "the organizational unit manager defaults to the unit's head and can be changed to someone of that unit; Decision Date reads Decision/Directive Date"},
 	{eoDirDrfSupportingOnlyStep, eoDDAssignmentSupportingOnly, "an assignment added by hand is a supporting one: its role is no longer asked and defaults to Supporting"},
+	{eoDirDrfClosureNoticeStep, eoDDRemoveClosureNotice, "the closure request notice is removed; the plan and closure notices tell the Executive Office instead"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2559,46 +2561,24 @@ func eoDDClosureRequest(tx *gorm.DB) error {
 	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", eoDDDirectiveRollupManualClosure); err != nil {
 		return err
 	}
-	if _, _, err := eoAddCapability(tx, eoDirectiveTypeKey, "closure_request", eoDDClosureRequestConfig); err != nil {
-		return err
-	}
+	_, _, err = eoAddCapability(tx, eoDirectiveTypeKey, "closure_request", eoDDClosureRequestConfig)
+	return err
+}
 
-	var role models.Role
-	if err := tx.Where("code = ?", "executive_office").Limit(1).Find(&role).Error; err != nil {
-		return fmt.Errorf("read role %q: %w", "executive_office", err)
-	}
-	if role.ID == uuid.Nil {
-		log.Printf("EO DIR/DRF seed: role %q not found; the closure request notice was skipped", "executive_office")
-		return nil
-	}
+// eoDDRemoveClosureNotice deletes the closure request notice that dir_drf_closure_request used to
+// add. The plan and closure notices (AMAX-5165) tell the Executive Office now, so it went out twice.
+func eoDDRemoveClosureNotice(tx *gorm.DB) error {
 	var wf models.Workflow
 	if err := tx.Where("code = ?", eoWorkflowCode(eoDirectiveTypeKey)).Limit(1).Find(&wf).Error; err != nil {
 		return fmt.Errorf("read workflow of %q: %w", eoDirectiveTypeKey, err)
 	}
-	var steps []models.WorkflowTransition
-	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "request_closure").Find(&steps).Error; err != nil {
-		return fmt.Errorf("read transition %q: %w", "request_closure", err)
+	if wf.ID == uuid.Nil {
+		return nil
 	}
-	cfg, _ := json.Marshal(map[string]any{
-		"recipients": []string{"role_id:" + role.ID.String()},
-		"title":      "Closure requested on {{reference}}",
-		"message":    "Closure of {{reference}} has been requested with its outcome, deliverables and evidence. Review it and close it or reject the closure.",
-	})
-	for _, tr := range steps {
-		var n int64
-		if err := tx.Model(&models.TransitionAction{}).Where("transition_id = ? AND action_type = ?", tr.ID, "notification").Count(&n).Error; err != nil {
-			return fmt.Errorf("check the closure notice on %q: %w", tr.Code, err)
-		}
-		if n > 0 {
-			continue
-		}
-		if err := tx.Create(&models.TransitionAction{
-			ID: uuid.New(), TransitionID: tr.ID, ActionType: "notification",
-			Name: "Closure request notice", Description: "Tells the Executive Office that closure was requested.",
-			Config: string(cfg), IsActive: true, ExecutionOrder: 10,
-		}).Error; err != nil {
-			return fmt.Errorf("create the closure notice on %q: %w", tr.Code, err)
-		}
+	if err := tx.Where("action_type = ? AND name = ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)",
+		"notification", "Closure request notice", wf.ID, "request_closure").
+		Delete(&models.TransitionAction{}).Error; err != nil {
+		return fmt.Errorf("remove the closure request notice: %w", err)
 	}
 	return nil
 }
