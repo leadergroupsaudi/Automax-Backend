@@ -16,6 +16,8 @@ type EscalationPolicyRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*models.EscalationPolicy, error)
 	List(ctx context.Context) ([]models.EscalationPolicy, error)
 	ListActive(ctx context.Context) ([]models.EscalationPolicy, error)
+	// FindActiveByDepartment returns the department's active policy, or nil if it has none.
+	FindActiveByDepartment(ctx context.Context, departmentID uuid.UUID) (*models.EscalationPolicy, error)
 
 	// Step management — full replacement of all steps for a policy
 	SetSteps(ctx context.Context, policyID uuid.UUID, steps []models.EscalationPolicyStep) error
@@ -58,6 +60,7 @@ func (r *escalationPolicyRepository) FindByID(ctx context.Context, id uuid.UUID)
 		Preload("Steps.Targets").
 		Preload("Steps.Targets.Department").
 		Preload("Steps.Targets.Role").
+		Preload("Department").
 		First(&policy, "id = ?", id).Error
 	if err != nil {
 		return nil, err
@@ -74,9 +77,29 @@ func (r *escalationPolicyRepository) List(ctx context.Context) ([]models.Escalat
 		Preload("Steps.Targets").
 		Preload("Steps.Targets.Department").
 		Preload("Steps.Targets.Role").
+		Preload("Department").
 		Order("created_at DESC").
 		Find(&policies).Error
 	return policies, err
+}
+
+func (r *escalationPolicyRepository) FindActiveByDepartment(ctx context.Context, departmentID uuid.UUID) (*models.EscalationPolicy, error) {
+	var policies []models.EscalationPolicy
+	err := r.db.WithContext(ctx).
+		Where("department_id = ? AND is_active = true", departmentID).
+		Preload("Steps", func(db *gorm.DB) *gorm.DB {
+			return db.Order("step_order ASC")
+		}).
+		Preload("Steps.Targets").
+		Preload("Steps.Targets.Department").
+		Preload("Steps.Targets.Role").
+		Order("created_at ASC").
+		Limit(1).
+		Find(&policies).Error
+	if err != nil || len(policies) == 0 {
+		return nil, err
+	}
+	return &policies[0], nil
 }
 
 func (r *escalationPolicyRepository) ListActive(ctx context.Context) ([]models.EscalationPolicy, error) {

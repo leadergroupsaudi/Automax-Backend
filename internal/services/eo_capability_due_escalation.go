@@ -28,6 +28,12 @@ var eoEscalationLevelNames = []string{"the direct manager", "the grade above", "
 
 const eoExecutiveOfficeRole = "executive_office"
 
+// EOEscalationPolicies gives the people one step of a department's escalation policy names,
+// and who they are for the History line. No policy or no such step gives nobody.
+type EOEscalationPolicies interface {
+	DepartmentStepUsers(ctx context.Context, departmentID uuid.UUID, step int) ([]models.User, string, error)
+}
+
 type eoDueEscalationCapability struct {
 	eoConstrainsNoWorkflow
 }
@@ -126,7 +132,7 @@ func eoEscalationDay(due *time.Time) string {
 }
 
 // NewEODueEscalationHandler tells the next person up that an open item is late.
-func NewEODueEscalationHandler(records repository.EORecordRepository, types repository.EORecordTypeRepository, timers repository.EOTimerRepository, users repository.UserRepository, depts repository.DepartmentRepository, roles repository.RoleRepository, sender EOAssignmentNoticeSender) EOTimerHandler {
+func NewEODueEscalationHandler(records repository.EORecordRepository, types repository.EORecordTypeRepository, timers repository.EOTimerRepository, users repository.UserRepository, depts repository.DepartmentRepository, roles repository.RoleRepository, policies EOEscalationPolicies, sender EOAssignmentNoticeSender) EOTimerHandler {
 	return func(ctx context.Context, timer models.EOTimer) error {
 		var p eoDueEscalationPayload
 		if err := json.Unmarshal(timer.Payload, &p); err != nil {
@@ -174,7 +180,7 @@ func NewEODueEscalationHandler(records repository.EORecordRepository, types repo
 			return fmt.Errorf("due escalation: record type %q has no department and owner to escalate from", t.Key)
 		}
 
-		to, who := eoEscalationTargets(ctx, p.Level, values, spec, users, depts, roles)
+		to, who := eoEscalationTargets(ctx, p.Level, values, spec, users, depts, roles, policies)
 		recipients := eoNoticeRecipients{seen: map[string]bool{}}
 		for _, id := range to {
 			recipients.add(ctx, users, id)
@@ -213,12 +219,27 @@ func NewEODueEscalationHandler(records repository.EORecordRepository, types repo
 	}
 }
 
-// eoEscalationTargets finds who a level goes to: 1 the department's managers, 2 the department's
-// supervisor or else the managers of the department above, 3 the Executive Office. A level that
-// finds nobody goes to the Executive Office.
-func eoEscalationTargets(ctx context.Context, level int, values map[string]any, spec eoAssignmentNoticeSpec, users repository.UserRepository, depts repository.DepartmentRepository, roles repository.RoleRepository) ([]uuid.UUID, string) {
+// eoEscalationTargets finds who a level goes to. If the record's department has an escalation
+// policy, its step with the same number decides. Otherwise: 1 the department's managers, 2 the
+// department's supervisor or else the managers of the department above, 3 the Executive Office.
+// A level that finds nobody goes to the Executive Office.
+func eoEscalationTargets(ctx context.Context, level int, values map[string]any, spec eoAssignmentNoticeSpec, users repository.UserRepository, depts repository.DepartmentRepository, roles repository.RoleRepository, policies EOEscalationPolicies) ([]uuid.UUID, string) {
+	dept := eoEscalationDepartment(ctx, values, spec, users, depts)
+	if dept != nil && policies != nil {
+		list, who, err := policies.DepartmentStepUsers(ctx, dept.ID, level)
+		if err != nil {
+			log.Printf("eo: escalation policy of %q: %v", dept.Name, err)
+		}
+		if len(list) > 0 {
+			ids := make([]uuid.UUID, 0, len(list))
+			for _, u := range list {
+				ids = append(ids, u.ID)
+			}
+			return ids, who
+		}
+	}
 	if level < len(eoEscalationLevelNames) {
-		if dept := eoEscalationDepartment(ctx, values, spec, users, depts); dept != nil {
+		if dept != nil {
 			if level == 1 {
 				if ids := eoDepartmentManagers(ctx, dept, users, roles); len(ids) > 0 {
 					return ids, eoEscalationLevelNames[0]

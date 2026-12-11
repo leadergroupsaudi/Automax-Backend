@@ -1086,7 +1086,8 @@ var messages = map[string][2]string{
 	"comment_text_required": {"Comment text is required", "نص التعليق مطلوب"},
 
 	// Escalation
-	"escalation_policy_not_found": {"Escalation policy not found", "سياسة التصعيد غير موجودة"},
+	"escalation_policy_not_found":        {"Escalation policy not found", "سياسة التصعيد غير موجودة"},
+	"escalation_policy_department_taken": {"This department already has an active escalation policy", "لهذه الإدارة سياسة تصعيد نشطة بالفعل"},
 
 	// Review
 	"only_update_draft_cycle": {"Can only update cycles in draft status", "يمكن تعديل الدورات في حالة المسودة فقط"},
