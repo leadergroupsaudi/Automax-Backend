@@ -39,10 +39,8 @@ info:
     Parent statuses: `draft`, `send_to_plan_adding`, `send_to_approve_plan`, `plan_approved`, `plan_rejected`,
     `active`, `obstacles`, `completed`, `closure_rejected`, `closed`. `send_for_plan` runs only when
     `plan_required` is `plan`, `activate` only when it is not; `approve_plan` and `start_execution` need an
-    approved plan. A `decision` with `plan_required` = `no_need` may take either step: `send_for_plan`
-    (the plan is optional; the plan flow then runs as usual) or `activate`. The transitions list follows
-    the same rule: `send_for_plan` is never offered on a `directive`, and `activate` is not offered when
-    `plan_required` is `plan`. An `eo_execution_plan` is created only while its decision is in
+    approved plan. The transitions list follows the same rule: `send_for_plan` is not offered on a
+    `directive` or when `plan_required` is `no_need`, and `activate` is not offered when it is `plan`. An `eo_execution_plan` is created only while its decision is in
     `send_to_plan_adding`; any other status answers 400 on `parent_record_id`. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed`, `verified`.
     The body (or the Executive Office on its behalf) runs `confirm_receipt` (assigned → received) at any
     time, before the plan, with `assignment_owner` (Point of Contact, required) and optional `receipt_notes`.

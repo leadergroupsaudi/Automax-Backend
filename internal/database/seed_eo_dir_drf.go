@@ -46,6 +46,7 @@ const (
 	eoDirDrfPlanOptionalStep   = "dir_drf_plan_optional"
 	eoDirDrfConfidentialStep   = "dir_drf_confidentiality_label"
 	eoDirDrfPlanStagesStep     = "dir_drf_plan_stage_rows"
+	eoDirDrfNoPlanStep         = "dir_drf_no_plan_closed"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -91,6 +92,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanOptionalStep, eoDDPlanOptional, "a decision that needs no plan may still be sent for plan preparation; a plan is added only while the decision is in Send to Plan Adding"},
 	{eoDirDrfConfidentialStep, eoDDConfidentialityLabel, "Classification reads Confidentiality Level on the decision plan, the assignment and the task"},
 	{eoDirDrfPlanStagesStep, eoDDPlanStageRows, "the plan's milestones read Stages, one row per stage with its target date, duration, owning body and expected output; a task picks its Stage"},
+	{eoDirDrfNoPlanStep, eoDDNoPlanClosed, "a decision registered with Plan = No plan is assigned directly and takes no plan"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2699,4 +2701,8 @@ func eoDDPlanStageRows(tx *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+func eoDDNoPlanClosed(tx *gorm.DB) error {
+	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "plan_route", eoDDPlanRouteByKind)
 }
