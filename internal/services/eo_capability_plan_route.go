@@ -42,6 +42,20 @@ type eoPlanRouteConfig struct {
 	ApproveTransitions []string `json:"approve_transitions"`
 	KindKey            string   `json:"kind_key"`
 	PlanKinds          []string `json:"plan_kinds"`
+	OptionalValues     []string `json:"optional_values"`
+}
+
+func (conf eoPlanRouteConfig) planOptional(values map[string]any) bool {
+	if len(conf.OptionalValues) == 0 {
+		return false
+	}
+	if conf.KindKey != "" && values[conf.KindKey] != nil {
+		kind := strings.TrimSpace(fmt.Sprint(values[conf.KindKey]))
+		if kind != "" && !eoPlanRouteHas(conf.PlanKinds, kind) {
+			return false
+		}
+	}
+	return eoPlanNeeded(conf.OptionalValues, values[conf.PlanRequiredKey])
 }
 
 // The field a refusal about an unapproved plan is reported on. No field
@@ -138,7 +152,7 @@ func (c *eoPlanRouteCapability) OnTransition(ctx context.Context, read EOCapabil
 
 	switch {
 	case eoPlanRouteHas(conf.PlanTransitions, t.Code):
-		if !needsPlan {
+		if !needsPlan && !conf.planOptional(eoFlattenStored(rec)) {
 			return eoValidationError(map[string]string{conf.PlanRequiredKey: i18n.Tf(ctx, "eo_plan_route_not_needed", rec.Reference)})
 		}
 	case eoPlanRouteHas(conf.DirectTransitions, t.Code):
@@ -193,7 +207,7 @@ func (c *eoPlanRouteCapability) Offers(rec *models.EORecord, t *models.WorkflowT
 			return false, nil
 		}
 	}
-	return needsPlan || eoIsEmpty(values[conf.PlanRequiredKey]), nil
+	return needsPlan || conf.planOptional(values) || eoIsEmpty(values[conf.PlanRequiredKey]), nil
 }
 
 func (c *eoPlanRouteCapability) ValidateWorkflow(cfg datatypes.JSON, wf *models.Workflow) error {

@@ -43,6 +43,7 @@ const (
 	eoDirDrfRegisterFormStep   = "dir_drf_register_form"
 	eoDirDrfSupportingOnlyStep = "dir_drf_assignment_supporting_only"
 	eoDirDrfClosureNoticeStep  = "dir_drf_closure_notice_removed"
+	eoDirDrfPlanOptionalStep   = "dir_drf_plan_optional"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -85,6 +86,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfRegisterFormStep, eoDDRegisterForm, "the organizational unit manager defaults to the unit's head and can be changed to someone of that unit; Decision Date reads Decision/Directive Date"},
 	{eoDirDrfSupportingOnlyStep, eoDDAssignmentSupportingOnly, "an assignment added by hand is a supporting one: its role is no longer asked and defaults to Supporting"},
 	{eoDirDrfClosureNoticeStep, eoDDRemoveClosureNotice, "the closure request notice is removed; the plan and closure notices tell the Executive Office instead"},
+	{eoDirDrfPlanOptionalStep, eoDDPlanOptional, "a decision that needs no plan may still be sent for plan preparation; a plan is added only while the decision is in Send to Plan Adding"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2635,4 +2637,20 @@ func eoDDAssignmentSupportingOnly(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d %q fields", eoAssignmentTypeKey, res.RowsAffected, "role")
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "assignment_bodies", eoDDAssignmentBodiesSupporting)
+}
+
+const (
+	eoDDPlanRouteOptional = `{"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+		`"approved_states":["approved"],"plan_required_key":"plan_required","plan_required_values":["plan"],` +
+		`"plan_transitions":["send_for_plan"],"direct_transitions":["activate"],` +
+		`"approve_transitions":["approve_plan","start_execution"],"kind_key":"record_kind","plan_kinds":["decision"],` +
+		`"optional_values":["no_need"]}`
+	eoDDPlanParentStateAdding = `{"parent_type_key":"` + eoDirectiveTypeKey + `","states":["send_to_plan_adding"],"message_key":"eo_plan_only_in_plan_adding"}`
+)
+
+func eoDDPlanOptional(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "plan_route", eoDDPlanRouteOptional); err != nil {
+		return err
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "parent_state", eoDDPlanParentStateAdding)
 }
