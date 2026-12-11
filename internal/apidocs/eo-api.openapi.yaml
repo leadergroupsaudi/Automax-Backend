@@ -39,7 +39,8 @@ info:
     Parent statuses: `draft`, `send_to_plan_adding`, `send_to_approve_plan`, `plan_approved`, `plan_rejected`,
     `active`, `obstacles`, `completed`, `closure_rejected`, `closed`. `send_for_plan` runs only when
     `plan_required` is `plan`, `activate` only when it is not; `approve_plan` and `start_execution` need an
-    approved plan. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed`, `verified`.
+    approved plan. The transitions list follows the same rule: `send_for_plan` is not offered on a
+    `directive` or when `plan_required` is `no_need`, and `activate` is not offered when it is `plan`. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed`, `verified`.
     The body (or the Executive Office on its behalf) runs `confirm_receipt` (assigned → received) at any
     time, before the plan, with `assignment_owner` (Point of Contact, required) and optional `receipt_notes`.
     `receipt_date` is set to today by the step and cannot be sent or edited afterwards ("… is filled in

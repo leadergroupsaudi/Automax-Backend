@@ -174,6 +174,28 @@ func (c *eoPlanRouteCapability) OnTransition(ctx context.Context, read EOCapabil
 // stop every transition of the type. Such a code never matches, so its rule
 // simply does not apply. The seeded configuration is held to the seeded
 // workflow by database.TestEoDirectivePlanRouteNamesSeededTransitions.
+func (c *eoPlanRouteCapability) Offers(rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) (bool, error) {
+	conf, err := c.parse(cfg)
+	if err != nil || t == nil || rec == nil {
+		return err == nil, err
+	}
+	values := eoFlattenStored(rec)
+	needsPlan := eoPlanNeeded(conf.PlanRequiredValues, values[conf.PlanRequiredKey])
+	if eoPlanRouteHas(conf.DirectTransitions, t.Code) {
+		return !needsPlan, nil
+	}
+	if !eoPlanRouteHas(conf.PlanTransitions, t.Code) {
+		return true, nil
+	}
+	if conf.KindKey != "" {
+		kind := strings.TrimSpace(fmt.Sprint(values[conf.KindKey]))
+		if kind != "" && values[conf.KindKey] != nil && !eoPlanRouteHas(conf.PlanKinds, kind) {
+			return false, nil
+		}
+	}
+	return needsPlan || eoIsEmpty(values[conf.PlanRequiredKey]), nil
+}
+
 func (c *eoPlanRouteCapability) ValidateWorkflow(cfg datatypes.JSON, wf *models.Workflow) error {
 	_, err := c.parse(cfg)
 	return err
