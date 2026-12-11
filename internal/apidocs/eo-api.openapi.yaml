@@ -87,8 +87,11 @@ info:
       classification and owning body from the decision.
     - Plan creation: an `eo_execution_plan` is created only while its decision is in `send_to_plan_adding`
       or `plan_rejected` (`400`, `parent_record_id` error).
-    - Milestones: a plan's `milestones` is text with one milestone per line, optionally followed by `|`
-      and a target date (`Design approved | 2027-03-31`). It is required to `submit`; a malformed line
+    - Stages (labelled "Stages"; the key stays `milestones`): text with one stage per line, columns split
+      by `|`: name, target date (YYYY-MM-DD), duration in whole weeks (1 or more), owning body id, expected
+      output, e.g. `Design approved | 2027-03-31 | 4 | <uuid> | Signed design`. Only the name is required;
+      trailing columns may be left out. The task's `milestone` is labelled "Stage". It is required to
+      `submit`; a malformed line
       or a repeated name is refused (`400`, `milestones` error). A task's `milestone` must be one of the
       names on its plan's list and is required when that plan lists milestones (`400`, `milestone`
       error); it is checked on create and whenever the milestone or the plan changes.

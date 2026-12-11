@@ -3,11 +3,13 @@ package services
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/pkg/i18n"
+	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
 
@@ -68,19 +70,37 @@ func eoParseMilestones(v any) ([]eoMilestone, []string) {
 		if line == "" {
 			continue
 		}
-		name, date, hasDate := strings.Cut(line, eoMilestoneSeparator)
-		m := eoMilestone{Name: strings.TrimSpace(name)}
-		if m.Name == "" {
+		parts := strings.Split(line, eoMilestoneSeparator)
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		for len(parts) < 5 {
+			parts = append(parts, "")
+		}
+		m := eoMilestone{Name: parts[0]}
+		if m.Name == "" || len(parts) > 5 {
 			bad = append(bad, line)
 			continue
 		}
-		if hasDate && strings.TrimSpace(date) != "" {
-			d, err := time.Parse(eoMilestoneDateLayout, strings.TrimSpace(date))
+		if parts[1] != "" {
+			d, err := time.Parse(eoMilestoneDateLayout, parts[1])
 			if err != nil {
 				bad = append(bad, line)
 				continue
 			}
 			m.Target = &d
+		}
+		if parts[2] != "" {
+			if n, err := strconv.Atoi(parts[2]); err != nil || n < 1 {
+				bad = append(bad, line)
+				continue
+			}
+		}
+		if parts[3] != "" {
+			if _, err := uuid.Parse(parts[3]); err != nil {
+				bad = append(bad, line)
+				continue
+			}
 		}
 		out = append(out, m)
 	}

@@ -45,6 +45,7 @@ const (
 	eoDirDrfClosureNoticeStep  = "dir_drf_closure_notice_removed"
 	eoDirDrfPlanOptionalStep   = "dir_drf_plan_optional"
 	eoDirDrfConfidentialStep   = "dir_drf_confidentiality_label"
+	eoDirDrfPlanStagesStep     = "dir_drf_plan_stage_rows"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -89,6 +90,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfClosureNoticeStep, eoDDRemoveClosureNotice, "the closure request notice is removed; the plan and closure notices tell the Executive Office instead"},
 	{eoDirDrfPlanOptionalStep, eoDDPlanOptional, "a decision that needs no plan may still be sent for plan preparation; a plan is added only while the decision is in Send to Plan Adding"},
 	{eoDirDrfConfidentialStep, eoDDConfidentialityLabel, "Classification reads Confidentiality Level on the decision plan, the assignment and the task"},
+	{eoDirDrfPlanStagesStep, eoDDPlanStageRows, "the plan's milestones read Stages, one row per stage with its target date, duration, owning body and expected output; a task picks its Stage"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2667,6 +2669,33 @@ func eoDDConfidentialityLabel(tx *gorm.DB) error {
 			Updates(map[string]any{"label": "Confidentiality Level", "label_ar": "مستوى السرية"})
 		if res.Error != nil {
 			return fmt.Errorf("relabel %q on %q: %w", "sensitivity", key, res.Error)
+		}
+	}
+	return nil
+}
+
+func eoDDPlanStageRows(tx *gorm.DB) error {
+	relabel := []struct {
+		typeKey, key, label, labelAr, help, helpAr string
+	}{
+		{eoExecutionPlanTypeKey, "milestones", "Stages", "المراحل",
+			"One stage per line: Name | target date (YYYY-MM-DD) | duration in weeks | owning body id | expected output. Only the name is required.",
+			"مرحلة واحدة في كل سطر: الاسم | التاريخ المستهدف (YYYY-MM-DD) | المدة بالأسابيع | معرّف الجهة المالكة | المخرج المتوقع. الاسم وحده مطلوب."},
+		{eoTaskTypeKey, "milestone", "Stage", "المرحلة",
+			"One of the stages of the chosen plan.", "إحدى مراحل الخطة المختارة."},
+	}
+	for _, r := range relabel {
+		rt, err := eoDDTypeByKey(tx, r.typeKey)
+		if err != nil {
+			return err
+		}
+		res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", rt.ID, r.key).
+			Updates(map[string]any{"label": r.label, "label_ar": r.labelAr, "help_text": r.help, "help_text_ar": r.helpAr})
+		if res.Error != nil {
+			return fmt.Errorf("relabel %q on %q: %w", r.key, r.typeKey, res.Error)
+		}
+		if res.RowsAffected != 1 {
+			return fmt.Errorf("record type %q has %d %q fields", r.typeKey, res.RowsAffected, r.key)
 		}
 	}
 	return nil
