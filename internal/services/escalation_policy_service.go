@@ -2,7 +2,9 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/internal/repository"
@@ -16,6 +18,9 @@ type EscalationPolicyService struct {
 	repo     repository.EscalationPolicyRepository
 	userRepo repository.UserRepository
 }
+
+// ErrEscalationPolicyDepartmentTaken is returned when a department already has an active policy.
+var ErrEscalationPolicyDepartmentTaken = errors.New("department already has an active escalation policy")
 
 func NewEscalationPolicyService(repo repository.EscalationPolicyRepository, userRepo repository.UserRepository) *EscalationPolicyService {
 	return &EscalationPolicyService{repo: repo, userRepo: userRepo}
@@ -33,6 +38,16 @@ func (s *EscalationPolicyService) Create(ctx context.Context, req *models.Create
 		Name:        req.Name,
 		Description: req.Description,
 		IsActive:    isActive,
+	}
+	if req.DepartmentID != nil && *req.DepartmentID != "" {
+		id, err := uuid.Parse(*req.DepartmentID)
+		if err != nil {
+			return nil, err
+		}
+		policy.DepartmentID = &id
+	}
+	if err := s.checkDepartmentFree(ctx, policy); err != nil {
+		return nil, err
 	}
 
 	if err := s.repo.Create(ctx, policy); err != nil {
@@ -71,6 +86,21 @@ func (s *EscalationPolicyService) Update(ctx context.Context, id uuid.UUID, req 
 	}
 	if req.IsActive != nil {
 		policy.IsActive = *req.IsActive
+	}
+	if req.DepartmentID != nil {
+		policy.DepartmentID = nil
+		if *req.DepartmentID != "" {
+			deptID, err := uuid.Parse(*req.DepartmentID)
+			if err != nil {
+				return nil, err
+			}
+			policy.DepartmentID = &deptID
+		}
+	}
+	// the loaded department would otherwise be saved back over the new department id
+	policy.Department = nil
+	if err := s.checkDepartmentFree(ctx, policy); err != nil {
+		return nil, err
 	}
 
 	if err := s.repo.Update(ctx, policy); err != nil {
@@ -200,7 +230,55 @@ func (s *EscalationPolicyService) UpdateTargetExcludedUsers(ctx context.Context,
 	return s.repo.UpdateTargetExcludedUsers(ctx, policyID, targetID, excludedUserIDs)
 }
 
+// DepartmentStepUsers returns the users of one step of the department's active policy, and
+// who they are as "Department · Role" names. No policy, or no such step, gives no users.
+func (s *EscalationPolicyService) DepartmentStepUsers(ctx context.Context, departmentID uuid.UUID, step int) ([]models.User, string, error) {
+	policy, err := s.repo.FindActiveByDepartment(ctx, departmentID)
+	if err != nil || policy == nil {
+		return nil, "", err
+	}
+	for _, st := range policy.Steps {
+		if st.StepOrder != step {
+			continue
+		}
+		users, err := s.ResolveStepTargetUsers(ctx, st.Targets)
+		if err != nil {
+			return nil, "", err
+		}
+		names := make([]string, 0, len(st.Targets))
+		for _, t := range st.Targets {
+			var parts []string
+			if t.Department != nil {
+				parts = append(parts, t.Department.Name)
+			}
+			if t.Role != nil {
+				parts = append(parts, t.Role.Name)
+			}
+			if len(parts) > 0 {
+				names = append(names, strings.Join(parts, " · "))
+			}
+		}
+		return users, fmt.Sprintf("%s (escalation policy %q)", strings.Join(names, ", "), policy.Name), nil
+	}
+	return nil, "", nil
+}
+
 // ─── helpers ─────────────────────────────────────────────────────────────────
+
+// checkDepartmentFree stops a second active policy for the same department.
+func (s *EscalationPolicyService) checkDepartmentFree(ctx context.Context, policy *models.EscalationPolicy) error {
+	if policy.DepartmentID == nil || !policy.IsActive {
+		return nil
+	}
+	other, err := s.repo.FindActiveByDepartment(ctx, *policy.DepartmentID)
+	if err != nil {
+		return err
+	}
+	if other != nil && other.ID != policy.ID {
+		return ErrEscalationPolicyDepartmentTaken
+	}
+	return nil
+}
 
 // buildSteps converts the API request steps into model structs.
 func buildSteps(reqs []models.EscalationPolicyStepRequest) ([]models.EscalationPolicyStep, error) {

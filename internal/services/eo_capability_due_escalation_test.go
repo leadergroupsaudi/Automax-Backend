@@ -110,6 +110,20 @@ func (f *eoEscSender) SetArContentOnLogs(_ context.Context, _ []uuid.UUID, _, _ 
 	return nil
 }
 
+// eoEscPolicies is one department's escalation policy: the users of each step.
+type eoEscPolicies struct {
+	dept  uuid.UUID
+	steps map[int][]models.User
+}
+
+func (f *eoEscPolicies) DepartmentStepUsers(_ context.Context, dept uuid.UUID, step int) ([]models.User, string, error) {
+	list, ok := f.steps[step]
+	if dept != f.dept || !ok {
+		return nil, "", nil
+	}
+	return list, `Legal Affairs · Department Manager (escalation policy "Legal late alerts")`, nil
+}
+
 func eoEscDaysAgo(days int) *time.Time {
 	t := eoSLAEpoch.Add(-time.Duration(days) * 24 * time.Hour)
 	return &t
@@ -182,6 +196,7 @@ func TestDueEscalationHandler(t *testing.T) {
 		above         func(d *models.Department)
 		noRoleManager bool
 		columns       func(r *models.EORecord)
+		policy        map[int][]models.User // steps of Legal Affairs' escalation policy
 	}
 	run := func(t *testing.T, s setup) (*eoEscRecords, *eoSLATimers, *eoEscSender) {
 		if s.typeKey == "" {
@@ -216,7 +231,7 @@ func TestDueEscalationHandler(t *testing.T) {
 		h := NewEODueEscalationHandler(records, &eoEscTypes{key: s.typeKey}, timers,
 			&eoEscUsers{byID: usersByID, holders: holders},
 			&eoEscDepts{byID: map[uuid.UUID]*models.Department{legal.ID: &d, above.ID: &a}},
-			&eoEscRoles{}, sender)
+			&eoEscRoles{}, &eoEscPolicies{dept: legal.ID, steps: s.policy}, sender)
 		payload := datatypes.JSON(fmt.Sprintf(`{"level":%d,"days":[3,7,14]}`, s.level))
 		if err := h(context.Background(), models.EOTimer{ID: uuid.New(), RecordID: rec.ID, CapabilityKey: EODueEscalationKey, Payload: payload}); err != nil {
 			t.Fatal(err)
@@ -225,6 +240,9 @@ func TestDueEscalationHandler(t *testing.T) {
 		return records, timers, sender
 	}
 	officeEmails := []string{"office1@example.test", "office2@example.test"}
+	policyUser, policyOffice := user("policy.manager@example.test"), user("policy.office@example.test")
+	usersByID[policyUser.ID], usersByID[policyOffice.ID] = policyUser, policyOffice
+	policyFrom := `sent to Legal Affairs · Department Manager (escalation policy "Legal late alerts")`
 
 	cases := []struct {
 		name    string
@@ -247,6 +265,16 @@ func TestDueEscalationHandler(t *testing.T) {
 		{"a task with no department uses its owner's department", setup{typeKey: "eo_task", values: `{"owner":"` + owner.ID.String() + `"}`, daysLate: 4, level: 1}, []string{"manager@example.test"}, "sent to the direct manager"},
 		{"a decision goes to its unit's manager", setup{typeKey: "eo_directive", values: `{"record_kind":"decision"}`, daysLate: 4, level: 1,
 			columns: func(r *models.EORecord) { r.OwningBodyID, r.AssignedUserID = &legal.ID, &owner.ID }}, []string{"manager@example.test"}, "sent to the direct manager"},
+		{"level 1 follows the department's escalation policy", setup{daysLate: 4, level: 1, policy: map[int][]models.User{1: {*policyUser}}},
+			[]string{"policy.manager@example.test"}, "Escalation level 1 " + policyFrom + ", 4 day(s) late"},
+		{"a directive follows the policy of its unit", setup{typeKey: "eo_directive", values: `{"record_kind":"directive"}`, daysLate: 4, level: 1, policy: map[int][]models.User{1: {*policyUser}},
+			columns: func(r *models.EORecord) { r.OwningBodyID, r.AssignedUserID = &legal.ID, &owner.ID }}, []string{"policy.manager@example.test"}, policyFrom},
+		{"level 3 follows the policy, not the whole Executive Office", setup{daysLate: 15, level: 3, policy: map[int][]models.User{1: {*policyUser}, 3: {*policyOffice}}},
+			[]string{"policy.office@example.test"}, "Escalation level 3 " + policyFrom},
+		{"a policy without that step uses the usual rule", setup{daysLate: 8, level: 2, policy: map[int][]models.User{1: {*policyUser}}},
+			[]string{"supervisor@example.test"}, "Escalation level 2 sent to the grade above"},
+		{"a policy step that finds nobody uses the usual rule", setup{daysLate: 4, level: 1, policy: map[int][]models.User{1: {}}},
+			[]string{"manager@example.test"}, "Escalation level 1 sent to the direct manager"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

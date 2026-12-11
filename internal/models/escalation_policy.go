@@ -62,6 +62,10 @@ type EscalationPolicy struct {
 	Name        string         `gorm:"size:200;not null;uniqueIndex" json:"name"`
 	Description string         `gorm:"size:1000" json:"description"`
 	IsActive    bool           `gorm:"default:true" json:"is_active"`
+	// DepartmentID makes this the department's policy for late EO records: steps 1, 2 and 3
+	// say who gets escalation levels 1, 2 and 3. Empty for incident policies.
+	DepartmentID *uuid.UUID  `gorm:"type:uuid;index" json:"department_id,omitempty"`
+	Department   *Department `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
 	Steps       []EscalationPolicyStep `gorm:"foreignKey:PolicyID;constraint:OnDelete:CASCADE" json:"steps,omitempty"`
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
@@ -142,6 +146,7 @@ type CreateEscalationPolicyRequest struct {
 	Name        string                         `json:"name" validate:"required,min=1,max=200"`
 	Description string                         `json:"description" validate:"max=1000"`
 	IsActive    *bool                          `json:"is_active"`
+	DepartmentID *string                       `json:"department_id" validate:"omitempty,uuid"`
 	Steps       []EscalationPolicyStepRequest  `json:"steps"`
 }
 
@@ -149,6 +154,7 @@ type UpdateEscalationPolicyRequest struct {
 	Name        *string                        `json:"name" validate:"omitempty,min=1,max=200"`
 	Description *string                        `json:"description" validate:"omitempty,max=1000"`
 	IsActive    *bool                          `json:"is_active"`
+	DepartmentID *string                       `json:"department_id" validate:"omitempty,uuid"` // nil = no change, "" = none
 	Steps       []EscalationPolicyStepRequest  `json:"steps"` // nil = no change; non-nil = full replacement
 }
 
@@ -178,6 +184,8 @@ type EscalationPolicyResponse struct {
 	Name        string                          `json:"name"`
 	Description string                          `json:"description"`
 	IsActive    bool                            `json:"is_active"`
+	DepartmentID *uuid.UUID                     `json:"department_id,omitempty"`
+	Department   *DepartmentResponse            `json:"department,omitempty"`
 	Steps       []EscalationPolicyStepResponse  `json:"steps"`
 	CreatedAt   time.Time                       `json:"created_at"`
 	UpdatedAt   time.Time                       `json:"updated_at"`
@@ -189,9 +197,14 @@ func ToEscalationPolicyResponse(p *EscalationPolicy) EscalationPolicyResponse {
 		Name:        p.Name,
 		Description: p.Description,
 		IsActive:    p.IsActive,
+		DepartmentID: p.DepartmentID,
 		Steps:       []EscalationPolicyStepResponse{},
 		CreatedAt:   p.CreatedAt,
 		UpdatedAt:   p.UpdatedAt,
+	}
+	if p.Department != nil {
+		d := ToDepartmentResponse(p.Department)
+		resp.Department = &d
 	}
 	for _, step := range p.Steps {
 		sr := EscalationPolicyStepResponse{

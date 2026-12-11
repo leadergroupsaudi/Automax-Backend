@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/automax/backend/internal/middleware"
@@ -74,6 +75,9 @@ func (h *EscalationPolicyHandler) Create(c *fiber.Ctx) error {
 	}
 
 	policy, err := h.service.Create(c.UserContext(), &req)
+	if errors.Is(err, services.ErrEscalationPolicyDepartmentTaken) {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, i18n.T(c.UserContext(), "escalation_policy_department_taken"))
+	}
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
 	}
@@ -98,6 +102,9 @@ func (h *EscalationPolicyHandler) Update(c *fiber.Ctx) error {
 
 	oldPolicy, _ := h.service.GetByID(c.UserContext(), id)
 	policy, err := h.service.Update(c.UserContext(), id, &req)
+	if errors.Is(err, services.ErrEscalationPolicyDepartmentTaken) {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, i18n.T(c.UserContext(), "escalation_policy_department_taken"))
+	}
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
 	}
