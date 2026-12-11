@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/automax/backend/pkg/i18n"
+	"sort"
 	"strings"
 
 	"github.com/automax/backend/internal/models"
@@ -311,6 +312,7 @@ type eoTaskPlanConfig struct {
 	FillableKeys       []string `json:"fillable_keys"`
 	ResponsibleKey     string   `json:"responsible_key"`
 	ResponsibleFromKey string   `json:"responsible_from_key"`
+	ReferenceKey       string   `json:"reference_key"`
 }
 
 func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
@@ -385,6 +387,28 @@ func (c *eoTaskPlanCapability) Derive(ctx context.Context, read EOCapabilityRead
 			}
 		}
 		out[conf.SequenceKey] = next
+	}
+	if conf.ReferenceKey != "" && eoIsEmpty(values[conf.ReferenceKey]) && parent.ParentRecordID != nil {
+		seq, ok := eoFloat(out[conf.SequenceKey])
+		if !ok {
+			seq, ok = eoFloat(values[conf.SequenceKey])
+		}
+		if !ok {
+			seq = float64(len(siblings) + 1)
+		}
+		assignments, err := read.Children(ctx, *parent.ParentRecordID, conf.AssignmentTypeKey)
+		if err != nil {
+			return nil, fmt.Errorf("%s: read assignments: %w", EOTaskPlanKey, err)
+		}
+		sort.SliceStable(assignments, func(i, j int) bool { return assignments[i].CreatedAt.Before(assignments[j].CreatedAt) })
+		position := len(assignments)
+		for i := range assignments {
+			if assignments[i].ID == parent.ID {
+				position = i + 1
+				break
+			}
+		}
+		out[conf.ReferenceKey] = fmt.Sprintf("%d.%d", position, int(seq))
 	}
 	return out, nil
 }

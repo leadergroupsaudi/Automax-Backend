@@ -49,6 +49,7 @@ const (
 	eoDirDrfNoPlanStep         = "dir_drf_no_plan_closed"
 	eoDirDrfTaskSRSStep        = "dir_drf_task_srs_fields"
 	eoDirDrfResponsibleStep    = "dir_drf_task_responsible_editable"
+	eoDirDrfTaskRefAutoStep    = "dir_drf_task_reference_auto"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -97,6 +98,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfNoPlanStep, eoDDNoPlanClosed, "a decision registered with Plan = No plan is assigned directly and takes no plan"},
 	{eoDirDrfTaskSRSStep, eoDDTaskSRSFields, "a plan task carries a reference such as 7.1.1, a time standard and a planned %; Assigned To is required once work starts (SRS 5.3)"},
 	{eoDirDrfResponsibleStep, eoDDTaskResponsibleEditable, "a task's Responsible Party defaults to the assignment's body and can be changed"},
+	{eoDirDrfTaskRefAutoStep, eoDDTaskReferenceAuto, "a task's Reference is numbered automatically as assignment.task, for example 2.3"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2789,4 +2791,32 @@ func eoDDTaskResponsibleEditable(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d %q fields", eoTaskTypeKey, res.RowsAffected, "responsible_party")
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanResponsible)
+}
+
+const eoDDTaskPlanAutoReference = `{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+	`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+	`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"],` +
+	`"sequence_key":"sequence","zero_keys":["planned_percent","completion_rate"],"whole_keys":["time_standard_days"],` +
+	`"locked_states":["submitted","approved","closed"],` +
+	`"locked_keys":["task_text","owner","time_standard_days","planned_percent","sequence","parent_plan","milestone"],` +
+	`"milestone_key":"milestone","milestones_key":"milestones",` +
+	`"planned_required_keys":["time_standard_days","planned_percent"],"fillable_keys":["owner"],` +
+	`"responsible_key":"responsible_party","responsible_from_key":"assigned_body","reference_key":"task_reference"}`
+
+func eoDDTaskReferenceAuto(tx *gorm.DB) error {
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "task_reference").
+		Updates(map[string]any{"provenance": models.EOProvenanceAuto, "required_mode": models.EORequiredNever,
+			"help_text":    "Numbered automatically: the assignment's number, then the task's number, for example 2.3.",
+			"help_text_ar": "يُرقّم تلقائياً: رقم التكليف ثم رقم المهمة، مثل 2.3."})
+	if res.Error != nil {
+		return fmt.Errorf("number %q automatically: %w", "task_reference", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoTaskTypeKey, res.RowsAffected, "task_reference")
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanAutoReference)
 }

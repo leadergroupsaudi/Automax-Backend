@@ -84,8 +84,9 @@ info:
       An empty `owner` may still be filled in after that. Actual %, steps and other fields stay editable.
       Task, Obstacle, Plan and Assignment take priority, classification and owning body from the decision.
     - Plan tasks (SRS 5.3): on a task under an assignment of a decision with `plan_required` = `plan`,
-      `task_reference` (text, e.g. `7.1.1`), `time_standard_days` and `planned_percent` are required on
-      create and cannot be cleared (`400`, error on that field). `owner` (Assigned To) is optional on create
+      `time_standard_days` and `planned_percent` are required on create and cannot be cleared. `task_reference`
+      is filled by the server as `<assignment number>.<task number>` (e.g. `2.3`): the assignment's position
+      among the decision's assignments by creation, then the task's sequence (`400`, error on that field). `owner` (Assigned To) is optional on create
       and required from `in_progress` on; it is asked on the `start` step. `responsible_party` (a unit) may
       be sent; when it is left empty on a new task it is set to the assignment's `assigned_body`. A task is filed under an assignment: a new task whose parent is the
       decision or an `eo_execution_plan` is refused (`400`, `parent_record_id`); to add one from a plan,
