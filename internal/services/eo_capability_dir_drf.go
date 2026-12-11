@@ -307,6 +307,8 @@ type eoTaskPlanConfig struct {
 	LockedKeys         []string `json:"locked_keys"`
 	MilestoneKey       string   `json:"milestone_key"`
 	MilestonesKey      string   `json:"milestones_key"`
+	PlannedKeys        []string `json:"planned_required_keys"`
+	FillableKeys       []string `json:"fillable_keys"`
 }
 
 func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
@@ -438,7 +440,19 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 	if err != nil {
 		return nil, err
 	}
-	return eoMergeFieldErrors(errs, planErrs), nil
+	errs = eoMergeFieldErrors(errs, planErrs)
+	if len(conf.PlannedKeys) > 0 && !eoIsSystemRun(ctx) && conf.PlanRequiredKey != "" &&
+		eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(decision)[conf.PlanRequiredKey]) {
+		for _, key := range conf.PlannedKeys {
+			if _, taken := errs[key]; taken || !eoIsEmpty(values[key]) {
+				continue
+			}
+			if isNew || !eoIsEmpty(before[key]) {
+				errs[key] = i18n.Tf(ctx, "eo_task_plan_field_required", decision.Reference)
+			}
+		}
+	}
+	return errs, nil
 }
 
 func eoTaskWholeErrors(ctx context.Context, keys []string, values, before map[string]any) map[string]string {
@@ -478,6 +492,9 @@ func (c *eoTaskPlanCapability) stateOf(ctx context.Context, read EOCapabilityRea
 func (c *eoTaskPlanCapability) lockErrors(ctx context.Context, conf eoTaskPlanConfig, plan *models.EORecord, values, before map[string]any) map[string]string {
 	errs := map[string]string{}
 	for _, key := range conf.LockedKeys {
+		if eoHas(conf.FillableKeys, key) && eoIsEmpty(before[key]) {
+			continue
+		}
 		if eoComparable(before[key]) != eoComparable(values[key]) {
 			errs[key] = i18n.Tf(ctx, "eo_task_plan_locked", plan.Reference)
 		}

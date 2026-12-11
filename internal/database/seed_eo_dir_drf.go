@@ -47,6 +47,7 @@ const (
 	eoDirDrfConfidentialStep   = "dir_drf_confidentiality_label"
 	eoDirDrfPlanStagesStep     = "dir_drf_plan_stage_rows"
 	eoDirDrfNoPlanStep         = "dir_drf_no_plan_closed"
+	eoDirDrfTaskSRSStep        = "dir_drf_task_srs_fields"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -93,6 +94,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfConfidentialStep, eoDDConfidentialityLabel, "Classification reads Confidentiality Level on the decision plan, the assignment and the task"},
 	{eoDirDrfPlanStagesStep, eoDDPlanStageRows, "the plan's milestones read Stages, one row per stage with its target date, duration, owning body and expected output; a task picks its Stage"},
 	{eoDirDrfNoPlanStep, eoDDNoPlanClosed, "a decision registered with Plan = No plan is assigned directly and takes no plan"},
+	{eoDirDrfTaskSRSStep, eoDDTaskSRSFields, "a plan task carries a reference such as 7.1.1, a time standard and a planned %; Assigned To is required once work starts (SRS 5.3)"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2705,4 +2707,56 @@ func eoDDPlanStageRows(tx *gorm.DB) error {
 
 func eoDDNoPlanClosed(tx *gorm.DB) error {
 	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "plan_route", eoDDPlanRouteByKind)
+}
+
+const eoDDTaskPlanSRS = `{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+	`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+	`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"],` +
+	`"sequence_key":"sequence","zero_keys":["planned_percent","completion_rate"],"whole_keys":["time_standard_days"],` +
+	`"locked_states":["submitted","approved","closed"],` +
+	`"locked_keys":["task_reference","task_text","owner","time_standard_days","planned_percent","sequence","parent_plan","milestone"],` +
+	`"milestone_key":"milestone","milestones_key":"milestones",` +
+	`"planned_required_keys":["task_reference","time_standard_days","planned_percent"],"fillable_keys":["owner"]}`
+
+func eoDDTaskSRSFields(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	reference := []eoDDField{{key: "task_reference", label: "Reference", labelAr: "المرجع",
+		kind: models.EOKindText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The task's number in the plan, for example 7.1.1.", helpAr: "رقم المهمة في الخطة، مثل 7.1.1."}}
+	if err := eoDDApplyFields(tx, task.ID, reference, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	var taskText models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "task_text").Limit(1).Find(&taskText).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "task_text", err)
+	}
+	if err := eoDDInsertAfter(tx, task.ID, taskText.SortOrder-1, "task_reference"); err != nil {
+		return err
+	}
+
+	ids, err := eoDDStateIDs(tx, eoTaskTypeKey, "in_progress", "closed")
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "owner").
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": ids,
+			"help_text":    "The person doing the task. Required when work starts.",
+			"help_text_ar": "الشخص المنفذ للمهمة. مطلوب عند بدء العمل."})
+	if res.Error != nil {
+		return fmt.Errorf("require %q at execution: %w", "owner", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoTaskTypeKey, res.RowsAffected, "owner")
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, "start", "owner"); err != nil {
+		return err
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanSRS)
 }
