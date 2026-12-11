@@ -61,6 +61,9 @@ info:
     - `org_unit_manager` on the decision is the manager of `owning_body_id`, recomputed on every save;
       empty when the department has none. `supporting_user` on an assignment defaults to the manager of
       `assigned_body` when it is empty, and may be sent to name someone else.
+    - `role` on an assignment is no longer asked. The decision's own unit gets the Primary assignment
+      automatically; an assignment created by a user with no `role` is saved as `supporting`. Sending
+      `primary` for any other body, or naming the decision's own unit again, still answers 400.
     - `plan_required` applies to `record_kind` = `decision` only. For a `directive` it is cleared on every
       save, so a directive never takes the plan route.
     - `previous_record` (optional) names an earlier `eo_directive`. When set, the save also writes an
@@ -92,6 +95,12 @@ info:
       error on that field). Resending the stored value is allowed.
     - A task's `time_standard_days` must be a whole number of days, 1 or more (`400`,
       `time_standard_days` error).
+    - A task's Actual % (`completion_rate`) is a whole number from 0 to 100 (`400`, `completion_rate`
+      error) and can be changed only while its decision is `active` (`400`, `completion_rate` error
+      otherwise). Saving it at 100 with no file in `evidence` (Completion Evidence) is refused (`400`,
+      `evidence` error "Evidence required to complete task"); so is removing the evidence of a task at 100.
+      `planned_percent` is fixed once the plan is submitted. Every edit is in the record history with the
+      field, old and new value, actor and time.
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
       an optional `approving_body` (org unit) for an approving entity. Approving the active plan moves the
       decision `send_to_approve_plan` → `plan_approved` (`approve_plan`) → `active` (`start_execution`),
@@ -105,6 +114,10 @@ info:
     - The decision's plan-driven steps (`submit_plan`, `resubmit_plan`, `approve_plan`, `reject_plan`,
       `reopen_plan`, `start_execution`) run automatically from the plan and are never listed by
       `GET /eo-records/{id}/transitions`.
+    - `org_unit_manager` defaults to the head (manager) of `owning_body_id` and may be changed to another
+      user of that unit or one of its sub-units (`400`, `org_unit_manager` error otherwise). Changing
+      `owning_body_id` without sending a new `org_unit_manager` resets it to the new unit's head.
+      `origin_date` is labelled "Decision/Directive Date".
     - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
       (`start_date` = today). `activate` and `send_for_plan` (leaving Draft) are refused (`400`, `status`
       error) while the decision has no Primary assignment for its owning body.
@@ -115,6 +128,14 @@ info:
       weighted figure over the tasks whose `parent_plan` is that plan. All three are engine-written and
       refreshed after every task create, edit or transition.
     - Where the decision has a plan, `actual_completion_date` is the date the last task closed.
+    - Closure request (`request_closure`, Active → Completed / Request for Closure): run by hand, never
+      automatically. It takes `implementation_outcome`, `final_deliverables` and `completion_evidence`
+      (at least one file), all required (`400` on that field), plus optional `closure_notes`.
+      `actual_completion_date` is filled in by the engine for a decision with a plan (the date the last
+      task closed, else today) and is required for a directive (`400`, `actual_completion_date`
+      error). It is refused (`400`, `status` error) while the record has no task, or while any
+      assignment has a task below 100% Actual % and no open obstacle. On success every Executive Office
+      user gets an in-app notification and the step is in the history.
     - Tasks: `sequence` defaults to the next number on the same plan; `planned_percent` and Actual %
       default to 0.
     - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on

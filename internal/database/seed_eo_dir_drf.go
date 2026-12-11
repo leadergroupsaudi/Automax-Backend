@@ -38,6 +38,10 @@ const (
 	eoDirDrfObstacleStartStep  = "dir_drf_obstacle_started_work"
 	eoDirDrfPlanScopeStep      = "dir_drf_plan_scope"
 	eoDirDrfPlanDecisionStep   = "dir_drf_plan_decision"
+	eoDirDrfTaskProgressStep   = "dir_drf_task_progress"
+	eoDirDrfClosureRequestStep = "dir_drf_closure_request"
+	eoDirDrfRegisterFormStep   = "dir_drf_register_form"
+	eoDirDrfSupportingOnlyStep = "dir_drf_assignment_supporting_only"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -75,6 +79,10 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfObstacleStartStep, eoDDObstacleNeedsStartedWork, "an obstacle is raised only on an assignment whose work has started"},
 	{eoDirDrfPlanScopeStep, eoDDPlanScope, "decision plans carry milestones, are prepared only when the decision asks for one, need a task before submission, lock their tasks once submitted and their header once approved"},
 	{eoDirDrfPlanDecisionStep, eoDDPlanDecision, "approving a plan moves the decision on to Active; rejecting one needs a reason of 20 characters or more, keeps it read-only and sends the decision back to Send to Plan Adding"},
+	{eoDirDrfTaskProgressStep, eoDDTaskProgress, "a task's Actual % is a whole number from 0 to 100, typed only while the decision is Active, and 100% needs completion evidence"},
+	{eoDirDrfClosureRequestStep, eoDDClosureRequest, "the DA requests closure with the outcome, deliverables and evidence once the tasks reach 100%; the Executive Office is notified"},
+	{eoDirDrfRegisterFormStep, eoDDRegisterForm, "the organizational unit manager defaults to the unit's head and can be changed to someone of that unit; Decision Date reads Decision/Directive Date"},
+	{eoDirDrfSupportingOnlyStep, eoDDAssignmentSupportingOnly, "an assignment added by hand is a supporting one: its role is no longer asked and defaults to Supporting"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2481,4 +2489,170 @@ func eoDDPlanDecision(tx *gorm.DB) error {
 		return err
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "plan_tasks", eoDDPlanTasksDecision)
+}
+
+const eoDDTaskProgressConfig = `{"decision_type_key":"` + eoDirectiveTypeKey + `","progress_key":"completion_rate",` +
+	`"open_states":["active"],"evidence_key":"evidence","full_value":100}`
+
+func eoDDTaskProgress(tx *gorm.DB) error {
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "evidence").
+		Updates(map[string]any{"label": "Completion Evidence", "label_ar": "أدلة الإنجاز",
+			"help_text":    "Needed before Actual % can reach 100.",
+			"help_text_ar": "مطلوبة قبل أن تصل النسبة الفعلية إلى 100."}).Error; err != nil {
+		return fmt.Errorf("relabel %s.%s: %w", eoTaskTypeKey, "evidence", err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "completion_rate").
+		Updates(map[string]any{"help_text": "A whole number from 0 to 100, updated while the decision is Active.",
+			"help_text_ar": "عدد صحيح من 0 إلى 100، يحدَّث أثناء كون القرار جارياً."}).Error; err != nil {
+		return fmt.Errorf("describe %s.%s: %w", eoTaskTypeKey, "completion_rate", err)
+	}
+	_, _, err = eoAddCapability(tx, eoTaskTypeKey, "task_progress", eoDDTaskProgressConfig)
+	return err
+}
+
+const (
+	eoDDDirectiveRollupManualClosure = `{"obstacle_type_key":"` + eoObstacleTypeKey + `","obstacle_via":["` + eoAssignmentTypeKey + `"],` +
+		`"obstacle_transition":"report_obstacle","resume_transition":"resume",` +
+		`"work_type_key":"` + eoAssignmentTypeKey + `","start_transitions":["start_execution","activate"],"start_states":["active"],` +
+		`"reopen_transition":"reject_closure","reopen_states":["completed"],"child_reopen_transition":"reject",` +
+		`"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+		`"plan_transitions":{"submitted":["submit_plan","resubmit_plan"],"approved":["approve_plan","start_execution"],"rejected":["reject_plan","reopen_plan"]}}`
+	eoDDClosureRequestConfig = `{"transitions":["request_closure"],"assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"task_type_key":"` + eoTaskTypeKey + `","obstacle_type_key":"` + eoObstacleTypeKey + `","obstacle_closed_states":["closed"],` +
+		`"progress_key":"completion_rate","full_value":100,"date_key":"actual_completion_date",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"],"kind_key":"record_kind","plan_kinds":["decision"]}`
+)
+
+var eoDDClosureRequestKeys = []string{"implementation_outcome", "final_deliverables", eoDDCompletionEvidenceKey}
+
+func eoDDClosureRequest(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	atStates, err := eoDDStateIDs(tx, eoDirectiveTypeKey, "completed", "closed")
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).
+		Where("record_type_id = ? AND key IN ? AND deleted_at IS NULL", dir.ID, eoDDClosureRequestKeys).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": atStates})
+	if res.Error != nil {
+		return fmt.Errorf("ask the closure fields at the closure request: %w", res.Error)
+	}
+	if res.RowsAffected != int64(len(eoDDClosureRequestKeys)) {
+		return fmt.Errorf("record type %q has %d of the closure fields %v", eoDirectiveTypeKey, res.RowsAffected, eoDDClosureRequestKeys)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "actual_completion_date").
+		Updates(map[string]any{"help_text": "Filled in automatically for a decision with a plan; entered by hand for a directive.",
+			"help_text_ar": "يعبأ تلقائياً للقرار ذي الخطة، ويُدخل يدوياً للتوجيه."}).Error; err != nil {
+		return fmt.Errorf("describe %q: %w", "actual_completion_date", err)
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "request_closure",
+		"implementation_outcome", "actual_completion_date", "final_deliverables", eoDDCompletionEvidenceKey, "closure_notes"); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", eoDDDirectiveRollupManualClosure); err != nil {
+		return err
+	}
+	if _, _, err := eoAddCapability(tx, eoDirectiveTypeKey, "closure_request", eoDDClosureRequestConfig); err != nil {
+		return err
+	}
+
+	var role models.Role
+	if err := tx.Where("code = ?", "executive_office").Limit(1).Find(&role).Error; err != nil {
+		return fmt.Errorf("read role %q: %w", "executive_office", err)
+	}
+	if role.ID == uuid.Nil {
+		log.Printf("EO DIR/DRF seed: role %q not found; the closure request notice was skipped", "executive_office")
+		return nil
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoDirectiveTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoDirectiveTypeKey, err)
+	}
+	var steps []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "request_closure").Find(&steps).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "request_closure", err)
+	}
+	cfg, _ := json.Marshal(map[string]any{
+		"recipients": []string{"role_id:" + role.ID.String()},
+		"title":      "Closure requested on {{reference}}",
+		"message":    "Closure of {{reference}} has been requested with its outcome, deliverables and evidence. Review it and close it or reject the closure.",
+	})
+	for _, tr := range steps {
+		var n int64
+		if err := tx.Model(&models.TransitionAction{}).Where("transition_id = ? AND action_type = ?", tr.ID, "notification").Count(&n).Error; err != nil {
+			return fmt.Errorf("check the closure notice on %q: %w", tr.Code, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if err := tx.Create(&models.TransitionAction{
+			ID: uuid.New(), TransitionID: tr.ID, ActionType: "notification",
+			Name: "Closure request notice", Description: "Tells the Executive Office that closure was requested.",
+			Config: string(cfg), IsActive: true, ExecutionOrder: 10,
+		}).Error; err != nil {
+			return fmt.Errorf("create the closure notice on %q: %w", tr.Code, err)
+		}
+	}
+	return nil
+}
+
+const (
+	eoDDDirectiveManagerEditable = `{"pairs":[{"body_key":"owning_body_id","manager_key":"org_unit_manager","default_only":true}]}`
+	eoDDDirectiveMembers         = `{"pairs":[{"body_key":"owning_body_id","user_keys":["org_unit_manager"]}]}`
+)
+
+func eoDDRegisterForm(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "org_unit_manager").
+		Updates(map[string]any{"provenance": models.EOProvenanceUser, "formula": "", "recompute_on": datatypes.JSON(`[]`),
+			"help_text":    "Defaults to the head of the selected organizational unit. It can be changed to another person of that unit.",
+			"help_text_ar": "يساوي رئيس الوحدة التنظيمية المختارة افتراضياً، ويمكن تغييره إلى شخص آخر من الوحدة نفسها."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q editable: %w", "org_unit_manager", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoDirectiveTypeKey, res.RowsAffected, "org_unit_manager")
+	}
+	res = tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "origin_date").
+		Updates(map[string]any{"label": "Decision/Directive Date", "label_ar": "تاريخ القرار أو التوجيه"})
+	if res.Error != nil {
+		return fmt.Errorf("rename %q: %w", "origin_date", res.Error)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "body_manager", eoDDDirectiveManagerEditable); err != nil {
+		return err
+	}
+	_, _, err = eoAddCapability(tx, eoDirectiveTypeKey, "body_members", eoDDDirectiveMembers)
+	return err
+}
+
+const eoDDAssignmentBodiesSupporting = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","decision_type_key":"` + eoDirectiveTypeKey + `",` +
+	`"body_key":"assigned_body","role_key":"role","primary_value":"primary","owner_key":"owning_body_id","due_key":"due_date",` +
+	`"default_value":"supporting"}`
+
+func eoDDAssignmentSupportingOnly(tx *gorm.DB) error {
+	at, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", at.ID, "role").
+		Updates(map[string]any{"required_mode": models.EORequiredNever, "required_at_state_ids": datatypes.JSON(`[]`),
+			"help_text":    "Set by the system: the decision's own unit is the Primary assignment, every other assignment is Supporting.",
+			"help_text_ar": "يحدده النظام: جهة القرار هي التكليف الرئيسي، وكل تكليف آخر مساند."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q optional: %w", "role", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoAssignmentTypeKey, res.RowsAffected, "role")
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "assignment_bodies", eoDDAssignmentBodiesSupporting)
 }

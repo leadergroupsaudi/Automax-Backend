@@ -338,6 +338,21 @@ func (e *eoActionExecutor) resolveRecipients(ctx context.Context, tokens []strin
 				uid := uuid.MustParse(id)
 				addUser(&uid, token)
 			}
+		case strings.HasPrefix(token, "role_id:"):
+			roleID, err := uuid.Parse(strings.TrimPrefix(token, "role_id:"))
+			if err != nil {
+				log.Printf("eo: record %s: recipient %q: not a uuid", rec.Reference, token)
+				continue
+			}
+			list, err := e.users.FindByDepartmentAndRole(ctx, nil, &roleID)
+			if err != nil {
+				log.Printf("eo: record %s: recipient %q: %v", rec.Reference, token, err)
+				continue
+			}
+			for i := range list {
+				id := list[i].ID
+				addUser(&id, token)
+			}
 		case strings.HasPrefix(token, "email:"):
 			addr := strings.TrimSpace(strings.TrimPrefix(token, "email:"))
 			if k := strings.ToLower(addr); addr != "" && !seenEmail[k] {

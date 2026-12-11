@@ -145,10 +145,24 @@ func (c *eoBodyManagerCapability) Derive(ctx context.Context, read EOCapabilityR
 		return nil, nil
 	}
 	values := eoFlattenStored(rec)
+	var before map[string]any
 	out := map[string]any{}
 	for _, p := range conf.Pairs {
 		if p.DefaultOnly && eoIDString(values[p.ManagerKey]) != "" {
-			continue
+			if before == nil {
+				prior, err := read.Record(ctx, rec.ID)
+				if err != nil {
+					return nil, fmt.Errorf("%s: read stored record: %w", EOBodyManagerKey, err)
+				}
+				before = map[string]any{}
+				if prior != nil {
+					before = eoFlattenStored(prior)
+				}
+			}
+			bodyMoved := len(before) > 0 && eoIDString(before[p.BodyKey]) != eoIDString(values[p.BodyKey])
+			if !bodyMoved || eoIDString(before[p.ManagerKey]) != eoIDString(values[p.ManagerKey]) {
+				continue
+			}
 		}
 		id, err := uuid.Parse(eoIDString(values[p.BodyKey]))
 		if err != nil {
@@ -176,6 +190,7 @@ type eoAssignmentBodiesConfig struct {
 	PrimaryValue      string `json:"primary_value"`
 	OwnerKey          string `json:"owner_key"`
 	DueKey            string `json:"due_key"`
+	DefaultValue      string `json:"default_value"`
 }
 
 func eoParseAssignmentBodies(cfg datatypes.JSON) (eoAssignmentBodiesConfig, error) {
@@ -209,8 +224,14 @@ func (c *eoAssignmentBodiesCapability) OnTransition(ctx context.Context, read EO
 }
 
 func (c *eoAssignmentBodiesCapability) Derive(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]any, error) {
-	_, err := eoParseAssignmentBodies(cfg)
-	return nil, err
+	conf, err := eoParseAssignmentBodies(cfg)
+	if err != nil || conf.DefaultValue == "" {
+		return nil, err
+	}
+	if v, ok := eoFlattenStored(rec)[conf.RoleKey]; ok && v != nil && strings.TrimSpace(fmt.Sprint(v)) != "" {
+		return nil, nil
+	}
+	return map[string]any{conf.RoleKey: conf.DefaultValue}, nil
 }
 
 func (c *eoAssignmentBodiesCapability) Timers(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) ([]models.EOTimer, error) {

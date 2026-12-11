@@ -192,6 +192,8 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOBodyMembersCapability())
 	RegisterCapability(NewEOParentStateCapability())
 	RegisterCapability(NewEOPlanTasksCapability())
+	RegisterCapability(NewEOTaskProgressCapability())
+	RegisterCapability(NewEOClosureRequestCapability())
 	RegisterCapability(NewEONonCoopMeetingCapability())
 	eoDefaultCapabilities.seal()
 }
