@@ -50,6 +50,7 @@ const (
 	eoDirDrfTaskSRSStep        = "dir_drf_task_srs_fields"
 	eoDirDrfResponsibleStep    = "dir_drf_task_responsible_editable"
 	eoDirDrfTaskRefAutoStep    = "dir_drf_task_reference_auto"
+	eoDirDrfTaskLockAllStep    = "dir_drf_task_locked_on_submit"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -99,6 +100,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfTaskSRSStep, eoDDTaskSRSFields, "a plan task carries a reference such as 7.1.1, a time standard and a planned %; Assigned To is required once work starts (SRS 5.3)"},
 	{eoDirDrfResponsibleStep, eoDDTaskResponsibleEditable, "a task's Responsible Party defaults to the assignment's body and can be changed"},
 	{eoDirDrfTaskRefAutoStep, eoDDTaskReferenceAuto, "a task's Reference is numbered automatically as assignment.task, for example 2.3"},
+	{eoDirDrfTaskLockAllStep, eoDDTaskLockedOnSubmit, "once its plan is submitted a task's fields are read-only; Actual %, evidence and an empty Assigned To stay open"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2819,4 +2821,19 @@ func eoDDTaskReferenceAuto(tx *gorm.DB) error {
 		return fmt.Errorf("record type %q has %d %q fields", eoTaskTypeKey, res.RowsAffected, "task_reference")
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanAutoReference)
+}
+
+const eoDDTaskPlanLockAll = `{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+	`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+	`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"],` +
+	`"sequence_key":"sequence","zero_keys":["planned_percent","completion_rate"],"whole_keys":["time_standard_days"],` +
+	`"locked_states":["submitted","approved","closed"],` +
+	`"locked_keys":["subject_ar","subject_en","due_date","start_date","task_text","responsible_party","owner",` +
+	`"time_standard_days","planned_percent","sequence","parent_plan","milestone"],` +
+	`"milestone_key":"milestone","milestones_key":"milestones",` +
+	`"planned_required_keys":["time_standard_days","planned_percent"],"fillable_keys":["owner"],` +
+	`"responsible_key":"responsible_party","responsible_from_key":"assigned_body","reference_key":"task_reference"}`
+
+func eoDDTaskLockedOnSubmit(tx *gorm.DB) error {
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanLockAll)
 }

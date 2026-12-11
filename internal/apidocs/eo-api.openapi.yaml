@@ -79,8 +79,9 @@ info:
       decision needs a plan, a new task must name `parent_plan`: a plan of the same decision that is the
       active, non-rejected version (`400`, `parent_plan` error). Tasks may be added only while the plan is
       a draft: once it is `submitted`, `approved` or `closed`, a new task naming it is refused (`400`,
-      `parent_plan` error) and an edit to a task's `task_text`, `owner`, `time_standard_days`,
-      `planned_percent`, `sequence`, `parent_plan` or `milestone` is refused (`400`, error on that field).
+      `parent_plan` error) and an edit to a task's `subject_ar`, `subject_en`, `due_date`, `start_date`,
+      `task_text`, `responsible_party`, `owner`, `time_standard_days`, `planned_percent`, `sequence`,
+      `parent_plan` or `milestone` is refused (`400`, error on that field).
       An empty `owner` may still be filled in after that. Actual %, steps and other fields stay editable.
       Task, Obstacle, Plan and Assignment take priority, classification and owning body from the decision.
     - Plan tasks (SRS 5.3): on a task under an assignment of a decision with `plan_required` = `plan`,
