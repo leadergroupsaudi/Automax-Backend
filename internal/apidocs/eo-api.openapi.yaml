@@ -86,8 +86,10 @@ info:
     - Plan tasks (SRS 5.3): on a task under an assignment of a decision with `plan_required` = `plan`,
       `task_reference` (text, e.g. `7.1.1`), `time_standard_days` and `planned_percent` are required on
       create and cannot be cleared (`400`, error on that field). `owner` (Assigned To) is optional on create
-      and required from `in_progress` on; it is asked on the `start` step. `responsible_party` is the
-      assignment's `assigned_body`.
+      and required from `in_progress` on; it is asked on the `start` step. `responsible_party` (a unit) may
+      be sent; when it is left empty on a new task it is set to the assignment's `assigned_body`. A task is filed under an assignment: a new task whose parent is the
+      decision or an `eo_execution_plan` is refused (`400`, `parent_record_id`); to add one from a plan,
+      send the chosen assignment as the parent and the plan as `parent_plan`.
     - Plan creation: an `eo_execution_plan` is created only while its decision is in `send_to_plan_adding`
       (`400`, `parent_record_id` error).
     - Stages (labelled "Stages"; the key stays `milestones`): text with one stage per line, columns split

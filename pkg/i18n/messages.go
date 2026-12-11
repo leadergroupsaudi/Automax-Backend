@@ -1287,6 +1287,7 @@ var messages = map[string][2]string{
 	"eo_assignment_owner_primary":      {"This department owns %s, so its assignment must be the main (Primary) one.", "هذه الجهة هي المالكة لـ %s، لذا يجب أن يكون تكليفها هو التكليف الرئيسي."},
 	"eo_assignment_body_taken":         {"This department already has an assignment on %s (%s). Choose a different department.", "لدى هذه الجهة تكليف قائم على %s (%s). اختر جهة أخرى."},
 	"eo_task_plan_field_required":      {"Required on a task of a decision with a plan (%s).", "مطلوب في مهمة قرار له خطة (%s)."},
+	"eo_task_under_plan":               {"A task of plan %s is filed under one of the decision's assignments. Choose the assignment and link the plan.", "تُحفظ مهمة الخطة %s تحت أحد تكليفات القرار. اختر التكليف واربط الخطة."},
 	"eo_task_under_decision":           {"Tasks are added under an assignment, not directly under %s. Open the assignment and add the task there.", "تضاف المهام تحت التكليف وليس مباشرة تحت %s. افتح التكليف وأضف المهمة من هناك."},
 	"eo_task_choose_plan":              {"%s follows a decision plan. Choose that plan for this task.", "يتبع %s خطة قرار. اختر هذه الخطة للمهمة."},
 	"eo_task_plan_invalid":             {"Choose a plan from the list.", "اختر خطة من القائمة."},

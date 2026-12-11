@@ -309,6 +309,8 @@ type eoTaskPlanConfig struct {
 	MilestonesKey      string   `json:"milestones_key"`
 	PlannedKeys        []string `json:"planned_required_keys"`
 	FillableKeys       []string `json:"fillable_keys"`
+	ResponsibleKey     string   `json:"responsible_key"`
+	ResponsibleFromKey string   `json:"responsible_from_key"`
 }
 
 func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
@@ -360,6 +362,11 @@ func (c *eoTaskPlanCapability) Derive(ctx context.Context, read EOCapabilityRead
 	}
 	values := eoFlattenStored(rec)
 	out := map[string]any{}
+	if conf.ResponsibleKey != "" && conf.ResponsibleFromKey != "" && eoIsEmpty(values[conf.ResponsibleKey]) {
+		if body := eoIDString(eoFlattenStored(parent)[conf.ResponsibleFromKey]); body != "" {
+			out[conf.ResponsibleKey] = body
+		}
+	}
 	for _, key := range conf.ZeroKeys {
 		if eoIsEmpty(values[key]) {
 			out[key] = 0
@@ -426,6 +433,12 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 	if parent.RecordTypeID == types[conf.DecisionTypeKey].ID {
 		if isNew {
 			errs["parent_record_id"] = i18n.Tf(ctx, "eo_task_under_decision", parent.Reference)
+		}
+		return errs, nil
+	}
+	if parent.RecordTypeID == types[conf.PlanTypeKey].ID {
+		if isNew {
+			errs["parent_record_id"] = i18n.Tf(ctx, "eo_task_under_plan", parent.Reference)
 		}
 		return errs, nil
 	}

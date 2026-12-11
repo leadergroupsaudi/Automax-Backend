@@ -48,6 +48,7 @@ const (
 	eoDirDrfPlanStagesStep     = "dir_drf_plan_stage_rows"
 	eoDirDrfNoPlanStep         = "dir_drf_no_plan_closed"
 	eoDirDrfTaskSRSStep        = "dir_drf_task_srs_fields"
+	eoDirDrfResponsibleStep    = "dir_drf_task_responsible_editable"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -95,6 +96,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanStagesStep, eoDDPlanStageRows, "the plan's milestones read Stages, one row per stage with its target date, duration, owning body and expected output; a task picks its Stage"},
 	{eoDirDrfNoPlanStep, eoDDNoPlanClosed, "a decision registered with Plan = No plan is assigned directly and takes no plan"},
 	{eoDirDrfTaskSRSStep, eoDDTaskSRSFields, "a plan task carries a reference such as 7.1.1, a time standard and a planned %; Assigned To is required once work starts (SRS 5.3)"},
+	{eoDirDrfResponsibleStep, eoDDTaskResponsibleEditable, "a task's Responsible Party defaults to the assignment's body and can be changed"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2759,4 +2761,32 @@ func eoDDTaskSRSFields(tx *gorm.DB) error {
 		return err
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanSRS)
+}
+
+const eoDDTaskPlanResponsible = `{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+	`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+	`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"],` +
+	`"sequence_key":"sequence","zero_keys":["planned_percent","completion_rate"],"whole_keys":["time_standard_days"],` +
+	`"locked_states":["submitted","approved","closed"],` +
+	`"locked_keys":["task_reference","task_text","owner","time_standard_days","planned_percent","sequence","parent_plan","milestone"],` +
+	`"milestone_key":"milestone","milestones_key":"milestones",` +
+	`"planned_required_keys":["task_reference","time_standard_days","planned_percent"],"fillable_keys":["owner"],` +
+	`"responsible_key":"responsible_party","responsible_from_key":"assigned_body"}`
+
+func eoDDTaskResponsibleEditable(tx *gorm.DB) error {
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "responsible_party").
+		Updates(map[string]any{"provenance": models.EOProvenanceUser, "formula": "", "recompute_on": datatypes.JSON(`[]`),
+			"help_text":    "Defaults to the assignment's body. It can be changed to another unit.",
+			"help_text_ar": "يساوي جهة التكليف افتراضياً، ويمكن تغييره إلى وحدة أخرى."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q editable: %w", "responsible_party", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoTaskTypeKey, res.RowsAffected, "responsible_party")
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", eoDDTaskPlanResponsible)
 }
