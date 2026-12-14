@@ -55,6 +55,7 @@ const (
 	eoDirDrfPlanApprovedStep   = "dir_drf_plan_approved_holds"
 	eoDirDrfPlanReopenStep     = "dir_drf_plan_reopen_retired"
 	eoDirDrfPlanNewVersionStep = "dir_drf_plan_new_version"
+	eoDirDrfProgressLevelsStep = "dir_drf_progress_every_level"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -109,6 +110,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanApprovedStep, eoDDPlanApprovedHolds, "an approved plan leaves the decision in Plan Approved; it becomes Active once a task of the plan is assigned, the work is delegated or an assignment starts"},
 	{eoDirDrfPlanReopenStep, eoDDPlanReopenRetired, "a decision whose plan is rejected stays in Plan Rejected; Back to plan preparation is switched off"},
 	{eoDirDrfPlanNewVersionStep, eoDDPlanNewVersion, "a submitted plan is read-only; a rejected plan stays read-only and a new version is prepared while the decision is in Plan Rejected, and submitting it moves the decision back to Send to Approve the Plan"},
+	{eoDirDrfProgressLevelsStep, eoDDProgressEveryLevel, "a plan's stages each show a Stage % rolled up from their tasks; the decision, assignment and plan percentages are labelled Overall %, Assignment % and Plan %"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2976,4 +2978,36 @@ func eoDDPlanNewVersion(tx *gorm.DB) error {
 		return fmt.Errorf("task_plan config of %q has no locked_states", eoTaskTypeKey)
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", taskPlan)
+}
+
+const eoDDDirectiveCompletionStages = `{"work_type_key":"` + eoAssignmentTypeKey + `","task_type_key":"` + eoTaskTypeKey + `",` +
+	`"plan_type_key":"` + eoExecutionPlanTypeKey + `","actual_key":"completion_rate","weight_key":"time_standard_days","plan_key":"parent_plan",` +
+	`"rollup_key":"completion_rate","plan_progress_key":"progress_percent","completion_date_key":"actual_completion_date",` +
+	`"milestone_key":"milestone","milestones_key":"milestones","milestone_progress_key":"milestone_progress",` +
+	`"plan_required_key":"plan_required","plan_required_values":["plan"]}`
+
+func eoDDProgressEveryLevel(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "completion_rollup", eoDDDirectiveCompletionStages); err != nil {
+		return err
+	}
+	labels := []struct{ typeKey, key, label, labelAr string }{
+		{eoDirectiveTypeKey, "completion_rate", "Overall %", "النسبة الإجمالية"},
+		{eoAssignmentTypeKey, "completion_rate", "Assignment %", "نسبة التكليف"},
+		{eoExecutionPlanTypeKey, "progress_percent", "Plan %", "نسبة الخطة"},
+	}
+	for _, l := range labels {
+		rt, err := eoDDTypeByKey(tx, l.typeKey)
+		if err != nil {
+			return err
+		}
+		res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", rt.ID, l.key).
+			Updates(map[string]any{"label": l.label, "label_ar": l.labelAr})
+		if res.Error != nil {
+			return fmt.Errorf("relabel %q on %q: %w", l.key, l.typeKey, res.Error)
+		}
+		if res.RowsAffected != 1 {
+			return fmt.Errorf("record type %q has %d %q fields", l.typeKey, res.RowsAffected, l.key)
+		}
+	}
+	return nil
 }
