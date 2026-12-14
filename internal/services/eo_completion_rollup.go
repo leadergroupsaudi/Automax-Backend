@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -31,6 +32,9 @@ type eoCompletionConfig struct {
 	PlanKey            string   `json:"plan_key"`
 	RollupKey          string   `json:"rollup_key"`
 	PlanProgressKey    string   `json:"plan_progress_key"`
+	MilestoneKey       string   `json:"milestone_key"`
+	MilestonesKey      string   `json:"milestones_key"`
+	MilestoneProgress  string   `json:"milestone_progress_key"`
 	CompletionDateKey  string   `json:"completion_date_key"`
 	PlanRequiredKey    string   `json:"plan_required_key"`
 	PlanRequiredValues []string `json:"plan_required_values"`
@@ -46,6 +50,9 @@ func eoParseCompletion(cfg datatypes.JSON) (eoCompletionConfig, error) {
 	}
 	if (out.PlanProgressKey != "" || out.CompletionDateKey != "") && (out.PlanTypeKey == "" || out.PlanKey == "") {
 		return out, fmt.Errorf("%s: plan_progress_key and completion_date_key need plan_type_key and plan_key", EOCompletionRollupKey)
+	}
+	if out.MilestoneProgress != "" && (out.PlanProgressKey == "" || out.MilestoneKey == "" || out.MilestonesKey == "") {
+		return out, fmt.Errorf("%s: milestone_progress_key needs plan_progress_key, milestone_key and milestones_key", EOCompletionRollupKey)
 	}
 	return out, nil
 }
@@ -273,6 +280,26 @@ func (s *eoTransitionService) completionOwner(ctx context.Context, rec *models.E
 	return nil, eoCompletionConfig{}, false
 }
 
+func eoMilestonePercents(names []string, tasks []models.EORecord, conf eoCompletionConfig) map[string]any {
+	out := make(map[string]any, len(names))
+	for _, name := range names {
+		var group []models.EORecord
+		for i := range tasks {
+			if strings.EqualFold(strings.TrimSpace(fmt.Sprint(eoFlattenStored(&tasks[i])[conf.MilestoneKey])), name) {
+				group = append(group, tasks[i])
+			}
+		}
+		out[name] = eoWeightedPercent(group, conf.ActualKey, conf.WeightKey)
+	}
+	return out
+}
+
+func eoSameJSON(a, b any) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(x) == string(y)
+}
+
 func (s *eoTransitionService) refreshCompletion(ctx context.Context, rec *models.EORecord) {
 	if rec == nil {
 		return
@@ -331,9 +358,20 @@ func (s *eoTransitionService) refreshCompletion(ctx context.Context, rec *models
 						onPlan = append(onPlan, allTasks[j])
 					}
 				}
+				planValues := eoFlattenStored(&plans[i])
+				planUpdate := map[string]any{}
 				pct := eoWeightedPercent(onPlan, conf.ActualKey, conf.WeightKey)
-				if !eoValuesEqual(eoFlattenStored(&plans[i])[conf.PlanProgressKey], pct) {
-					updates[plans[i].ID] = map[string]any{conf.PlanProgressKey: pct}
+				if !eoValuesEqual(planValues[conf.PlanProgressKey], pct) {
+					planUpdate[conf.PlanProgressKey] = pct
+				}
+				if conf.MilestoneProgress != "" {
+					per := eoMilestonePercents(eoMilestoneNames(planValues[conf.MilestonesKey]), onPlan, conf)
+					if !eoSameJSON(planValues[conf.MilestoneProgress], per) {
+						planUpdate[conf.MilestoneProgress] = per
+					}
+				}
+				if len(planUpdate) > 0 {
+					updates[plans[i].ID] = planUpdate
 					types[plans[i].ID] = plans[i].RecordTypeID
 				}
 			}

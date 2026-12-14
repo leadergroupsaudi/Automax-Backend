@@ -150,8 +150,11 @@ info:
       weighted by `time_standard_days`; when no task has a time standard the tasks count equally, and a
       task without one carries no weight otherwise. The decision's `completion_rate` is the average of its
       assignments (an assignment with no tasks counts as 0). A plan's `progress_percent` is the same
-      weighted figure over the tasks whose `parent_plan` is that plan. All three are engine-written and
-      refreshed after every task create, edit or transition.
+      weighted figure over the tasks whose `parent_plan` is that plan. The plan's `values.milestone_progress`
+      is an object keyed by stage name (each line of `milestones`), holding the same weighted figure over
+      that plan's tasks whose `milestone` is that stage (`null` while a stage has no task). All are
+      engine-written, never typed, and refreshed after every task or plan create, edit or transition.
+      Labels: decision "Overall %", assignment "Assignment %", plan "Plan %", task "Actual %".
     - Where the decision has a plan, `actual_completion_date` is the date the last task closed.
     - Closure request (`request_closure`, Active → Completed / Request for Closure): run by hand, never
       automatically. It takes `implementation_outcome`, `final_deliverables` and `completion_evidence`
