@@ -240,6 +240,9 @@ info:
       present, on the record or as `values` of the `close` step, before the decision closes.
       `completion_evidence` (Documenta file ids uploaded to the decision) is required at `closed` the
       same way; without it `close` answers `400` with `errors.completion_evidence`.
+    - `close` (Verify and close, Executive Office) asks only for the comment. The outcome, date,
+      deliverables, evidence and closure notes come from `request_closure` and are not listed in the
+      step's `field_changes`; the Executive Office reads them on the record.
     - Archive: once a decision is `closed`, it and every record under it (assignments, tasks, obstacles,
       support requests) are read-only. `PUT /eo-records/{id}`, creating a child under them and running a
       step answer `400` with `errors.status` ("… is closed and archived …"); `POST /eo-records/{id}/files`

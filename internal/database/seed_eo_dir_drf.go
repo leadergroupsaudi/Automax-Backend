@@ -59,6 +59,7 @@ const (
 	eoDirDrfPlanResubmitPermStep  = "dir_drf_plan_resubmit_permission"
 	eoDirDrfRejectedPlanTasksStep = "dir_drf_rejected_plan_tasks"
 	eoDirDrfTaskDoneFullStep      = "dir_drf_task_done_at_full"
+	eoDirDrfCloseReadsRequestStep = "dir_drf_close_reads_request"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -117,6 +118,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanResubmitPermStep, eoDDPlanResubmitPermission, "only a user holding eo:plans:resubmit can prepare the new version of a rejected plan"},
 	{eoDirDrfRejectedPlanTasksStep, eoDDRejectedPlanTasks, "rejecting a plan rejects its tasks; rejected tasks and the tasks of a rejected plan count in no progress and no closure check"},
 	{eoDirDrfTaskDoneFullStep, eoDDTaskDoneAtFull, "a task is marked completed or closed only when its Actual % is 100"},
+	{eoDirDrfCloseReadsRequestStep, eoDDCloseReadsRequest, "the Executive Office closes with a comment; the outcome, date, deliverables and evidence the DA sent with the closure request are not asked again"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3131,4 +3133,28 @@ const eoDDTaskProgressDoneFull = `{"decision_type_key":"` + eoDirectiveTypeKey +
 
 func eoDDTaskDoneAtFull(tx *gorm.DB) error {
 	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_progress", eoDDTaskProgressDoneFull)
+}
+
+func eoDDCloseReadsRequest(tx *gorm.DB) error {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoDirectiveTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoDirectiveTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoDirectiveTypeKey)
+	}
+	var closeIDs []uuid.UUID
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "close").
+		Pluck("id", &closeIDs).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "close", err)
+	}
+	if len(closeIDs) == 0 {
+		return nil
+	}
+	keys := append(append([]string{}, eoDDClosureFieldKeys...), eoDDCompletionEvidenceKey, "closure_notes")
+	if err := tx.Where("transition_id IN ? AND field_name IN ?", closeIDs, keys).
+		Delete(&models.TransitionFieldChange{}).Error; err != nil {
+		return fmt.Errorf("stop asking the closure fields at %q: %w", "close", err)
+	}
+	return nil
 }
