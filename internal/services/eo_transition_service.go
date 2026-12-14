@@ -457,7 +457,7 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		// this transaction holds its own plus a FOR UPDATE row lock, and
 		// database/sql waits for a free one forever on a capped pool.
 		capRead := eoNewCapabilityReader(r, rt)
-		capErrs, err := eoCapabilitiesValidate(ctx, capRead, caps, fresh)
+		capErrs, err := eoCapabilitiesValidate(eoWithTransition(ctx, fresh.ID), capRead, caps, fresh)
 		if err != nil {
 			return err
 		}

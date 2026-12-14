@@ -23,15 +23,16 @@ const (
 )
 
 type eoPlanTasksConfig struct {
-	TaskTypeKey       string   `json:"task_type_key"`
-	AssignmentTypeKey string   `json:"assignment_type_key"`
-	PlanKey           string   `json:"plan_key"`
-	SubmitTransitions []string `json:"submit_transitions"`
-	MilestonesKey     string   `json:"milestones_key"`
-	RejectTransitions []string `json:"reject_transitions"`
-	ReasonKey         string   `json:"reason_key"`
-	MinReason         int      `json:"min_reason"`
-	FrozenStates      []string `json:"frozen_states"`
+	TaskTypeKey       string            `json:"task_type_key"`
+	AssignmentTypeKey string            `json:"assignment_type_key"`
+	PlanKey           string            `json:"plan_key"`
+	SubmitTransitions []string          `json:"submit_transitions"`
+	MilestonesKey     string            `json:"milestones_key"`
+	RejectTransitions []string          `json:"reject_transitions"`
+	ReasonKey         string            `json:"reason_key"`
+	MinReason         int               `json:"min_reason"`
+	FrozenStates      []string          `json:"frozen_states"`
+	FrozenMessageKeys map[string]string `json:"frozen_message_keys"`
 }
 
 type eoPlanTasksCapability struct {
@@ -126,13 +127,17 @@ func (c *eoPlanTasksCapability) Validate(ctx context.Context, read EOCapabilityR
 	if err != nil {
 		return nil, fmt.Errorf("%s: read stored plan: %w", EOPlanTasksKey, err)
 	}
-	if prior != nil && len(conf.FrozenStates) > 0 {
+	if prior != nil && len(conf.FrozenStates) > 0 && !eoInTransition(ctx, rec.ID) {
 		code, err := read.StateCode(ctx, prior.StateID)
 		if err != nil {
 			return nil, fmt.Errorf("%s: read plan state: %w", EOPlanTasksKey, err)
 		}
 		if eoHas(conf.FrozenStates, code) {
-			return map[string]string{eoPlanTasksFrozenKey: i18n.Tf(ctx, "eo_plan_frozen", prior.Reference)}, nil
+			msg := conf.FrozenMessageKeys[code]
+			if msg == "" {
+				msg = "eo_plan_frozen"
+			}
+			return map[string]string{eoPlanTasksFrozenKey: i18n.Tf(ctx, msg, prior.Reference)}, nil
 		}
 	}
 	if conf.MilestonesKey == "" {

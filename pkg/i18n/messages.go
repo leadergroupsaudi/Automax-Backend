@@ -1330,6 +1330,7 @@ var messages = map[string][2]string{
 	"eo_task_milestone_missing":        {"Choose the milestone of plan %s this task belongs to.", "اختر مرحلة الخطة %s التي تنتمي إليها هذه المهمة."},
 	"eo_task_milestone_unknown":        {"%s is not a milestone of plan %s.", "%s ليست مرحلة من مراحل الخطة %s."},
 	"eo_plan_frozen":                   {"Plan %s was rejected and is kept read-only. Prepare a new version instead.", "تم رفض الخطة %s وهي محفوظة للقراءة فقط. أعدّ نسخة جديدة بدلاً من ذلك."},
+	"eo_plan_frozen_submitted":         {"Plan %s has been submitted for approval and is read-only until it is approved or rejected.", "تم تقديم الخطة %s للاعتماد وهي للقراءة فقط حتى يتم اعتمادها أو رفضها."},
 	"eo_plan_reason_short":             {"Give the reason for rejecting the plan in at least %d characters.", "اكتب سبب رفض الخطة في %d حرفاً على الأقل."},
 	"eo_task_progress_whole":           {"Actual % must be a whole number from 0 to 100.", "يجب أن تكون النسبة الفعلية عدداً صحيحاً من 0 إلى 100."},
 	"eo_task_progress_locked":          {"Actual %% can be updated only while %s is Active.", "لا يمكن تحديث النسبة الفعلية إلا عندما يكون %s جارياً."},

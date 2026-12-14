@@ -54,6 +54,7 @@ const (
 	eoDirDrfPlanResubmitStep   = "dir_drf_plan_resubmit"
 	eoDirDrfPlanApprovedStep   = "dir_drf_plan_approved_holds"
 	eoDirDrfPlanReopenStep     = "dir_drf_plan_reopen_retired"
+	eoDirDrfPlanNewVersionStep = "dir_drf_plan_new_version"
 	eoPreviousLinkKey          = "eo_directive_previous"
 )
 
@@ -107,6 +108,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanResubmitStep, eoDDPlanResubmit, "a rejected plan can be edited and resubmitted; the decision stays in Plan Rejected until then and moves back to Send to Approve the Plan"},
 	{eoDirDrfPlanApprovedStep, eoDDPlanApprovedHolds, "an approved plan leaves the decision in Plan Approved; it becomes Active once a task of the plan is assigned, the work is delegated or an assignment starts"},
 	{eoDirDrfPlanReopenStep, eoDDPlanReopenRetired, "a decision whose plan is rejected stays in Plan Rejected; Back to plan preparation is switched off"},
+	{eoDirDrfPlanNewVersionStep, eoDDPlanNewVersion, "a submitted plan is read-only; a rejected plan stays read-only and a new version is prepared while the decision is in Plan Rejected, and submitting it moves the decision back to Send to Approve the Plan"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -2935,4 +2937,43 @@ func eoDDPlanReopenRetired(tx *gorm.DB) error {
 	}
 	return tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "reopen_plan").
 		Update("is_active", false).Error
+}
+
+const eoDDPlanTasksNewVersion = `{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+	`"plan_key":"parent_plan","submit_transitions":["submit"],"milestones_key":"milestones",` +
+	`"reject_transitions":["reject"],"reason_key":"rejection_reason","min_reason":20,` +
+	`"frozen_states":["submitted","rejected"],"frozen_message_keys":{"submitted":"eo_plan_frozen_submitted"}}`
+
+func eoDDPlanNewVersion(tx *gorm.DB) error {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoExecutionPlanTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoExecutionPlanTypeKey)
+	}
+	res := tx.Model(&models.WorkflowState{}).Where("workflow_id = ? AND code = ?", wf.ID, "rejected").
+		Update("state_type", eoStateTerminal)
+	if res.Error != nil {
+		return fmt.Errorf("close state %q of %q: %w", "rejected", eoExecutionPlanTypeKey, res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("workflow of %q has %d %q states", eoExecutionPlanTypeKey, res.RowsAffected, "rejected")
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "resubmit").
+		Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("switch off transition %q of %q: %w", "resubmit", eoExecutionPlanTypeKey, err)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "plan_tasks", eoDDPlanTasksNewVersion); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "parent_state", eoDDPlanParentState); err != nil {
+		return err
+	}
+	taskPlan := strings.Replace(eoDDTaskPlanLockAll, `"locked_states":["submitted","approved","closed"]`,
+		`"locked_states":["submitted","approved","rejected","closed"]`, 1)
+	if taskPlan == eoDDTaskPlanLockAll {
+		return fmt.Errorf("task_plan config of %q has no locked_states", eoTaskTypeKey)
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_plan", taskPlan)
 }
