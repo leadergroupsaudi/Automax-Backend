@@ -414,8 +414,9 @@ func (c *eoStatusRollupCapability) OnTransition(ctx context.Context, read EOCapa
 }
 
 type eoPlanVersionConfig struct {
-	PlanTypeKey string   `json:"plan_type_key"`
-	RedoStates  []string `json:"redo_states"`
+	PlanTypeKey    string   `json:"plan_type_key"`
+	RedoStates     []string `json:"redo_states"`
+	RedoPermission string   `json:"redo_permission"`
 }
 
 func eoParsePlanVersion(cfg datatypes.JSON) (eoPlanVersionConfig, error) {
@@ -490,6 +491,12 @@ func (c *eoPlanVersionCapability) Validate(ctx context.Context, read EOCapabilit
 		return nil, fmt.Errorf("plan_version: read plan state: %w", err)
 	}
 	if eoHas(conf.RedoStates, code) {
+		if conf.RedoPermission != "" && !eoIsSystemRun(ctx) {
+			actor, _ := ctx.Value(eoActorCtxKey{}).(*models.User)
+			if actor == nil || !actor.HasPermission(conf.RedoPermission) {
+				return map[string]string{eoPlanVersionErrorKey: i18n.Tf(ctx, "eo_plan_resubmit_denied", latest.Reference)}, nil
+			}
+		}
 		return nil, nil
 	}
 	return map[string]string{eoPlanVersionErrorKey: i18n.Tf(ctx, "eo_plan_version_open", latest.Reference)}, nil

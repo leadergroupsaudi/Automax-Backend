@@ -13,50 +13,51 @@ import (
 )
 
 const (
-	eoDirDrfStepKey            = "dir_drf_rework"
-	eoDirDrfRetireStepKey      = "dir_drf_retire_drafting"
-	eoDirDrfRollupStepKey      = "dir_drf_status_rollup"
-	eoDirDrfFixesStepKey       = "dir_drf_cff_fixes"
-	eoDirDrfRegisterStep       = "dir_drf_register"
-	eoDirDrfClosureStep        = "dir_drf_closure_fields"
-	eoDirDrfReasonsStep        = "dir_drf_reasons"
-	eoDirDrfNonCoopStep        = "dir_drf_non_cooperation"
-	eoDirDrfMeetingStep        = "dir_drf_noncoop_meeting"
-	eoDirDrfRaiseHEStep        = "dir_drf_noncoop_raise_he"
-	eoDirDrfEvidenceStep       = "dir_drf_closure_evidence"
-	eoDirDrfReceiptStep        = "dir_drf_receipt_form"
-	eoDirDrfBodiesStep         = "dir_drf_assignment_bodies"
-	eoDirDrfKindPlanStep       = "dir_drf_plan_for_decisions"
-	eoDirDrfPreviousStep       = "dir_drf_previous_link"
-	eoDirDrfAssigneeStep       = "dir_drf_assignment_assignee"
-	eoDirDrfAdminViewStep      = "dir_drf_eo_admin_view"
-	eoDirDrfTaskVerifyStep     = "dir_drf_task_verification"
-	eoDirDrfVerifyCloseStep    = "dir_drf_directive_verify_close"
-	eoDirDrfAssignedUserStep   = "dir_drf_assignment_assigned_user"
-	eoDirDrfLateEverywhereStep = "dir_drf_late_reason_every_type"
-	eoDirDrfSRSv04Step         = "dir_drf_srs_v04_sync"
-	eoDirDrfObstacleStartStep  = "dir_drf_obstacle_started_work"
-	eoDirDrfPlanScopeStep      = "dir_drf_plan_scope"
-	eoDirDrfPlanDecisionStep   = "dir_drf_plan_decision"
-	eoDirDrfTaskProgressStep   = "dir_drf_task_progress"
-	eoDirDrfClosureRequestStep = "dir_drf_closure_request"
-	eoDirDrfRegisterFormStep   = "dir_drf_register_form"
-	eoDirDrfSupportingOnlyStep = "dir_drf_assignment_supporting_only"
-	eoDirDrfClosureNoticeStep  = "dir_drf_closure_notice_removed"
-	eoDirDrfPlanOptionalStep   = "dir_drf_plan_optional"
-	eoDirDrfConfidentialStep   = "dir_drf_confidentiality_label"
-	eoDirDrfPlanStagesStep     = "dir_drf_plan_stage_rows"
-	eoDirDrfNoPlanStep         = "dir_drf_no_plan_closed"
-	eoDirDrfTaskSRSStep        = "dir_drf_task_srs_fields"
-	eoDirDrfResponsibleStep    = "dir_drf_task_responsible_editable"
-	eoDirDrfTaskRefAutoStep    = "dir_drf_task_reference_auto"
-	eoDirDrfTaskLockAllStep    = "dir_drf_task_locked_on_submit"
-	eoDirDrfPlanResubmitStep   = "dir_drf_plan_resubmit"
-	eoDirDrfPlanApprovedStep   = "dir_drf_plan_approved_holds"
-	eoDirDrfPlanReopenStep     = "dir_drf_plan_reopen_retired"
-	eoDirDrfPlanNewVersionStep = "dir_drf_plan_new_version"
-	eoDirDrfProgressLevelsStep = "dir_drf_progress_every_level"
-	eoPreviousLinkKey          = "eo_directive_previous"
+	eoDirDrfStepKey              = "dir_drf_rework"
+	eoDirDrfRetireStepKey        = "dir_drf_retire_drafting"
+	eoDirDrfRollupStepKey        = "dir_drf_status_rollup"
+	eoDirDrfFixesStepKey         = "dir_drf_cff_fixes"
+	eoDirDrfRegisterStep         = "dir_drf_register"
+	eoDirDrfClosureStep          = "dir_drf_closure_fields"
+	eoDirDrfReasonsStep          = "dir_drf_reasons"
+	eoDirDrfNonCoopStep          = "dir_drf_non_cooperation"
+	eoDirDrfMeetingStep          = "dir_drf_noncoop_meeting"
+	eoDirDrfRaiseHEStep          = "dir_drf_noncoop_raise_he"
+	eoDirDrfEvidenceStep         = "dir_drf_closure_evidence"
+	eoDirDrfReceiptStep          = "dir_drf_receipt_form"
+	eoDirDrfBodiesStep           = "dir_drf_assignment_bodies"
+	eoDirDrfKindPlanStep         = "dir_drf_plan_for_decisions"
+	eoDirDrfPreviousStep         = "dir_drf_previous_link"
+	eoDirDrfAssigneeStep         = "dir_drf_assignment_assignee"
+	eoDirDrfAdminViewStep        = "dir_drf_eo_admin_view"
+	eoDirDrfTaskVerifyStep       = "dir_drf_task_verification"
+	eoDirDrfVerifyCloseStep      = "dir_drf_directive_verify_close"
+	eoDirDrfAssignedUserStep     = "dir_drf_assignment_assigned_user"
+	eoDirDrfLateEverywhereStep   = "dir_drf_late_reason_every_type"
+	eoDirDrfSRSv04Step           = "dir_drf_srs_v04_sync"
+	eoDirDrfObstacleStartStep    = "dir_drf_obstacle_started_work"
+	eoDirDrfPlanScopeStep        = "dir_drf_plan_scope"
+	eoDirDrfPlanDecisionStep     = "dir_drf_plan_decision"
+	eoDirDrfTaskProgressStep     = "dir_drf_task_progress"
+	eoDirDrfClosureRequestStep   = "dir_drf_closure_request"
+	eoDirDrfRegisterFormStep     = "dir_drf_register_form"
+	eoDirDrfSupportingOnlyStep   = "dir_drf_assignment_supporting_only"
+	eoDirDrfClosureNoticeStep    = "dir_drf_closure_notice_removed"
+	eoDirDrfPlanOptionalStep     = "dir_drf_plan_optional"
+	eoDirDrfConfidentialStep     = "dir_drf_confidentiality_label"
+	eoDirDrfPlanStagesStep       = "dir_drf_plan_stage_rows"
+	eoDirDrfNoPlanStep           = "dir_drf_no_plan_closed"
+	eoDirDrfTaskSRSStep          = "dir_drf_task_srs_fields"
+	eoDirDrfResponsibleStep      = "dir_drf_task_responsible_editable"
+	eoDirDrfTaskRefAutoStep      = "dir_drf_task_reference_auto"
+	eoDirDrfTaskLockAllStep      = "dir_drf_task_locked_on_submit"
+	eoDirDrfPlanResubmitStep     = "dir_drf_plan_resubmit"
+	eoDirDrfPlanApprovedStep     = "dir_drf_plan_approved_holds"
+	eoDirDrfPlanReopenStep       = "dir_drf_plan_reopen_retired"
+	eoDirDrfPlanNewVersionStep   = "dir_drf_plan_new_version"
+	eoDirDrfProgressLevelsStep   = "dir_drf_progress_every_level"
+	eoDirDrfPlanResubmitPermStep = "dir_drf_plan_resubmit_permission"
+	eoPreviousLinkKey            = "eo_directive_previous"
 )
 
 type eoDirDrfStep struct {
@@ -111,6 +112,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanReopenStep, eoDDPlanReopenRetired, "a decision whose plan is rejected stays in Plan Rejected; Back to plan preparation is switched off"},
 	{eoDirDrfPlanNewVersionStep, eoDDPlanNewVersion, "a submitted plan is read-only; a rejected plan stays read-only and a new version is prepared while the decision is in Plan Rejected, and submitting it moves the decision back to Send to Approve the Plan"},
 	{eoDirDrfProgressLevelsStep, eoDDProgressEveryLevel, "a plan's stages each show a Stage % rolled up from their tasks; the decision, assignment and plan percentages are labelled Overall %, Assignment % and Plan %"},
+	{eoDirDrfPlanResubmitPermStep, eoDDPlanResubmitPermission, "only a user holding eo:plans:resubmit can prepare the new version of a rejected plan"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3010,4 +3012,10 @@ func eoDDProgressEveryLevel(tx *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+const eoDDPlanVersionResubmit = `{"plan_type_key":"` + eoExecutionPlanTypeKey + `","redo_states":["rejected"],"redo_permission":"` + models.EOPermissionPlanResubmit + `"}`
+
+func eoDDPlanResubmitPermission(tx *gorm.DB) error {
+	return eoDDReplaceCapabilityConfig(tx, eoExecutionPlanTypeKey, "plan_version", eoDDPlanVersionResubmit)
 }

@@ -54,6 +54,8 @@ const EOPermissionViewAllBodies = "eo:records:view_all_bodies"
 
 const EOPermissionViewAllClassifications = "eo:records:view_all_classifications"
 
+const EOPermissionPlanResubmit = "eo:plans:resubmit"
+
 func EOCanViewAllClassifications(codes []string) bool {
 	for _, c := range codes {
 		if c == EOPermissionViewAllClassifications {

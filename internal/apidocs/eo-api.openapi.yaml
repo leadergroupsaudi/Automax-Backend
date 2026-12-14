@@ -130,7 +130,8 @@ info:
       version (`closed_at` is set; `rejected` is terminal): `PUT` on it is refused (`400`, `record`
       error), and its tasks' planned fields cannot be changed or new tasks added to it. The plan's
       `resubmit` step is switched off. While the decision is `plan_rejected`, a new plan is created
-      under it with `version` + 1; submitting that plan moves the decision `plan_rejected` →
+      under it with `version` + 1 (only by a user holding `eo:plans:resubmit`; otherwise `400`,
+      `version` error); submitting that plan moves the decision `plan_rejected` →
       `send_to_approve_plan` (`resubmit_plan`). Each step is a history row. List the decision's
       `eo_execution_plan` children for the version history.
     - A `submitted` plan is read-only until it is approved or rejected: `PUT` on it is refused (`400`,
