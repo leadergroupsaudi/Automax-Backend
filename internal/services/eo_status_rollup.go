@@ -90,6 +90,17 @@ func eoWasAssigned(ctx context.Context, id uuid.UUID, key string) bool {
 	return set[id.String()+":"+key]
 }
 
+type eoTransitionCtxKey struct{}
+
+func eoWithTransition(ctx context.Context, id uuid.UUID) context.Context {
+	return context.WithValue(ctx, eoTransitionCtxKey{}, id)
+}
+
+func eoInTransition(ctx context.Context, id uuid.UUID) bool {
+	v, ok := ctx.Value(eoTransitionCtxKey{}).(uuid.UUID)
+	return ok && v == id
+}
+
 func eoWithSystemRun(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, eoRollupDepthCtxKey{}, eoRollupDepth(ctx)+1)
 	return context.WithValue(ctx, eoSystemRunCtxKey{}, true)

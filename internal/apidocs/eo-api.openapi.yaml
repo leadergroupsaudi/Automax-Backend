@@ -95,7 +95,7 @@ info:
       decision or an `eo_execution_plan` is refused (`400`, `parent_record_id`); to add one from a plan,
       send the chosen assignment as the parent and the plan as `parent_plan`.
     - Plan creation: an `eo_execution_plan` is created only while its decision is in `send_to_plan_adding`
-      (`400`, `parent_record_id` error).
+      or `plan_rejected` (a new version after a rejection) (`400`, `parent_record_id` error).
     - Stages (labelled "Stages"; the key stays `milestones`): text with one stage per line, columns split
       by `|`: name, target date (YYYY-MM-DD), duration in whole weeks (1 or more), owning body id, expected
       output, e.g. `Design approved | 2027-03-31 | 4 | <uuid> | Signed design`. Only the name is required;
@@ -126,13 +126,15 @@ info:
       filled in before approval do not move it. An assignment's `activate` is refused until the decision's plan is approved.
     - The plan's `reject` needs a `comment` of at least 20 characters (`400`, `comment` error); the
       comment is saved on the plan as `rejection_reason`. The decision then moves `send_to_approve_plan`
-      → `plan_rejected` (`reject_plan`) and stays there. A rejected plan stays editable (its tasks too,
-      and tasks may be added to it) and is sent back with the plan's `resubmit` step (`rejected` →
-      `submitted`, needs at least one task like `submit`); the decision then moves `plan_rejected` →
-      `send_to_approve_plan` (`resubmit_plan`). Each step is a history row. `rejection_reason` keeps the
-      latest reason. `closed_at` is no longer set on rejection (`rejected` is not a terminal state);
-      plans rejected before this change keep theirs. List the decision's `eo_execution_plan` children
-      for the version history.
+      → `plan_rejected` (`reject_plan`) and stays there. The rejected plan is kept read-only as that
+      version (`closed_at` is set; `rejected` is terminal): `PUT` on it is refused (`400`, `record`
+      error), and its tasks' planned fields cannot be changed or new tasks added to it. The plan's
+      `resubmit` step is switched off. While the decision is `plan_rejected`, a new plan is created
+      under it with `version` + 1; submitting that plan moves the decision `plan_rejected` →
+      `send_to_approve_plan` (`resubmit_plan`). Each step is a history row. List the decision's
+      `eo_execution_plan` children for the version history.
+    - A `submitted` plan is read-only until it is approved or rejected: `PUT` on it is refused (`400`,
+      `record` error); the `approve` and `reject` steps still record their own fields.
     - The decision's plan-driven steps (`submit_plan`, `resubmit_plan`, `approve_plan`, `reject_plan`,
       `start_execution`) run automatically from the plan and are never listed by
       `GET /eo-records/{id}/transitions`. `reopen_plan` (`plan_rejected` → `send_to_plan_adding`) is

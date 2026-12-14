@@ -471,7 +471,7 @@ func (c *eoTaskPlanCapability) Validate(ctx context.Context, read EOCapabilityRe
 				return nil, fmt.Errorf("%s: read plan state: %w", EOTaskPlanKey, err)
 			}
 			if eoHas(conf.LockedStates, code) {
-				errs = eoMergeFieldErrors(errs, c.lockErrors(ctx, conf, parent, values, before))
+				errs = eoMergeFieldErrors(errs, c.lockErrors(ctx, conf, parent, code, values, before))
 			}
 		}
 		return errs, nil
@@ -536,10 +536,11 @@ func (c *eoTaskPlanCapability) stateOf(ctx context.Context, read EOCapabilityRea
 	return plan, code, nil
 }
 
-func (c *eoTaskPlanCapability) lockErrors(ctx context.Context, conf eoTaskPlanConfig, plan *models.EORecord, values, before map[string]any) map[string]string {
+func (c *eoTaskPlanCapability) lockErrors(ctx context.Context, conf eoTaskPlanConfig, plan *models.EORecord, code string, values, before map[string]any) map[string]string {
 	errs := map[string]string{}
+	fillable := !eoHas(conf.RejectedStates, code)
 	for _, key := range conf.LockedKeys {
-		if eoHas(conf.FillableKeys, key) && eoIsEmpty(before[key]) {
+		if fillable && eoHas(conf.FillableKeys, key) && eoIsEmpty(before[key]) {
 			continue
 		}
 		if eoComparable(before[key]) != eoComparable(values[key]) {
@@ -559,7 +560,7 @@ func (c *eoTaskPlanCapability) planErrors(ctx context.Context, read EOCapability
 			return nil, err
 		}
 		if prior != nil && eoHas(conf.LockedStates, code) {
-			return c.lockErrors(ctx, conf, prior, values, before), nil
+			return c.lockErrors(ctx, conf, prior, code, values, before), nil
 		}
 	}
 	if planRef == "" {
@@ -569,7 +570,7 @@ func (c *eoTaskPlanCapability) planErrors(ctx context.Context, read EOCapability
 				return nil, fmt.Errorf("%s: %w", EOTaskPlanKey, err)
 			}
 			if active != nil && eoHas(conf.LockedStates, code) {
-				if errs := c.lockErrors(ctx, conf, active, values, before); len(errs) > 0 {
+				if errs := c.lockErrors(ctx, conf, active, code, values, before); len(errs) > 0 {
 					return errs, nil
 				}
 			}
@@ -594,7 +595,7 @@ func (c *eoTaskPlanCapability) planErrors(ctx context.Context, read EOCapability
 		if isNew {
 			return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_closed_for_new", plan.Reference)}, nil
 		}
-		if errs := c.lockErrors(ctx, conf, plan, values, before); len(errs) > 0 {
+		if errs := c.lockErrors(ctx, conf, plan, code, values, before); len(errs) > 0 {
 			return errs, nil
 		}
 	}
