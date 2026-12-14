@@ -313,6 +313,8 @@ type eoTaskPlanConfig struct {
 	ResponsibleKey     string   `json:"responsible_key"`
 	ResponsibleFromKey string   `json:"responsible_from_key"`
 	ReferenceKey       string   `json:"reference_key"`
+	PlanRejectCode     string   `json:"plan_reject_transition"`
+	RejectedLockedKeys []string `json:"rejected_locked_keys"`
 }
 
 func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
@@ -329,6 +331,14 @@ func eoParseTaskPlan(cfg datatypes.JSON) (eoTaskPlanConfig, error) {
 
 type eoTaskPlanCapability struct {
 	eoReservesNoKeys
+}
+
+func (c *eoTaskPlanCapability) Offers(rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) (bool, error) {
+	conf, err := eoParseTaskPlan(cfg)
+	if err != nil || t == nil {
+		return err == nil, err
+	}
+	return conf.PlanRejectCode == "" || t.Code != conf.PlanRejectCode, nil
 }
 
 func NewEOTaskPlanCapability() Capability { return &eoTaskPlanCapability{} }
@@ -539,7 +549,11 @@ func (c *eoTaskPlanCapability) stateOf(ctx context.Context, read EOCapabilityRea
 func (c *eoTaskPlanCapability) lockErrors(ctx context.Context, conf eoTaskPlanConfig, plan *models.EORecord, code string, values, before map[string]any) map[string]string {
 	errs := map[string]string{}
 	fillable := !eoHas(conf.RejectedStates, code)
-	for _, key := range conf.LockedKeys {
+	keys := conf.LockedKeys
+	if !fillable {
+		keys = append(append([]string(nil), keys...), conf.RejectedLockedKeys...)
+	}
+	for _, key := range keys {
 		if fillable && eoHas(conf.FillableKeys, key) && eoIsEmpty(before[key]) {
 			continue
 		}

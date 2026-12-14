@@ -35,6 +35,8 @@ type eoCompletionConfig struct {
 	MilestoneKey       string   `json:"milestone_key"`
 	MilestonesKey      string   `json:"milestones_key"`
 	MilestoneProgress  string   `json:"milestone_progress_key"`
+	ExcludedPlanStates []string `json:"excluded_plan_states"`
+	ExcludedTaskStates []string `json:"excluded_task_states"`
 	CompletionDateKey  string   `json:"completion_date_key"`
 	PlanRequiredKey    string   `json:"plan_required_key"`
 	PlanRequiredValues []string `json:"plan_required_values"`
@@ -280,6 +282,44 @@ func (s *eoTransitionService) completionOwner(ctx context.Context, rec *models.E
 	return nil, eoCompletionConfig{}, false
 }
 
+func eoCountedTasks(ctx context.Context, read EOCapabilityReader, conf eoCompletionConfig, owner *models.EORecord) (func([]models.EORecord) ([]models.EORecord, error), error) {
+	excludedPlans := map[string]bool{}
+	if len(conf.ExcludedPlanStates) > 0 && conf.PlanTypeKey != "" && conf.PlanKey != "" {
+		plans, err := read.Children(ctx, owner.ID, conf.PlanTypeKey)
+		if err != nil {
+			return nil, err
+		}
+		for i := range plans {
+			code, err := read.StateCode(ctx, plans[i].StateID)
+			if err != nil {
+				return nil, err
+			}
+			if eoHas(conf.ExcludedPlanStates, code) {
+				excludedPlans[plans[i].ID.String()] = true
+			}
+		}
+	}
+	return func(tasks []models.EORecord) ([]models.EORecord, error) {
+		out := tasks[:0:0]
+		for i := range tasks {
+			if len(excludedPlans) > 0 && excludedPlans[eoIDString(eoFlattenStored(&tasks[i])[conf.PlanKey])] {
+				continue
+			}
+			if len(conf.ExcludedTaskStates) > 0 {
+				code, err := read.StateCode(ctx, tasks[i].StateID)
+				if err != nil {
+					return nil, err
+				}
+				if eoHas(conf.ExcludedTaskStates, code) {
+					continue
+				}
+			}
+			out = append(out, tasks[i])
+		}
+		return out, nil
+	}, nil
+}
+
 func eoMilestonePercents(names []string, tasks []models.EORecord, conf eoCompletionConfig) map[string]any {
 	out := make(map[string]any, len(names))
 	for _, name := range names {
@@ -314,12 +354,22 @@ func (s *eoTransitionService) refreshCompletion(ctx context.Context, rec *models
 		log.Printf("eo: record %s: completion roll-up: %v", owner.Reference, err)
 		return
 	}
+	counted, err := eoCountedTasks(ctx, read, conf, owner)
+	if err != nil {
+		log.Printf("eo: record %s: completion roll-up: %v", owner.Reference, err)
+		return
+	}
 	updates := map[uuid.UUID]map[string]any{}
 	types := map[uuid.UUID]uuid.UUID{owner.ID: owner.RecordTypeID}
 	var allTasks []models.EORecord
 	var sum float64
 	for i := range work {
 		tasks, err := read.Children(ctx, work[i].ID, conf.TaskTypeKey)
+		if err != nil {
+			log.Printf("eo: record %s: completion roll-up: %v", owner.Reference, err)
+			return
+		}
+		tasks, err = counted(tasks)
 		if err != nil {
 			log.Printf("eo: record %s: completion roll-up: %v", owner.Reference, err)
 			return

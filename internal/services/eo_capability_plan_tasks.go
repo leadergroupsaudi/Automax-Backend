@@ -33,6 +33,7 @@ type eoPlanTasksConfig struct {
 	MinReason         int               `json:"min_reason"`
 	FrozenStates      []string          `json:"frozen_states"`
 	FrozenMessageKeys map[string]string `json:"frozen_message_keys"`
+	TaskRejectCode    string            `json:"task_reject_transition"`
 }
 
 type eoPlanTasksCapability struct {

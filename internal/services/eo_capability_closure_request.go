@@ -30,6 +30,7 @@ type eoClosureRequestConfig struct {
 	PlanRequiredValues   []string `json:"plan_required_values"`
 	KindKey              string   `json:"kind_key"`
 	PlanKinds            []string `json:"plan_kinds"`
+	SkipTaskStates       []string `json:"skip_task_states"`
 }
 
 type eoClosureRequestCapability struct {
@@ -70,6 +71,19 @@ func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCa
 		tasks, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
 		if err != nil {
 			return fmt.Errorf("%s: read tasks: %w", EOClosureRequestKey, err)
+		}
+		if len(conf.SkipTaskStates) > 0 {
+			kept := tasks[:0:0]
+			for j := range tasks {
+				code, err := read.StateCode(ctx, tasks[j].StateID)
+				if err != nil {
+					return fmt.Errorf("%s: read task state: %w", EOClosureRequestKey, err)
+				}
+				if !eoHas(conf.SkipTaskStates, code) {
+					kept = append(kept, tasks[j])
+				}
+			}
+			tasks = kept
 		}
 		total += len(tasks)
 		short := false

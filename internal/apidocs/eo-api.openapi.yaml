@@ -128,7 +128,10 @@ info:
       comment is saved on the plan as `rejection_reason`. The decision then moves `send_to_approve_plan`
       → `plan_rejected` (`reject_plan`) and stays there. The rejected plan is kept read-only as that
       version (`closed_at` is set; `rejected` is terminal): `PUT` on it is refused (`400`, `record`
-      error), and its tasks' planned fields cannot be changed or new tasks added to it. The plan's
+      error), and its tasks' planned fields cannot be changed or new tasks added to it. Rejecting the
+      plan also moves each of its tasks to the task state `rejected` (step `reject_with_plan`, run by the
+      system, never listed by `GET /eo-records/{id}/transitions`); their `completion_rate` and `evidence`
+      are then fixed. The plan's
       `resubmit` step is switched off. While the decision is `plan_rejected`, a new plan is created
       under it with `version` + 1 (only by a user holding `eo:plans:resubmit`; otherwise `400`,
       `version` error); submitting that plan moves the decision `plan_rejected` →
@@ -155,6 +158,8 @@ info:
       is an object keyed by stage name (each line of `milestones`), holding the same weighted figure over
       that plan's tasks whose `milestone` is that stage (`null` while a stage has no task). All are
       engine-written, never typed, and refreshed after every task or plan create, edit or transition.
+      Tasks in the state `rejected`, and tasks whose `parent_plan` is a rejected plan, count in none of
+      these figures and are skipped by the closure request's 100% check.
       Labels: decision "Overall %", assignment "Assignment %", plan "Plan %", task "Actual %".
     - Where the decision has a plan, `actual_completion_date` is the date the last task closed.
     - Closure request (`request_closure`, Active → Completed / Request for Closure): run by hand, never

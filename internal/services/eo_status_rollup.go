@@ -610,12 +610,67 @@ func (s *eoTransitionService) rollupAfterTransition(ctx context.Context, recType
 	if !eoIsSystemRun(ctx) {
 		ctx = eoWithRollupCause(ctx, rec.Reference, comment)
 	}
+	if cfg, ok := eoCapabilityConfig(caps, EOPlanTasksKey); ok {
+		if conf, err := eoParsePlanTasks(cfg); err == nil && conf.TaskRejectCode != "" && eoHas(conf.RejectTransitions, t.Code) {
+			s.rejectPlanTasks(ctx, conf, rec, actor, comment)
+		}
+	}
 	s.refreshCompletion(ctx, rec)
 	if conf, ok := eoStatusRollupOf(caps); ok && !eoIsSystemRun(ctx) &&
 		conf.ChildReopenTransition != "" && t.Code == conf.ReopenTransition {
 		s.reopenFailedWork(ctx, conf, rec, actor, comment)
 	}
 	s.reconcileAncestors(ctx, rec, actor)
+}
+
+func (s *eoTransitionService) rejectPlanTasks(ctx context.Context, conf eoPlanTasksConfig, plan *models.EORecord, actor *models.User, comment string) {
+	read := eoNewCapabilityReader(s.records, s.types)
+	tasks, err := read.Children(ctx, plan.ID, conf.TaskTypeKey)
+	if err != nil {
+		log.Printf("eo: plan %s: reject tasks: %v", plan.Reference, err)
+		return
+	}
+	if plan.ParentRecordID != nil {
+		assignments, err := read.Children(ctx, *plan.ParentRecordID, conf.AssignmentTypeKey)
+		if err != nil {
+			log.Printf("eo: plan %s: reject tasks: %v", plan.Reference, err)
+			return
+		}
+		for i := range assignments {
+			kids, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
+			if err != nil {
+				log.Printf("eo: plan %s: reject tasks: %v", plan.Reference, err)
+				return
+			}
+			for j := range kids {
+				if eoIDString(eoFlattenStored(&kids[j])[conf.PlanKey]) == plan.ID.String() {
+					tasks = append(tasks, kids[j])
+				}
+			}
+		}
+	}
+	note := fmt.Sprintf("Rejected because plan %s was rejected.", plan.Reference)
+	if c := strings.TrimSpace(comment); c != "" {
+		note += " " + c
+	}
+	seen := map[uuid.UUID]bool{}
+	for i := range tasks {
+		task := tasks[i]
+		if seen[task.ID] {
+			continue
+		}
+		seen[task.ID] = true
+		tr, err := s.transitionFrom(ctx, &task, conf.TaskRejectCode)
+		if err != nil || tr == nil {
+			if err != nil {
+				log.Printf("eo: plan %s: reject task %s: %v", plan.Reference, task.Reference, err)
+			}
+			continue
+		}
+		if _, err := s.runSystem(ctx, &task, conf.TaskRejectCode, actor, note); err != nil {
+			log.Printf("eo: plan %s: reject task %s: %v", plan.Reference, task.Reference, err)
+		}
+	}
 }
 
 func (s *eoTransitionService) reopenFailedWork(ctx context.Context, conf eoStatusRollupConfig, rec *models.EORecord, actor *models.User, comment string) {
