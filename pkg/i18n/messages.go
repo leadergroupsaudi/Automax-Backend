@@ -1285,6 +1285,7 @@ var messages = map[string][2]string{
 	"eo_rollup_plan_wait":              {"This step happens by itself as plan %s moves forward. There is no need to do it by hand.", "تتم هذه الخطوة تلقائياً مع تقدم الخطة %s، ولا حاجة لتنفيذها يدوياً."},
 	"eo_plan_version_open":             {"Plan %s is still in progress. A new version can be prepared only if it is rejected.", "الخطة %s لا تزال قيد الإجراء. لا يمكن إعداد نسخة جديدة إلا إذا رُفضت."},
 	"eo_plan_resubmit_denied":          {"Plan %s was rejected. Only a user with the Resubmit Rejected Plan permission can prepare its new version.", "تم رفض الخطة %s. لا يمكن إعداد نسختها الجديدة إلا لمستخدم لديه صلاحية إعادة تقديم الخطة المرفوضة."},
+	"eo_task_done_not_full":            {"A task can be completed or closed only when its Actual %% is 100. It is %s%% now.", "لا يمكن إكمال المهمة أو إغلاقها إلا عندما تكون النسبة الفعلية 100. النسبة الحالية %s%%."},
 	"eo_assignment_primary_other_body": {"Only the department that owns %s can hold the main assignment. Choose Supporting for this department.", "الجهة المالكة لـ %s فقط يمكنها تولي التكليف الرئيسي. اختر «مساندة» لهذه الجهة."},
 	"eo_assignment_owner_primary":      {"This department owns %s, so its assignment must be the main (Primary) one.", "هذه الجهة هي المالكة لـ %s، لذا يجب أن يكون تكليفها هو التكليف الرئيسي."},
 	"eo_assignment_body_taken":         {"This department already has an assignment on %s (%s). Choose a different department.", "لدى هذه الجهة تكليف قائم على %s (%s). اختر جهة أخرى."},

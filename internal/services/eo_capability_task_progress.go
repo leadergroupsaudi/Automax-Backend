@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/pkg/i18n"
@@ -21,6 +22,7 @@ type eoTaskProgressConfig struct {
 	OpenStates      []string `json:"open_states"`
 	EvidenceKey     string   `json:"evidence_key"`
 	FullValue       float64  `json:"full_value"`
+	DoneTransitions []string `json:"done_transitions"`
 }
 
 type eoTaskProgressCapability struct {
@@ -42,7 +44,7 @@ func eoParseTaskProgress(cfg datatypes.JSON) (eoTaskProgressConfig, error) {
 	if conf.DecisionTypeKey == "" || conf.ProgressKey == "" {
 		return conf, fmt.Errorf("%s: config needs decision_type_key and progress_key", EOTaskProgressKey)
 	}
-	if conf.EvidenceKey != "" && conf.FullValue <= 0 {
+	if (conf.EvidenceKey != "" || len(conf.DoneTransitions) > 0) && conf.FullValue <= 0 {
 		return conf, fmt.Errorf("%s: evidence_key needs a positive full_value", EOTaskProgressKey)
 	}
 	return conf, nil
@@ -89,6 +91,22 @@ func (c *eoTaskProgressCapability) Validate(ctx context.Context, read EOCapabili
 		errs[conf.EvidenceKey] = i18n.T(ctx, "eo_task_evidence_required")
 	}
 	return errs, nil
+}
+
+func (c *eoTaskProgressCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
+	conf, err := eoParseTaskProgress(cfg)
+	if err != nil || rec == nil || t == nil || eoIsSystemRun(ctx) || !eoHas(conf.DoneTransitions, t.Code) {
+		return err
+	}
+	n, ok := eoFloat(eoFlattenStored(rec)[conf.ProgressKey])
+	if !ok || n < conf.FullValue {
+		shown := "0"
+		if ok {
+			shown = strconv.FormatFloat(n, 'f', -1, 64)
+		}
+		return eoValidationError(map[string]string{conf.ProgressKey: i18n.Tf(ctx, "eo_task_done_not_full", shown)})
+	}
+	return nil
 }
 
 func (c *eoTaskProgressCapability) decisionState(ctx context.Context, read EOCapabilityReader, conf eoTaskProgressConfig, rec *models.EORecord) (*models.EORecord, string, error) {

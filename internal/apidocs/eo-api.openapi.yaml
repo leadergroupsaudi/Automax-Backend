@@ -115,6 +115,8 @@ info:
       error) and can be changed only while its decision is `active` (`400`, `completion_rate` error
       otherwise). Saving it at 100 with no file in `evidence` (Completion Evidence) is refused (`400`,
       `evidence` error "Evidence required to complete task"); so is removing the evidence of a task at 100.
+      A task's `complete` (Mark completed) and `verify_and_close` steps are refused (`400`,
+      `completion_rate` error) unless its Actual % is 100.
       `planned_percent` is fixed once the plan is submitted. Every edit is in the record history with the
       field, old and new value, actor and time.
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
@@ -166,10 +168,13 @@ info:
       automatically. It takes `implementation_outcome`, `final_deliverables` and `completion_evidence`
       (at least one file), all required (`400` on that field), plus optional `closure_notes`.
       `actual_completion_date` is filled in by the engine for a decision with a plan (the date the last
-      task closed, else today) and is required for a directive (`400`, `actual_completion_date`
-      error). It is refused (`400`, `status` error) while the record has no task, or while any
+      task closed, else today) before the required fields are checked, and any value sent for it is
+      ignored; `GET /eo-records/{id}/transitions` lists it in that step's `auto_field_keys`. It is
+      required for a directive (`400`, `actual_completion_date` error). It is refused (`400`, `status` error) while the record has no task, or while any
       assignment has a task below 100% Actual % and no open obstacle. On success every Executive Office
       user gets an in-app notification and the step is in the history.
+      `GET /eo-records/{id}/transitions` lists `request_closure` only once at least one assignment has
+      a counted task and every counted task of it is at 100% Actual %.
     - Tasks: `sequence` defaults to the next number on the same plan; `planned_percent` and Actual %
       default to 0.
     - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on
@@ -1289,6 +1294,10 @@ components:
         comment_field_key:
           type: string
           description: Field the comment is saved into, e.g. `rejection_reason`; use its label for the comment box. Absent for a plain comment.
+        auto_field_keys:
+          type: array
+          items: { type: string }
+          description: Fields this step fills in by itself (for example `actual_completion_date` on a planned decision's `request_closure`); a value sent for them is ignored.
     WorkflowState:
       type: object
       properties:

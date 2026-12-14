@@ -225,6 +225,11 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 		if !offered {
 			continue
 		}
+		if offered, err = eoClosureOffered(ctx, eoNewCapabilityReader(s.records, s.types), caps, rec, tr.Code); err != nil {
+			return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
+		} else if !offered {
+			continue
+		}
 		switch err := s.checkActor(ctx, s.records, rec, tr, actor); {
 		case err == nil:
 			// The same rule Execute refuses on, asked now so the offer and the
@@ -263,6 +268,7 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 			out0.Blocked = len(blocked) > 0
 			out0.BlockedBy = blocked
 			out0.CommentMinLength, out0.CommentFieldKey = eoCommentRule(caps, tr.Code)
+			out0.AutoFieldKeys = eoClosureAutoKeys(caps, rec, tr.Code)
 			out = append(out, out0)
 		case errors.Is(err, ErrEOTransitionNotPermitted):
 			// Not for this actor; not an error.
@@ -431,6 +437,22 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		entered, err := r.EnteredStateIDs(ctx, fresh.ID, fresh.RecordTypeID)
 		if err != nil {
 			return err
+		}
+		auto, err := eoClosureAutoValues(ctx, eoNewCapabilityReader(r, rt), caps, fresh, transition.Code)
+		if err != nil {
+			return err
+		}
+		if len(auto) > 0 {
+			kept := make(map[string]any, len(input.Values))
+			for k, v := range input.Values {
+				if _, ok := auto[k]; !ok {
+					kept[k] = v
+				}
+			}
+			input.Values = kept
+			if err := eoValidationError(eoApplyValues(fresh, auto)); err != nil {
+				return err
+			}
 		}
 		input.Values = eoStampTransitionValues(fields, transition, input.Values, actor, input.Comment)
 		if err := s.applyFieldChanges(fields, before, fresh, transition, input, entered); err != nil {

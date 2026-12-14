@@ -58,6 +58,7 @@ const (
 	eoDirDrfProgressLevelsStep    = "dir_drf_progress_every_level"
 	eoDirDrfPlanResubmitPermStep  = "dir_drf_plan_resubmit_permission"
 	eoDirDrfRejectedPlanTasksStep = "dir_drf_rejected_plan_tasks"
+	eoDirDrfTaskDoneFullStep      = "dir_drf_task_done_at_full"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -115,6 +116,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfProgressLevelsStep, eoDDProgressEveryLevel, "a plan's stages each show a Stage % rolled up from their tasks; the decision, assignment and plan percentages are labelled Overall %, Assignment % and Plan %"},
 	{eoDirDrfPlanResubmitPermStep, eoDDPlanResubmitPermission, "only a user holding eo:plans:resubmit can prepare the new version of a rejected plan"},
 	{eoDirDrfRejectedPlanTasksStep, eoDDRejectedPlanTasks, "rejecting a plan rejects its tasks; rejected tasks and the tasks of a rejected plan count in no progress and no closure check"},
+	{eoDirDrfTaskDoneFullStep, eoDDTaskDoneAtFull, "a task is marked completed or closed only when its Actual % is 100"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3122,4 +3124,11 @@ func eoDDRejectedPlanTasks(tx *gorm.DB) error {
 		WHERE record_type_id = ? AND deleted_at IS NULL AND state_id IN ?
 		AND values->>'parent_plan' IN (SELECT id::text FROM eo_records WHERE record_type_id = ? AND state_id = ? AND deleted_at IS NULL)`,
 		rejected, task.ID, fromIDs, plan.ID, planRejected.ID).Error
+}
+
+const eoDDTaskProgressDoneFull = `{"decision_type_key":"` + eoDirectiveTypeKey + `","progress_key":"completion_rate",` +
+	`"open_states":["active"],"evidence_key":"evidence","full_value":100,"done_transitions":["complete","verify_and_close"]}`
+
+func eoDDTaskDoneAtFull(tx *gorm.DB) error {
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_progress", eoDDTaskProgressDoneFull)
 }

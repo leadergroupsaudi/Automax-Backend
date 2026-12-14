@@ -116,7 +116,7 @@ func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCa
 		return nil
 	}
 	values := eoFlattenStored(rec)
-	if c.planned(conf, values) {
+	if eoClosurePlanned(conf, values) {
 		day := time.Now().In(eoDateRuleLocation)
 		if lastClosed != nil {
 			day = lastClosed.In(eoDateRuleLocation)
@@ -129,7 +129,99 @@ func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCa
 	return nil
 }
 
-func (c *eoClosureRequestCapability) planned(conf eoClosureRequestConfig, values map[string]any) bool {
+func eoClosureRequestOf(caps []EOEnabledCapability) (eoClosureRequestConfig, bool) {
+	cfg, ok := eoCapabilityConfig(caps, EOClosureRequestKey)
+	if !ok {
+		return eoClosureRequestConfig{}, false
+	}
+	conf, err := eoParseClosureRequest(cfg)
+	return conf, err == nil
+}
+
+func eoClosureAutoKeys(caps []EOEnabledCapability, rec *models.EORecord, code string) []string {
+	conf, ok := eoClosureRequestOf(caps)
+	if !ok || rec == nil || conf.DateKey == "" || !eoHas(conf.Transitions, code) || !eoClosurePlanned(conf, eoFlattenStored(rec)) {
+		return nil
+	}
+	return []string{conf.DateKey}
+}
+
+func eoClosureAutoValues(ctx context.Context, read EOCapabilityReader, caps []EOEnabledCapability, rec *models.EORecord, code string) (map[string]any, error) {
+	if len(eoClosureAutoKeys(caps, rec, code)) == 0 {
+		return nil, nil
+	}
+	conf, _ := eoClosureRequestOf(caps)
+	assignments, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read assignments: %w", EOClosureRequestKey, err)
+	}
+	var last *time.Time
+	for i := range assignments {
+		tasks, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
+		if err != nil {
+			return nil, fmt.Errorf("%s: read tasks: %w", EOClosureRequestKey, err)
+		}
+		for j := range tasks {
+			if len(conf.SkipTaskStates) > 0 {
+				code, err := read.StateCode(ctx, tasks[j].StateID)
+				if err != nil {
+					return nil, fmt.Errorf("%s: read task state: %w", EOClosureRequestKey, err)
+				}
+				if eoHas(conf.SkipTaskStates, code) {
+					continue
+				}
+			}
+			if cl := tasks[j].ClosedAt; cl != nil && (last == nil || cl.After(*last)) {
+				last = cl
+			}
+		}
+	}
+	day := time.Now().In(eoDateRuleLocation)
+	if last != nil {
+		day = last.In(eoDateRuleLocation)
+	}
+	return map[string]any{conf.DateKey: day.Format("2006-01-02")}, nil
+}
+
+func eoClosureOffered(ctx context.Context, read EOCapabilityReader, caps []EOEnabledCapability, rec *models.EORecord, code string) (bool, error) {
+	conf, ok := eoClosureRequestOf(caps)
+	if !ok || rec == nil || !eoHas(conf.Transitions, code) {
+		return true, nil
+	}
+	assignments, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
+	if err != nil {
+		return false, fmt.Errorf("%s: read assignments: %w", EOClosureRequestKey, err)
+	}
+	for i := range assignments {
+		tasks, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
+		if err != nil {
+			return false, fmt.Errorf("%s: read tasks: %w", EOClosureRequestKey, err)
+		}
+		counted, full := 0, true
+		for j := range tasks {
+			if len(conf.SkipTaskStates) > 0 {
+				state, err := read.StateCode(ctx, tasks[j].StateID)
+				if err != nil {
+					return false, fmt.Errorf("%s: read task state: %w", EOClosureRequestKey, err)
+				}
+				if eoHas(conf.SkipTaskStates, state) {
+					continue
+				}
+			}
+			counted++
+			if n, ok := eoFloat(eoFlattenStored(&tasks[j])[conf.ProgressKey]); !ok || n < conf.FullValue {
+				full = false
+				break
+			}
+		}
+		if counted > 0 && full {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func eoClosurePlanned(conf eoClosureRequestConfig, values map[string]any) bool {
 	if conf.KindKey != "" && len(conf.PlanKinds) > 0 {
 		kind := strings.TrimSpace(fmt.Sprint(values[conf.KindKey]))
 		if !eoHas(conf.PlanKinds, kind) {
