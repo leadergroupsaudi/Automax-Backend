@@ -123,6 +123,11 @@ func (h *EOFileHandler) Upload(c *fiber.Ctx) error {
 	} else if root != nil {
 		return utils.ErrorResponse(c, fiber.StatusConflict, services.EOArchivedMessage(c.UserContext(), root))
 	}
+	if msg, err := services.EOClosedObstacleMessage(c.UserContext(), h.records, h.types, rec); err != nil {
+		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+	} else if msg != "" {
+		return utils.ErrorResponse(c, fiber.StatusConflict, msg)
+	}
 
 	// 503, not 500: nothing is broken. The deployment is configured without
 	// Documenta and the answer says so by name, because "failed to upload

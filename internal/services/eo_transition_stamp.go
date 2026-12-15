@@ -15,6 +15,7 @@ var eoStampedFieldKinds = map[string][]string{
 	"verified_on":      {models.EOKindDate},
 	"actioned_by":      {models.EOKindUser},
 	"actioned_on":      {models.EOKindDate},
+	"office_action":    {models.EOKindLongText},
 	"resolved_on":      {models.EOKindDate},
 	"receipt_date":     {models.EOKindDate},
 	"rejection_reason": {models.EOKindLongText},

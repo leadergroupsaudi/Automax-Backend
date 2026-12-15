@@ -18,6 +18,7 @@ type eoParentStateConfig struct {
 	ParentTypeKey string   `json:"parent_type_key"`
 	States        []string `json:"states"`
 	MessageKey    string   `json:"message_key"`
+	WrongTypeKey  string   `json:"wrong_type_message_key"`
 }
 
 type eoParentStateCapability struct {
@@ -44,7 +45,7 @@ func eoParseParentState(cfg datatypes.JSON) (eoParentStateConfig, error) {
 
 func (c *eoParentStateCapability) Validate(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, cfg datatypes.JSON) (map[string]string, error) {
 	conf, err := eoParseParentState(cfg)
-	if err != nil || rec == nil || rec.ParentRecordID == nil || eoIsSystemRun(ctx) {
+	if err != nil || rec == nil || eoIsSystemRun(ctx) {
 		return nil, err
 	}
 	stored, err := read.Record(ctx, rec.ID)
@@ -53,6 +54,15 @@ func (c *eoParentStateCapability) Validate(ctx context.Context, read EOCapabilit
 	}
 	if stored != nil {
 		return nil, nil
+	}
+	wrongType := func() map[string]string {
+		if conf.WrongTypeKey == "" {
+			return nil
+		}
+		return map[string]string{eoParentStateErrorKey: i18n.T(ctx, conf.WrongTypeKey)}
+	}
+	if rec.ParentRecordID == nil {
+		return wrongType(), nil
 	}
 	parent, err := read.Record(ctx, *rec.ParentRecordID)
 	if err != nil || parent == nil {
@@ -63,7 +73,7 @@ func (c *eoParentStateCapability) Validate(ctx context.Context, read EOCapabilit
 		return nil, fmt.Errorf("%s: %w", EOParentStateKey, err)
 	}
 	if pt == nil || pt.ID != parent.RecordTypeID {
-		return nil, nil
+		return wrongType(), nil
 	}
 	code, err := read.StateCode(ctx, parent.StateID)
 	if err != nil {

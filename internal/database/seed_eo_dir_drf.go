@@ -60,6 +60,7 @@ const (
 	eoDirDrfRejectedPlanTasksStep = "dir_drf_rejected_plan_tasks"
 	eoDirDrfTaskDoneFullStep      = "dir_drf_task_done_at_full"
 	eoDirDrfCloseReadsRequestStep = "dir_drf_close_reads_request"
+	eoDirDrfObstacleActionStep    = "dir_drf_obstacle_action"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -119,6 +120,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfRejectedPlanTasksStep, eoDDRejectedPlanTasks, "rejecting a plan rejects its tasks; rejected tasks and the tasks of a rejected plan count in no progress and no closure check"},
 	{eoDirDrfTaskDoneFullStep, eoDDTaskDoneAtFull, "a task is marked completed or closed only when its Actual % is 100"},
 	{eoDirDrfCloseReadsRequestStep, eoDDCloseReadsRequest, "the Executive Office closes with a comment; the outcome, date, deliverables and evidence the DA sent with the closure request are not asked again"},
+	{eoDirDrfObstacleActionStep, eoDDObstacleAction, "an obstacle is reported against an assignment with a reason, impact and corrective action; the Executive Office records its action, which closes it, and a closed obstacle is read-only"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3157,4 +3159,142 @@ func eoDDCloseReadsRequest(tx *gorm.DB) error {
 		return fmt.Errorf("stop asking the closure fields at %q: %w", "close", err)
 	}
 	return nil
+}
+
+const (
+	eoDDObstacleActionCode    = "record_action"
+	eoDDObstacleReasonOptions = `{"options":[` +
+		`{"value":"awaiting_approval","label":"Awaiting approval or decision","label_ar":"بانتظار اعتماد أو قرار"},` +
+		`{"value":"resources","label":"Lack of staff or resources","label_ar":"نقص الموظفين أو الموارد"},` +
+		`{"value":"budget","label":"Budget or funding","label_ar":"الميزانية أو التمويل"},` +
+		`{"value":"other_body","label":"Waiting on another department or entity","label_ar":"بانتظار إدارة أو جهة أخرى"},` +
+		`{"value":"technical","label":"Technical issue","label_ar":"مشكلة تقنية"},` +
+		`{"value":"scope_change","label":"Change in scope or requirements","label_ar":"تغيير في النطاق أو المتطلبات"},` +
+		`{"value":"other","label":"Other","label_ar":"أخرى"}]}`
+	eoDDObstacleActionOptions = `{"options":[` +
+		`{"value":"accept","label":"Accept","label_ar":"قبول"},` +
+		`{"value":"support_provided","label":"Support Provided","label_ar":"تم تقديم الدعم"},` +
+		`{"value":"re_dated","label":"Re-dated","label_ar":"إعادة جدولة"},` +
+		`{"value":"escalated","label":"Escalated","label_ar":"تم التصعيد"}]}`
+	eoDDObstacleLog = `{"closed_states":["closed"],"action_transitions":["` + eoDDObstacleActionCode + `"],` +
+		`"action_key":"action_taken","details_key":"office_action","min_details":20}`
+	eoDDObstacleParentAssignment = `{"parent_type_key":"` + eoAssignmentTypeKey + `","states":["active","obstacles"],` +
+		`"message_key":"eo_obstacle_not_active","wrong_type_message_key":"eo_obstacle_needs_assignment"}`
+)
+
+func eoDDObstacleAction(tx *gorm.DB) error {
+	obs, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoObstacleTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoObstacleTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoObstacleTypeKey)
+	}
+	closedIDs, err := eoDDStateIDs(tx, eoObstacleTypeKey, "closed")
+	if err != nil {
+		return err
+	}
+
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, obs.ID, []eoDDField{{key: "action_taken", label: "Action Taken", labelAr: "الإجراء المتخذ",
+		kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		config: eoDDObstacleActionOptions}}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoObstacleTypeKey, err)
+	}
+	fields := []struct {
+		key     string
+		updates map[string]any
+	}{
+		{"delay_reason", map[string]any{"kind": models.EOKindDropdown, "config": datatypes.JSON(eoDDObstacleReasonOptions),
+			"required_mode": models.EORequiredAlways}},
+		{"blocker_impact", map[string]any{"required_mode": models.EORequiredAlways}},
+		{"corrective_action", map[string]any{"required_mode": models.EORequiredAlways, "required_at_state_ids": datatypes.JSON(`[]`)}},
+		{"blocker_evidence", map[string]any{"label": "Evidence", "label_ar": "الأدلة"}},
+		{"action_taken", map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": closedIDs}},
+		{"office_action", map[string]any{"label": "Action Details", "label_ar": "تفاصيل الإجراء",
+			"required_mode": models.EORequiredAtState, "required_at_state_ids": closedIDs}},
+		{"actioned_by", map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": closedIDs}},
+		{"actioned_on", map[string]any{"label": "Action Date", "label_ar": "تاريخ الإجراء",
+			"required_mode": models.EORequiredAtState, "required_at_state_ids": closedIDs}},
+	}
+	for _, f := range fields {
+		res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", obs.ID, f.key).Updates(f.updates)
+		if res.Error != nil {
+			return fmt.Errorf("configure field %s.%s: %w", eoObstacleTypeKey, f.key, res.Error)
+		}
+		if res.RowsAffected != 1 {
+			return fmt.Errorf("record type %q has %d %q fields", eoObstacleTypeKey, res.RowsAffected, f.key)
+		}
+	}
+	var details models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ?", obs.ID, "office_action").Limit(1).Find(&details).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "office_action", err)
+	}
+	if err := eoDDInsertAfter(tx, obs.ID, details.SortOrder-1, "action_taken"); err != nil {
+		return err
+	}
+	if err := tx.Where("record_type_id = ? AND key = ?", obs.ID, "obstacles_exist").Delete(&models.EOFieldDef{}).Error; err != nil {
+		return fmt.Errorf("retire %s.%s: %w", eoObstacleTypeKey, "obstacles_exist", err)
+	}
+
+	var closing models.WorkflowTransition
+	if err := tx.Preload("AllowedRoles").Where("workflow_id = ? AND code = ?", wf.ID, "close").Limit(1).Find(&closing).Error; err != nil {
+		return fmt.Errorf("read transition %q of %q: %w", "close", eoObstacleTypeKey, err)
+	}
+	roles := closing.AllowedRoles
+	if len(roles) == 0 {
+		if roles, err = eoPilotTransitionRoles(tx); err != nil {
+			return err
+		}
+	}
+	states := map[string]uuid.UUID{}
+	for _, code := range []string{"open", "action_proposed", "actioned", "closed"} {
+		var st models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", code, eoObstacleTypeKey, err)
+		}
+		if st.ID == uuid.Nil {
+			return fmt.Errorf("workflow of %q has no state %q", eoObstacleTypeKey, code)
+		}
+		states[code] = st.ID
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).
+		Where("workflow_id = ? AND code IN ?", wf.ID, []string{"propose_action", "take_action", "close"}).
+		Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("switch off the old steps of %q: %w", eoObstacleTypeKey, err)
+	}
+	for n, from := range []string{"open", "action_proposed", "actioned"} {
+		spec := eoTransitionSpec{code: eoDDObstacleActionCode, name: "Record Corrective Action", from: from, to: "closed",
+			why: "FR-21: the Executive Office's action closes the obstacle.", requireComment: true}
+		if err := eoSeedPilotTransition(tx, wf.ID, spec, states[from], states["closed"], 20+n, roles); err != nil {
+			return err
+		}
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, eoDDObstacleActionCode).
+		Update("name_ar", "تسجيل الإجراء التصحيحي").Error; err != nil {
+		return fmt.Errorf("name transition %q: %w", eoDDObstacleActionCode, err)
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoObstacleTypeKey, eoDDObstacleActionCode,
+		"action_taken", "office_action", "actioned_by", "actioned_on", "resolved_on"); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.TransitionFieldChange{}).
+		Where("field_name = ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)",
+			"action_taken", wf.ID, eoDDObstacleActionCode).
+		Update("is_required", true).Error; err != nil {
+		return fmt.Errorf("require %q: %w", "action_taken", err)
+	}
+
+	if err := eoDDReplaceCapabilityConfig(tx, eoObstacleTypeKey, "parent_state", eoDDObstacleParentAssignment); err != nil {
+		return err
+	}
+	_, _, err = eoAddCapability(tx, eoObstacleTypeKey, "obstacle_log", eoDDObstacleLog)
+	return err
 }
