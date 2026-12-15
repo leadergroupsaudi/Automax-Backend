@@ -224,7 +224,6 @@ func TestPlanClosureNoticeSteps(t *testing.T) {
 }
 
 func TestPlanClosureNoticeRecipients(t *testing.T) {
-	da := []string{"delegate@eo.test", "manager@eo.test"}
 	daAndAssignees := []string{"asg@eo.test", "delegate@eo.test", "done@eo.test", "manager@eo.test"}
 	daAndReopened := []string{"asg@eo.test", "delegate@eo.test", "manager@eo.test"}
 	office := []string{"office@eo.test"}
@@ -236,7 +235,7 @@ func TestPlanClosureNoticeRecipients(t *testing.T) {
 		{"submit_plan", office},
 		{"resubmit_plan", office},
 		{"approve_plan", daAndAssignees},
-		{"reject_plan", da},
+		{"reject_plan", daAndAssignees},
 		{"request_closure", office},
 		{"close", daAndAssignees},
 		{"reject_closure", daAndReopened},
