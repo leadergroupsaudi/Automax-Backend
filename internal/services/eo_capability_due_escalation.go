@@ -220,9 +220,10 @@ func NewEODueEscalationHandler(records repository.EORecordRepository, types repo
 }
 
 // eoEscalationTargets finds who a level goes to. If the record's department has an escalation
-// policy, its step with the same number decides. Otherwise: 1 the department's managers, 2 the
-// department's supervisor or else the managers of the department above, 3 the Executive Office.
-// A level that finds nobody goes to the Executive Office.
+// policy, its step with the same number decides. Otherwise: 1 the unit manager named on the
+// record or else the department's managers, 2 the department's supervisor unless the record
+// names them as its unit manager, or else the managers of the department above, 3 the Executive
+// Office. A level that finds nobody goes to the Executive Office.
 func eoEscalationTargets(ctx context.Context, level int, values map[string]any, spec eoAssignmentNoticeSpec, users repository.UserRepository, depts repository.DepartmentRepository, roles repository.RoleRepository, policies EOEscalationPolicies) ([]uuid.UUID, string) {
 	dept := eoEscalationDepartment(ctx, values, spec, users, depts)
 	if dept != nil && policies != nil {
@@ -238,6 +239,10 @@ func eoEscalationTargets(ctx context.Context, level int, values map[string]any, 
 			return ids, who
 		}
 	}
+	unitManager := eoNoticeID(values[eoUnitManagerKey])
+	if level == 1 && unitManager != nil {
+		return []uuid.UUID{*unitManager}, eoEscalationLevelNames[0]
+	}
 	if level < len(eoEscalationLevelNames) {
 		if dept != nil {
 			if level == 1 {
@@ -245,7 +250,7 @@ func eoEscalationTargets(ctx context.Context, level int, values map[string]any, 
 					return ids, eoEscalationLevelNames[0]
 				}
 			}
-			if level == 2 && dept.SupervisorID != nil {
+			if level == 2 && dept.SupervisorID != nil && !eoNoticeSameID(dept.SupervisorID, unitManager) {
 				return []uuid.UUID{*dept.SupervisorID}, eoEscalationLevelNames[1]
 			}
 			if level == 2 && dept.ParentID != nil {

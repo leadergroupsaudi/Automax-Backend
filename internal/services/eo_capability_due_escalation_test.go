@@ -243,6 +243,13 @@ func TestDueEscalationHandler(t *testing.T) {
 	policyUser, policyOffice := user("policy.manager@example.test"), user("policy.office@example.test")
 	usersByID[policyUser.ID], usersByID[policyOffice.ID] = policyUser, policyOffice
 	policyFrom := `sent to Legal Affairs · Department Manager (escalation policy "Legal late alerts")`
+	// the Organizational Unit Manager picked on a decision, someone other than the department's manager
+	unitManager := user("unit.manager@example.test")
+	usersByID[unitManager.ID] = unitManager
+	decision := func(manager *models.User) string {
+		return `{"record_kind":"decision","org_unit_manager":"` + manager.ID.String() + `"}`
+	}
+	legalDecision := func(r *models.EORecord) { r.OwningBodyID, r.AssignedUserID = &legal.ID, &owner.ID }
 
 	cases := []struct {
 		name    string
@@ -275,6 +282,14 @@ func TestDueEscalationHandler(t *testing.T) {
 			[]string{"supervisor@example.test"}, "Escalation level 2 sent to the grade above"},
 		{"a policy step that finds nobody uses the usual rule", setup{daysLate: 4, level: 1, policy: map[int][]models.User{1: {}}},
 			[]string{"manager@example.test"}, "Escalation level 1 sent to the direct manager"},
+		{"level 1 goes to the unit manager named on the decision", setup{typeKey: "eo_directive", values: decision(unitManager), daysLate: 4, level: 1, columns: legalDecision},
+			[]string{"unit.manager@example.test"}, "Escalation level 1 sent to the direct manager, 4 day(s) late"},
+		{"the department's policy still comes before the unit manager named on the decision", setup{typeKey: "eo_directive", values: decision(unitManager), daysLate: 4, level: 1,
+			columns: legalDecision, policy: map[int][]models.User{1: {*policyUser}}}, []string{"policy.manager@example.test"}, policyFrom},
+		{"level 2 skips a supervisor who is the decision's unit manager", setup{typeKey: "eo_directive", values: decision(supervisor), daysLate: 8, level: 2, columns: legalDecision},
+			[]string{"above@example.test"}, "Escalation level 2 sent to the grade above, 8 day(s) late"},
+		{"level 2 goes to the supervisor when the decision names someone else", setup{typeKey: "eo_directive", values: decision(unitManager), daysLate: 8, level: 2, columns: legalDecision},
+			[]string{"supervisor@example.test"}, "Escalation level 2 sent to the grade above"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
