@@ -15,6 +15,7 @@ import (
 const (
 	EOClosureRequestKey      = "closure_request"
 	eoClosureRequestErrorKey = "status"
+	eoClosureReasonKey       = "rejection_reason"
 )
 
 type eoClosureRequestConfig struct {
@@ -31,6 +32,9 @@ type eoClosureRequestConfig struct {
 	KindKey              string   `json:"kind_key"`
 	PlanKinds            []string `json:"plan_kinds"`
 	SkipTaskStates       []string `json:"skip_task_states"`
+	AssignmentDoneStates []string `json:"assignment_done_states"`
+	RejectTransitions    []string `json:"reject_transitions"`
+	MinReason            int      `json:"min_reason"`
 }
 
 type eoClosureRequestCapability struct {
@@ -57,8 +61,14 @@ func eoParseClosureRequest(cfg datatypes.JSON) (eoClosureRequestConfig, error) {
 
 func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {
 	conf, err := eoParseClosureRequest(cfg)
-	if err != nil || t == nil || rec == nil || eoIsSystemRun(ctx) || !eoHas(conf.Transitions, t.Code) {
+	if err != nil || t == nil || rec == nil || eoIsSystemRun(ctx) {
 		return err
+	}
+	if eoHas(conf.RejectTransitions, t.Code) && len([]rune(strings.TrimSpace(eoTransitionComment(ctx)))) < conf.MinReason {
+		return eoValidationError(map[string]string{"comment": i18n.Tf(ctx, "eo_closure_reason_short", conf.MinReason)})
+	}
+	if !eoHas(conf.Transitions, t.Code) {
+		return nil
 	}
 	assignments, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
 	if err != nil {
@@ -111,6 +121,21 @@ func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCa
 	}
 	if len(pending) > 0 {
 		return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_tasks_short", eoRefs(pending))})
+	}
+	if len(conf.AssignmentDoneStates) > 0 {
+		var open []models.EORecord
+		for i := range assignments {
+			code, err := read.StateCode(ctx, assignments[i].StateID)
+			if err != nil {
+				return fmt.Errorf("%s: read assignment state: %w", EOClosureRequestKey, err)
+			}
+			if !eoHas(conf.AssignmentDoneStates, code) {
+				open = append(open, assignments[i])
+			}
+		}
+		if len(open) > 0 {
+			return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_assignments_open", eoRefs(open))})
+		}
 	}
 	if conf.DateKey == "" {
 		return nil

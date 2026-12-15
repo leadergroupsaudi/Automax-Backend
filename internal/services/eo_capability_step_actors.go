@@ -16,6 +16,7 @@ type eoStepActorsRule struct {
 	BodyKeys     []string `json:"body_keys"`
 	ChildTypeKey string   `json:"child_type_key"`
 	ChildBodyKey string   `json:"child_body_key"`
+	OwnerKey     string   `json:"owner_key"`
 }
 
 type eoStepActorsConfig struct {
@@ -69,6 +70,18 @@ func eoCheckStepActor(ctx context.Context, read EOCapabilityReader, caps []EOEna
 		for _, role := range actor.Roles {
 			if eoHas(conf.DeniedRoles, role.Code) {
 				return fmt.Errorf("transition %q: %w: it belongs to the department, not to role %q", t.Code, ErrEOTransitionNotPermitted, role.Code)
+			}
+		}
+		if step.OwnerKey != "" {
+			owner := eoMemberID(eoFlattenStored(rec)[step.OwnerKey])
+			if owner == nil {
+				owner = rec.AssignedUserID
+			}
+			if owner != nil {
+				if *owner != actor.ID {
+					return fmt.Errorf("transition %q: %w: only the owner may run it", t.Code, ErrEOTransitionNotPermitted)
+				}
+				continue
 			}
 		}
 		in, err := eoActorInStepBodies(ctx, read, step, rec, actor.ID)

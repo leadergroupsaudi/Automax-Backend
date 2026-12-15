@@ -66,6 +66,8 @@ const (
 	eoDirDrfTaskStartFirstStep    = "dir_drf_task_start_first"
 	eoDirDrfTaskStartsWorkStep    = "dir_drf_task_starts_work"
 	eoDirDrfTaskOwnerOnlyStep     = "dir_drf_task_owner_only"
+	eoDirDrfClosureReviewStep     = "dir_drf_closure_review"
+	eoDirDrfReceiptOwnerStep      = "dir_drf_receipt_owner"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -131,6 +133,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfTaskStartFirstStep, eoDDTaskStartFirst, "a task's Actual % and completion evidence can be changed only while the task is In progress"},
 	{eoDirDrfTaskStartsWorkStep, eoDDTaskStartsWork, "starting a task of the approved plan moves the decision from Plan Approved to Active, also when the task was assigned before approval"},
 	{eoDirDrfTaskOwnerOnlyStep, eoDDTaskOwnerOnly, "only the owner of a task starts it, edits it or reports non-cooperation on it"},
+	{eoDirDrfClosureReviewStep, eoDDClosureReview, "closure needs every assignment Completed with its outcome, deliverables and evidence; the Executive Office marks each Verified or Not Verified and approves closure once all are verified; a rejection needs a reason and returns the record to Active"},
+	{eoDirDrfReceiptOwnerStep, eoDDReceiptOwner, "only the owner of an assignment confirms its receipt; an assignment without an owner is confirmed by its department"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3386,10 +3390,151 @@ func eoDDTaskStartsWork(tx *gorm.DB) error {
 	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", rollup)
 }
 
+const eoDDReceiptOwnerStepActors = `{"steps":[{"transition":"confirm_receipt","owner_key":"supporting_user","body_keys":["assigned_body"]}],"denied_roles":["executive_office"]}`
+
+func eoDDReceiptOwner(tx *gorm.DB) error {
+	return eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "step_actors", eoDDReceiptOwnerStepActors)
+}
+
 const eoDDTaskOwnerOnlyConfig = `{"owner_key":"owner","transitions":["start","report_non_cooperation"],` +
 	`"plan_key":"parent_plan","plan_prepared_states":["draft"],"parent_body_key":"assigned_body","unowned_roles":["executive_office","admin"]}`
 
 func eoDDTaskOwnerOnly(tx *gorm.DB) error {
 	_, _, err := eoAddCapability(tx, eoTaskTypeKey, "owner_only", eoDDTaskOwnerOnlyConfig)
 	return err
+}
+
+const (
+	eoDDNotVerifiedCode   = "mark_not_verified"
+	eoDDReviewResultKey   = "verification_result"
+	eoDDReviewNoteKey     = "verification_note"
+	eoDDReviewResultNames = `{"options":[` +
+		`{"value":"verified","label":"Verified","label_ar":"تم التحقق"},` +
+		`{"value":"not_verified","label":"Not Verified","label_ar":"لم يتم التحقق"}]}`
+	eoDDClosureReviewConfig = `{"review_states":["completed"],"verify_transitions":["verify"],"fail_transitions":["` + eoDDNotVerifiedCode + `"],` +
+		`"reopen_transitions":["reject"],"done_transitions":["complete"],"result_key":"` + eoDDReviewResultKey + `","note_key":"` + eoDDReviewNoteKey + `",` +
+		`"stamp_keys":["verified_by","verified_on"]}`
+)
+
+func eoDDClosureReview(tx *gorm.DB) error {
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, asg.ID, []eoDDField{
+		{key: "implementation_outcome", label: "Outcome Statement", labelAr: "بيان النتائج",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+			help: "Asked when the assignment is marked completed.", helpAr: "يُطلب عند تحديد التكليف كمكتمل."},
+		{key: "final_deliverables", label: "Final Deliverables", labelAr: "المخرجات النهائية",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+			help: "Asked when the assignment is marked completed.", helpAr: "تُطلب عند تحديد التكليف كمكتمل."},
+		{key: eoDDReviewResultKey, label: "Verification", labelAr: "التحقق",
+			kind: models.EOKindDropdown, provenance: models.EOProvenanceAuto, required: models.EORequiredNever, config: eoDDReviewResultNames},
+		{key: eoDDReviewNoteKey, label: "Verification Note", labelAr: "ملاحظة التحقق",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceAuto, required: models.EORequiredNever},
+	}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoAssignmentTypeKey, err)
+	}
+	var rate models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ?", asg.ID, "completion_rate").Limit(1).Find(&rate).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "completion_rate", err)
+	}
+	for i, key := range []string{"implementation_outcome", "final_deliverables"} {
+		if err := eoDDInsertAfter(tx, asg.ID, rate.SortOrder+i, key); err != nil {
+			return err
+		}
+	}
+	var stamp models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ?", asg.ID, "verified_on").Limit(1).Find(&stamp).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "verified_on", err)
+	}
+	for i, key := range []string{eoDDReviewResultKey, eoDDReviewNoteKey} {
+		if err := eoDDInsertAfter(tx, asg.ID, stamp.SortOrder+i, key); err != nil {
+			return err
+		}
+	}
+
+	doneKeys := []string{"implementation_outcome", "final_deliverables", "evidence"}
+	if err := eoDDDeclareFieldChanges(tx, eoAssignmentTypeKey, "complete", doneKeys...); err != nil {
+		return err
+	}
+	var asgWF, dirWF models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoAssignmentTypeKey)).Limit(1).Find(&asgWF).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoAssignmentTypeKey, err)
+	}
+	if err := tx.Where("code = ?", eoWorkflowCode(eoDirectiveTypeKey)).Limit(1).Find(&dirWF).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoDirectiveTypeKey, err)
+	}
+	if asgWF.ID == uuid.Nil || dirWF.ID == uuid.Nil {
+		return fmt.Errorf("the assignment or decision workflow is missing")
+	}
+	if err := tx.Model(&models.TransitionFieldChange{}).
+		Where("field_name IN ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", doneKeys, asgWF.ID, "complete").
+		Update("is_required", true).Error; err != nil {
+		return fmt.Errorf("require the outcome of an assignment at %q: %w", "complete", err)
+	}
+
+	states := map[string]uuid.UUID{}
+	for _, code := range []string{"completed", "verified"} {
+		var st models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", asgWF.ID, code).Limit(1).Find(&st).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", code, eoAssignmentTypeKey, err)
+		}
+		if st.ID == uuid.Nil {
+			return fmt.Errorf("workflow of %q has no state %q", eoAssignmentTypeKey, code)
+		}
+		states[code] = st.ID
+	}
+	var verify models.WorkflowTransition
+	if err := tx.Preload("AllowedRoles").Where("workflow_id = ? AND code = ?", asgWF.ID, "verify").Limit(1).Find(&verify).Error; err != nil {
+		return fmt.Errorf("read transition %q of %q: %w", "verify", eoAssignmentTypeKey, err)
+	}
+	roles := verify.AllowedRoles
+	if len(roles) == 0 {
+		if roles, err = eoPilotTransitionRoles(tx); err != nil {
+			return err
+		}
+	}
+	for i, from := range []string{"completed", "verified"} {
+		spec := eoTransitionSpec{code: eoDDNotVerifiedCode, name: "Not Verified", from: from, to: "completed",
+			why: "FR-26: the outcome or evidence of this assignment does not satisfy the Office.", requireComment: true}
+		if err := eoSeedPilotTransition(tx, asgWF.ID, spec, states[from], states["completed"], 30+i, roles); err != nil {
+			return err
+		}
+	}
+	for _, n := range []struct {
+		wf             uuid.UUID
+		code, name, ar string
+	}{
+		{asgWF.ID, "verify", "Verified", "تم التحقق"},
+		{asgWF.ID, eoDDNotVerifiedCode, "Not Verified", "لم يتم التحقق"},
+		{dirWF.ID, "close", "Approve Closure", "اعتماد الإغلاق"},
+	} {
+		if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", n.wf, n.code).
+			Updates(map[string]any{"name": n.name, "name_ar": n.ar}).Error; err != nil {
+			return fmt.Errorf("name transition %q: %w", n.code, err)
+		}
+	}
+	if _, _, err := eoAddCapability(tx, eoAssignmentTypeKey, "closure_review", eoDDClosureReviewConfig); err != nil {
+		return err
+	}
+
+	request := strings.Replace(eoDDClosureRequestCounted, `{"transitions":`,
+		`{"assignment_done_states":["completed","verified"],"reject_transitions":["reject_closure"],"min_reason":20,"transitions":`, 1)
+	if request == eoDDClosureRequestCounted {
+		return fmt.Errorf("closure_request config of %q has no transitions", eoDirectiveTypeKey)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "closure_request", request); err != nil {
+		return err
+	}
+	rollup := strings.Replace(eoDDDirectiveRollupPlanStart, `"plan_start_delegate_key":"assigned_user_id"`,
+		`"plan_start_delegate_key":"assigned_user_id","plan_start_task_states":["in_progress"],"rework_transition":"rework"`, 1)
+	if rollup == eoDDDirectiveRollupPlanStart {
+		return fmt.Errorf("status_rollup config of %q has no plan_start_delegate_key", eoDirectiveTypeKey)
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", rollup)
 }
