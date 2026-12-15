@@ -128,6 +128,11 @@ func (h *EOFileHandler) Upload(c *fiber.Ctx) error {
 	} else if msg != "" {
 		return utils.ErrorResponse(c, fiber.StatusConflict, msg)
 	}
+	if blocked, err := services.EOEditBlocked(c.UserContext(), h.records, h.types, rec, user); err != nil {
+		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+	} else if blocked {
+		return utils.ErrorResponse(c, fiber.StatusForbidden, i18n.T(c.UserContext(), "eo_owner_only"))
+	}
 	if msg, err := services.EOTaskUploadLockedMessage(c.UserContext(), h.records, h.types, rec); err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
 	} else if msg != "" {

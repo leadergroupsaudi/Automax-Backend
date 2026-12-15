@@ -80,6 +80,8 @@ type EORecord struct {
 	Late      bool `gorm:"-" json:"late"`
 	Archived  bool `gorm:"-" json:"archived"`
 
+	EditBlocked bool `gorm:"-" json:"edit_blocked"`
+
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`

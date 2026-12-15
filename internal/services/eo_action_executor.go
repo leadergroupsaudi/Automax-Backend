@@ -636,7 +636,7 @@ func (e *eoActionExecutor) executeFieldUpdate(ctx context.Context, action *model
 	if strings.TrimSpace(cfg.Field) == "" {
 		return errors.New("field update config names no field")
 	}
-	updated, err := e.recordSvc.Update(ctx, rec.ID, &models.EORecordUpdateRequest{
+	updated, err := e.recordSvc.Update(eoWithoutOwnerCheck(ctx), rec.ID, &models.EORecordUpdateRequest{
 		RecordTypeID: rec.RecordTypeID,
 		Values:       map[string]any{cfg.Field: cfg.Value},
 	}, by)

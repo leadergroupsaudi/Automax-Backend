@@ -1316,6 +1316,7 @@ var messages = map[string][2]string{
 	"eo_change_kind_owner":             {"owner", "المسؤول"},
 	"eo_change_kind_scope":             {"scope", "النطاق"},
 	"eo_change_kind_join":              {", ", " و"},
+	"eo_owner_only":                    {"Only the task owner can change this task.", "يمكن لمالك المهمة فقط تعديل هذه المهمة."},
 	"eo_noncoop_owner_only":            {"Only the task owner can report that an assistant is not cooperating.", "يمكن لمالك المهمة فقط الإبلاغ عن عدم تعاون المساعد."},
 	"eo_noncoop_request_missing":       {"Choose the support request that was not answered.", "اختر طلب الدعم الذي لم تتم الاستجابة له."},
 	"eo_noncoop_request_not_this_task": {"Choose a support request raised on this task.", "اختر طلب دعم مرفوعاً على هذه المهمة."},

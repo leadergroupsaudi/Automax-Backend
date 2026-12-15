@@ -119,6 +119,11 @@ info:
       stored value is allowed.
       Saving it at 100 with no file in `evidence` (Completion Evidence) is refused (`400`,
       `evidence` error "Evidence required to complete task"); so is removing the evidence of a task at 100.
+      Only the task's `owner` can edit it, upload to it, or run `start` and `report_non_cooperation`; anyone
+      else gets `403`, is not offered those steps, and reads `edit_blocked: true` on `GET /eo-records/{id}`.
+      While the task has no owner, its creator, users of the assignment's `assigned_body` and the
+      Executive Office can edit and start it. While its plan is still `draft` the same people can also edit a
+      task that has an owner, but not start it. The Executive Office's own steps are unchanged.
       A task's `complete` (Mark completed) and `verify_and_close` steps are refused (`400`,
       `completion_rate` error) unless its Actual % is 100.
       `planned_percent` is fixed once the plan is submitted. Every edit is in the record history with the
@@ -417,6 +422,7 @@ paths:
       responses:
         "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/RecordEnvelope" } } } }
         "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
   /eo-records/{id}/transitions:
@@ -719,6 +725,7 @@ paths:
                           file_size: { type: integer }
                           mime_type: { type: string }
         "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
@@ -1200,6 +1207,7 @@ components:
         escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level)." }
         late: { type: boolean, readOnly: true, description: "True when due_date has passed and the record is not closed. Shown as a Late flag; it does not block edits or steps." }
         archived: { type: boolean, readOnly: true, description: "Set on GET /eo-records/{id} only. True when the record is a closed decision or sits under one: it is read-only (no edits, child records, steps or uploads)." }
+        edit_blocked: { type: boolean, readOnly: true, description: "Set on GET /eo-records/{id} only. True when the caller may not edit the record because only its owner can (tasks)." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordEnvelope:

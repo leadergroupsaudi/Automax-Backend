@@ -324,6 +324,8 @@ func eoServiceError(c *fiber.Ctx, err error) error {
 		return utils.ErrorResponse(c, fiber.StatusConflict, i18n.T(c.UserContext(), "eo_transition_not_available"))
 	case errors.Is(err, services.ErrEOTransitionBlocked):
 		return utils.ErrorResponse(c, fiber.StatusConflict, i18n.T(c.UserContext(), "eo_transition_blocked"))
+	case errors.Is(err, services.ErrEOOwnerOnly):
+		return utils.ErrorResponse(c, fiber.StatusForbidden, i18n.T(c.UserContext(), "eo_owner_only"))
 	case errors.Is(err, services.ErrEOTransitionNotPermitted):
 		return utils.ErrorResponse(c, fiber.StatusForbidden, i18n.T(c.UserContext(), "eo_transition_not_permitted"))
 	case errors.Is(err, services.ErrEOUnknownCapability), errors.Is(err, services.ErrEOCapabilityConfig):
@@ -707,6 +709,11 @@ func (h *EORecordHandler) Get(c *fiber.Ctx) error {
 		log.Printf("[EO] reading whether %s is archived: %v", rec.Reference, err)
 	} else {
 		rec.Archived = root != nil
+	}
+	if blocked, err := services.EOEditBlocked(c.UserContext(), h.records, h.types, rec, user); err != nil {
+		log.Printf("[EO] reading whether %s may be edited: %v", rec.Reference, err)
+	} else {
+		rec.EditBlocked = blocked
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "eo_record_retrieved"), rec)
 }

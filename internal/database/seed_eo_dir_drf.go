@@ -65,6 +65,7 @@ const (
 	eoDirDrfDepartmentStepsStep   = "dir_drf_department_steps"
 	eoDirDrfTaskStartFirstStep    = "dir_drf_task_start_first"
 	eoDirDrfTaskStartsWorkStep    = "dir_drf_task_starts_work"
+	eoDirDrfTaskOwnerOnlyStep     = "dir_drf_task_owner_only"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -129,6 +130,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfDepartmentStepsStep, eoDDDepartmentSteps, "only the owning or supporting department confirms receipt and requests closure; the Executive Office does not"},
 	{eoDirDrfTaskStartFirstStep, eoDDTaskStartFirst, "a task's Actual % and completion evidence can be changed only while the task is In progress"},
 	{eoDirDrfTaskStartsWorkStep, eoDDTaskStartsWork, "starting a task of the approved plan moves the decision from Plan Approved to Active, also when the task was assigned before approval"},
+	{eoDirDrfTaskOwnerOnlyStep, eoDDTaskOwnerOnly, "only the owner of a task starts it, edits it or reports non-cooperation on it"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3382,4 +3384,12 @@ func eoDDTaskStartsWork(tx *gorm.DB) error {
 		return fmt.Errorf("status_rollup config of %q has no plan_start_delegate_key", eoDirectiveTypeKey)
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", rollup)
+}
+
+const eoDDTaskOwnerOnlyConfig = `{"owner_key":"owner","transitions":["start","report_non_cooperation"],` +
+	`"plan_key":"parent_plan","plan_prepared_states":["draft"],"parent_body_key":"assigned_body","unowned_roles":["executive_office","admin"]}`
+
+func eoDDTaskOwnerOnly(tx *gorm.DB) error {
+	_, _, err := eoAddCapability(tx, eoTaskTypeKey, "owner_only", eoDDTaskOwnerOnlyConfig)
+	return err
 }

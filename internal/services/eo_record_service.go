@@ -1269,6 +1269,9 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if fresh == nil {
 			return fmt.Errorf("record %s of type %s: %w", id, rec.RecordTypeID, ErrEORecordNotFound)
 		}
+		if err := eoCheckOwnerEdit(ctx, eoNewCapabilityReader(r, rt), caps, fresh, actor); err != nil {
+			return err
+		}
 
 		// is_locked_after asks whether the record has EVER entered a state,
 		// which only the history answers: EO workflows have return and
@@ -1392,7 +1395,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		// errors.As/errors.Is but would change the message every caller and
 		// test reads for a failure that is not about the update at all.
 		var invalid *EOValidationError
-		if errors.As(err, &invalid) || errors.Is(err, ErrEORecordNotFound) {
+		if errors.As(err, &invalid) || errors.Is(err, ErrEORecordNotFound) || errors.Is(err, ErrEOOwnerOnly) {
 			return nil, err
 		}
 		return nil, fmt.Errorf("update eo record %s: %w", id, err)
