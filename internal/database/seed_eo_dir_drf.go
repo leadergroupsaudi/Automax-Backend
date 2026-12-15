@@ -61,6 +61,7 @@ const (
 	eoDirDrfTaskDoneFullStep      = "dir_drf_task_done_at_full"
 	eoDirDrfCloseReadsRequestStep = "dir_drf_close_reads_request"
 	eoDirDrfObstacleActionStep    = "dir_drf_obstacle_action"
+	eoDirDrfObstacleTypeStep      = "dir_drf_obstacle_type"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -121,6 +122,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfTaskDoneFullStep, eoDDTaskDoneAtFull, "a task is marked completed or closed only when its Actual % is 100"},
 	{eoDirDrfCloseReadsRequestStep, eoDDCloseReadsRequest, "the Executive Office closes with a comment; the outcome, date, deliverables and evidence the DA sent with the closure request are not asked again"},
 	{eoDirDrfObstacleActionStep, eoDDObstacleAction, "an obstacle is reported against an assignment with a reason, impact and corrective action; the Executive Office records its action, which closes it, and a closed obstacle is read-only"},
+	{eoDirDrfObstacleTypeStep, eoDDObstacleType, "an obstacle carries a required Obstacle Type: Obstacle or Set back; obstacles still open without one are set to Obstacle"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3297,4 +3299,36 @@ func eoDDObstacleAction(tx *gorm.DB) error {
 	}
 	_, _, err = eoAddCapability(tx, eoObstacleTypeKey, "obstacle_log", eoDDObstacleLog)
 	return err
+}
+
+const eoDDObstacleTypeOptions = `{"options":[` +
+	`{"value":"obstacle","label":"Obstacle","label_ar":"معوق"},` +
+	`{"value":"set_back","label":"Set back","label_ar":"تعثر"}]}`
+
+func eoDDObstacleType(tx *gorm.DB) error {
+	obs, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, obs.ID, []eoDDField{{key: "obstacle_type", label: "Obstacle Type", labelAr: "نوع المعوق",
+		kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredAlways,
+		config: eoDDObstacleTypeOptions}}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoObstacleTypeKey, err)
+	}
+	var reason models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ?", obs.ID, "delay_reason").Limit(1).Find(&reason).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "delay_reason", err)
+	}
+	if err := eoDDInsertAfter(tx, obs.ID, reason.SortOrder-1, "obstacle_type"); err != nil {
+		return err
+	}
+	if err := tx.Exec(`UPDATE eo_records SET values = COALESCE(values, '{}'::jsonb) || '{"obstacle_type":"obstacle"}'::jsonb
+		WHERE record_type_id = ? AND deleted_at IS NULL AND closed_at IS NULL AND COALESCE(values->>'obstacle_type', '') = ''`, obs.ID).Error; err != nil {
+		return fmt.Errorf("set the type of open obstacles: %w", err)
+	}
+	return nil
 }

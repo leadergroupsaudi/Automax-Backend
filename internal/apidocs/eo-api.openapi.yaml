@@ -262,7 +262,7 @@ info:
     `report_obstacle` and `resume` are never listed by `GET /eo-records/{id}/transitions` on a decision
     or an assignment: the system runs them when an obstacle is created or the last one closes. To
     report an obstacle, create an `eo_obstacle` record under the assignment.
-    An obstacle needs `delay_reason` (Reason for Delay / Setback, a dropdown whose values are provisional
+    An obstacle needs `obstacle_type` (`obstacle` | `set_back`), `delay_reason` (Reason for Delay / Setback, a dropdown whose values are provisional
     until the client confirms them), `blocker_impact` and `corrective_action` on every save (`400`, error
     on the field). Statuses: `open`, `closed`; `action_proposed` and `actioned` remain only for obstacles
     saved before this change. The Executive Office runs the one step `record_action` ("Record Corrective
