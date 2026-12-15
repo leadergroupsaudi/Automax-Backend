@@ -152,6 +152,7 @@ type eoStatusRollupConfig struct {
 	PlanStartTaskPlanKey  string              `json:"plan_start_task_plan_key"`
 	PlanStartOwnerKey     string              `json:"plan_start_owner_key"`
 	PlanStartDelegateKey  string              `json:"plan_start_delegate_key"`
+	PlanStartTaskStates   []string            `json:"plan_start_task_states"`
 }
 
 func eoParseStatusRollup(cfg datatypes.JSON) (eoStatusRollupConfig, error) {
@@ -871,24 +872,34 @@ func eoPlanStarted(ctx context.Context, read EOCapabilityReader, conf eoStatusRo
 	if conf.PlanStartOwnerKey == "" || conf.PlanStartTaskTypeKey == "" || conf.WorkTypeKey == "" {
 		return "", nil
 	}
-	assigned := func(tasks []models.EORecord, direct bool) bool {
+	started := func(tasks []models.EORecord, direct bool) (string, error) {
 		for i := range tasks {
 			values := eoFlattenStored(&tasks[i])
 			if !direct && conf.PlanStartTaskPlanKey != "" && eoIDString(values[conf.PlanStartTaskPlanKey]) != plan.ID.String() {
 				continue
 			}
 			if eoWasAssigned(ctx, tasks[i].ID, conf.PlanStartOwnerKey) && !eoIsEmpty(values[conf.PlanStartOwnerKey]) {
-				return true
+				return "a task of the plan was assigned", nil
+			}
+			if len(conf.PlanStartTaskStates) == 0 {
+				continue
+			}
+			code, err := read.StateCode(ctx, tasks[i].StateID)
+			if err != nil {
+				return "", fmt.Errorf("read state of %s: %w", tasks[i].Reference, err)
+			}
+			if eoHas(conf.PlanStartTaskStates, code) {
+				return "task " + tasks[i].Reference + " was started", nil
 			}
 		}
-		return false
+		return "", nil
 	}
 	direct, err := read.Children(ctx, plan.ID, conf.PlanStartTaskTypeKey)
 	if err != nil {
 		return "", fmt.Errorf("read tasks of %s: %w", plan.Reference, err)
 	}
-	if assigned(direct, true) {
-		return "a task of the plan was assigned", nil
+	if reason, err := started(direct, true); err != nil || reason != "" {
+		return reason, err
 	}
 	work, err := read.Children(ctx, rec.ID, conf.WorkTypeKey)
 	if err != nil {
@@ -899,8 +910,8 @@ func eoPlanStarted(ctx context.Context, read EOCapabilityReader, conf eoStatusRo
 		if err != nil {
 			return "", fmt.Errorf("read tasks of %s: %w", work[i].Reference, err)
 		}
-		if assigned(tasks, false) {
-			return "a task of the plan was assigned", nil
+		if reason, err := started(tasks, false); err != nil || reason != "" {
+			return reason, err
 		}
 	}
 	return "", nil

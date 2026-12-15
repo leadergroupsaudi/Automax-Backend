@@ -7,7 +7,9 @@ import (
 	"strconv"
 
 	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/repository"
 	"github.com/automax/backend/pkg/i18n"
+	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
 
@@ -20,6 +22,8 @@ type eoTaskProgressConfig struct {
 	DecisionTypeKey string   `json:"decision_type_key"`
 	ProgressKey     string   `json:"progress_key"`
 	OpenStates      []string `json:"open_states"`
+	EntryStates     []string `json:"entry_states"`
+	NotStarted      []string `json:"not_started_states"`
 	EvidenceKey     string   `json:"evidence_key"`
 	FullValue       float64  `json:"full_value"`
 	DoneTransitions []string `json:"done_transitions"`
@@ -69,6 +73,27 @@ func (c *eoTaskProgressCapability) Validate(ctx context.Context, read EOCapabili
 	errs := map[string]string{}
 	n, isNumber := eoFloat(value)
 
+	if len(conf.EntryStates) > 0 {
+		code := ""
+		if prior != nil {
+			if code, err = read.StateCode(ctx, prior.StateID); err != nil {
+				return nil, fmt.Errorf("%s: read task state: %w", EOTaskProgressKey, err)
+			}
+		}
+		if !eoHas(conf.EntryStates, code) {
+			notStarted := prior == nil || eoHas(conf.NotStarted, code)
+			cleared := notStarted && (eoIsEmpty(value) || (isNumber && n == 0))
+			if changed && !cleared {
+				errs[conf.ProgressKey] = eoTaskEntryMessage(ctx, notStarted, "eo_task_progress_not_started", "eo_task_progress_ended")
+			}
+			if conf.EvidenceKey != "" && eoComparable(before[conf.EvidenceKey]) != eoComparable(values[conf.EvidenceKey]) &&
+				!(notStarted && eoIsEmpty(values[conf.EvidenceKey])) {
+				errs[conf.EvidenceKey] = eoTaskEntryMessage(ctx, notStarted, "eo_task_evidence_not_started", "eo_task_evidence_ended")
+			}
+			return errs, nil
+		}
+	}
+
 	if changed && !eoIsEmpty(value) {
 		if !isNumber || n < 0 || n > 100 || n != math.Trunc(n) {
 			errs[conf.ProgressKey] = i18n.T(ctx, "eo_task_progress_whole")
@@ -91,6 +116,44 @@ func (c *eoTaskProgressCapability) Validate(ctx context.Context, read EOCapabili
 		errs[conf.EvidenceKey] = i18n.T(ctx, "eo_task_evidence_required")
 	}
 	return errs, nil
+}
+
+func eoTaskEntryMessage(ctx context.Context, notStarted bool, notStartedKey, endedKey string) string {
+	if notStarted {
+		return i18n.T(ctx, notStartedKey)
+	}
+	return i18n.T(ctx, endedKey)
+}
+
+func EOTaskUploadLockedMessage(ctx context.Context, records repository.EORecordRepository, types repository.EORecordTypeRepository, rec *models.EORecord) (string, error) {
+	if types == nil || rec == nil || rec.StateID == nil {
+		return "", nil
+	}
+	t, err := types.GetByID(ctx, rec.RecordTypeID)
+	if err != nil || t == nil {
+		return "", err
+	}
+	caps, err := CapabilitiesFor(t)
+	if err != nil {
+		return "", err
+	}
+	cfg, ok := eoCapabilityConfig(caps, EOTaskProgressKey)
+	if !ok {
+		return "", nil
+	}
+	conf, err := eoParseTaskProgress(cfg)
+	if err != nil || conf.EvidenceKey == "" || len(conf.EntryStates) == 0 {
+		return "", err
+	}
+	codes, err := records.StateCodes(ctx, []uuid.UUID{*rec.StateID})
+	if err != nil {
+		return "", err
+	}
+	code := codes[*rec.StateID]
+	if eoHas(conf.EntryStates, code) {
+		return "", nil
+	}
+	return eoTaskEntryMessage(ctx, eoHas(conf.NotStarted, code), "eo_task_evidence_not_started", "eo_task_evidence_ended"), nil
 }
 
 func (c *eoTaskProgressCapability) OnTransition(ctx context.Context, read EOCapabilityReader, rec *models.EORecord, t *models.WorkflowTransition, cfg datatypes.JSON) error {

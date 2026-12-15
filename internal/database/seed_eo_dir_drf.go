@@ -63,6 +63,8 @@ const (
 	eoDirDrfObstacleActionStep    = "dir_drf_obstacle_action"
 	eoDirDrfObstacleTypeStep      = "dir_drf_obstacle_type"
 	eoDirDrfDepartmentStepsStep   = "dir_drf_department_steps"
+	eoDirDrfTaskStartFirstStep    = "dir_drf_task_start_first"
+	eoDirDrfTaskStartsWorkStep    = "dir_drf_task_starts_work"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -125,6 +127,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfObstacleActionStep, eoDDObstacleAction, "an obstacle is reported against an assignment with a reason, impact and corrective action; the Executive Office records its action, which closes it, and a closed obstacle is read-only"},
 	{eoDirDrfObstacleTypeStep, eoDDObstacleType, "an obstacle carries a required Obstacle Type: Obstacle or Set back; obstacles still open without one are set to Obstacle"},
 	{eoDirDrfDepartmentStepsStep, eoDDDepartmentSteps, "only the owning or supporting department confirms receipt and requests closure; the Executive Office does not"},
+	{eoDirDrfTaskStartFirstStep, eoDDTaskStartFirst, "a task's Actual % and completion evidence can be changed only while the task is In progress"},
+	{eoDirDrfTaskStartsWorkStep, eoDDTaskStartsWork, "starting a task of the approved plan moves the decision from Plan Approved to Active, also when the task was assigned before approval"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3347,4 +3351,35 @@ func eoDDDepartmentSteps(tx *gorm.DB) error {
 	}
 	_, _, err := eoAddCapability(tx, eoDirectiveTypeKey, "step_actors", eoDDDirectiveStepActors)
 	return err
+}
+
+const eoDDTaskProgressStartFirst = `{"decision_type_key":"` + eoDirectiveTypeKey + `","progress_key":"completion_rate",` +
+	`"open_states":["active"],"entry_states":["in_progress"],"not_started_states":["open"],"evidence_key":"evidence","full_value":100,"done_transitions":["complete","verify_and_close"]}`
+
+func eoDDTaskStartFirst(tx *gorm.DB) error {
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	for key, help := range map[string][2]string{
+		"completion_rate": {"A whole number from 0 to 100, updated while the task is In progress and the decision is Active.",
+			"عدد صحيح من 0 إلى 100، يحدَّث عندما تكون المهمة قيد التنفيذ والقرار جارياً."},
+		"evidence": {"Added while the task is In progress. Needed before Actual % can reach 100.",
+			"تضاف عندما تكون المهمة قيد التنفيذ، وهي مطلوبة قبل أن تصل النسبة الفعلية إلى 100."},
+	} {
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, key).
+			Updates(map[string]any{"help_text": help[0], "help_text_ar": help[1]}).Error; err != nil {
+			return fmt.Errorf("describe %s.%s: %w", eoTaskTypeKey, key, err)
+		}
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_progress", eoDDTaskProgressStartFirst)
+}
+
+func eoDDTaskStartsWork(tx *gorm.DB) error {
+	rollup := strings.Replace(eoDDDirectiveRollupPlanStart, `"plan_start_delegate_key":"assigned_user_id"`,
+		`"plan_start_delegate_key":"assigned_user_id","plan_start_task_states":["in_progress"]`, 1)
+	if rollup == eoDDDirectiveRollupPlanStart {
+		return fmt.Errorf("status_rollup config of %q has no plan_start_delegate_key", eoDirectiveTypeKey)
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", rollup)
 }

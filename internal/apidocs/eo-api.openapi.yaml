@@ -113,7 +113,11 @@ info:
       `time_standard_days` error).
     - A task's Actual % (`completion_rate`) is a whole number from 0 to 100 (`400`, `completion_rate`
       error) and can be changed only while its decision is `active` (`400`, `completion_rate` error
-      otherwise). Saving it at 100 with no file in `evidence` (Completion Evidence) is refused (`400`,
+      otherwise). Actual % and `evidence` can be changed only while the task itself is `in_progress`: on create,
+      and while it is `open`, `closed` or `rejected`, a change is refused (`400`, `completion_rate` /
+      `evidence` error) and `POST /eo-records/{id}/files` answers `409`. Run `start` first. Resending the
+      stored value is allowed.
+      Saving it at 100 with no file in `evidence` (Completion Evidence) is refused (`400`,
       `evidence` error "Evidence required to complete task"); so is removing the evidence of a task at 100.
       A task's `complete` (Mark completed) and `verify_and_close` steps are refused (`400`,
       `completion_rate` error) unless its Actual % is 100.
@@ -124,8 +128,9 @@ info:
       decision `send_to_approve_plan` → `plan_approved` (`approve_plan`), and it stays there. It moves
       `plan_approved` → `active` (`start_execution`, a separate history row) only on a later action: a
       save or step that sets a new `owner` (Assigned To) on a task of that plan, or a new
-      `assigned_user_id` (Delegated To) on the decision, or an assignment becoming `active`. Values
-      filled in before approval do not move it. An assignment's `activate` is refused until the decision's plan is approved.
+      `assigned_user_id` (Delegated To) on the decision, or an assignment becoming `active`, or a
+      task of that plan being `in_progress` (`start`), including a task whose `owner` was set before
+      approval. An `owner` or `assigned_user_id` filled in before approval does not move it by itself. An assignment's `activate` is refused until the decision's plan is approved.
     - The plan's `reject` needs a `comment` of at least 20 characters (`400`, `comment` error); the
       comment is saved on the plan as `rejection_reason`. The decision then moves `send_to_approve_plan`
       → `plan_rejected` (`reject_plan`) and stays there. The rejected plan is kept read-only as that
@@ -682,6 +687,7 @@ paths:
         Stores the file in Documenta and returns its id. Put that id into the file field's value
         (or a transition's `attachments`) and save — uploading alone does not attach it to a field.
         Answers 503 when Documenta is disabled on the server.
+        Answers 409 when the record is archived, a closed obstacle, or a task that is not `in_progress`.
         A record created while Documenta could not be reached has no folder; the upload creates it first and
         stores it as the record's `documenta_folder_id`. If Documenta still cannot create it the answer is 503
         and nothing is stored.
@@ -713,6 +719,7 @@ paths:
                           file_size: { type: integer }
                           mime_type: { type: string }
         "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /eo-records/{id}/files/{file_id}:
