@@ -211,6 +211,9 @@ func eoPlanTaskCount(ctx context.Context, read EOCapabilityReader, conf eoPlanTa
 }
 
 func eoCommentRule(caps []EOEnabledCapability, transitionCode string) (int, string) {
+	if n, key := eoObstacleCommentRule(caps, transitionCode); key != "" {
+		return n, key
+	}
 	cfg, ok := eoCapabilityConfig(caps, EOPlanTasksKey)
 	if !ok {
 		return 0, ""

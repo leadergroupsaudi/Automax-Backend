@@ -34,7 +34,7 @@ info:
     **Directives and Decisions (CFF EO-DIR/DRF).** One parent type, `eo_directive` ("Decision / Directive",
     `record_kind` = `decision` | `directive`), with children `eo_execution_plan` ("Decision Plan"),
     `eo_assignment` (one per body), `eo_task` (under an assignment) and `eo_obstacle` (a log against a blocked
-    assignment or decision). `eo_execution_plan_stage`, `eo_draft_decision_study`, `eo_decision_record` and
+    assignment). `eo_execution_plan_stage`, `eo_draft_decision_study`, `eo_decision_record` and
     `eo_objection` are retired (`is_active: false`): they are no longer listed or creatable.
     Parent statuses: `draft`, `send_to_plan_adding`, `send_to_approve_plan`, `plan_approved`, `plan_rejected`,
     `active`, `obstacles`, `completed`, `closure_rejected`, `closed`. `send_for_plan` runs only when
@@ -179,7 +179,7 @@ info:
     - Tasks: `sequence` defaults to the next number on the same plan; `planned_percent` and Actual %
       default to 0.
     - Obstacles are numbered from their decision (`EO-DIR-2026-001-O1`); `raised_on` is stamped on
-      creation, `actioned_by` / `actioned_on` by `take_action`, `resolved_on` by `close`.
+      creation; `actioned_by`, `actioned_on` (Action Date) and `resolved_on` by `record_action`.
     - Late items (`late: true`: past `due_date` and not closed) are flagged for display only. Delay
       reasons and corrective actions are recorded on Obstacles (SRS v0.4 FR-19, FR-20); a late record's
       edits and steps are not blocked.
@@ -232,9 +232,9 @@ info:
     - The first assignment reaching `active` runs `start_execution` (or `activate` when no plan is needed).
     - An open obstacle (on the decision or any of its assignments) runs `report_obstacle` on the
       assignment and the decision; when every obstacle is closed they `resume`.
-    - An obstacle can be created only under an assignment that is `active` or `obstacles` (work has
-      started). Under an `assigned` or `received` assignment the create returns 400 with an error on
-      `parent_record_id`.
+    - An obstacle can be created only under an assignment that is `active` or `obstacles`. Under an
+      assignment in any other status, under a decision, or with no parent, the create returns 400 with
+      an error on `parent_record_id`. Obstacles are a log: each report is its own record.
     - When every assignment is `completed` or `verified`, `request_closure` runs and the decision becomes
       `completed`. The closure outcome (`implementation_outcome`, `actual_completion_date`,
       `final_deliverables`) is required at `closed`: it may be sent with `request_closure` and must be
@@ -262,8 +262,16 @@ info:
     `report_obstacle` and `resume` are never listed by `GET /eo-records/{id}/transitions` on a decision
     or an assignment: the system runs them when an obstacle is created or the last one closes. To
     report an obstacle, create an `eo_obstacle` record under the assignment.
-    An obstacle needs `corrective_action` before it can be actioned or closed, and the Office's
-    `office_action` to close.
+    An obstacle needs `delay_reason` (Reason for Delay / Setback, a dropdown whose values are provisional
+    until the client confirms them), `blocker_impact` and `corrective_action` on every save (`400`, error
+    on the field). Statuses: `open`, `closed`; `action_proposed` and `actioned` remain only for obstacles
+    saved before this change. The Executive Office runs the one step `record_action` ("Record Corrective
+    Action", → `closed`) with `values.action_taken` (`accept` | `support_provided` | `re_dated` |
+    `escalated`) and the action details in `comment` (20 characters or more, `400` with
+    `errors.comment` otherwise; saved in `office_action`). `action_taken`, `office_action`,
+    `actioned_by`, `actioned_on` and `resolved_on` cannot be set by a plain create or edit. `escalated`
+    only records the choice; it starts no escalation. A closed obstacle is read-only: `PUT
+    /eo-records/{id}` answers `400` (`errors.record`) and `POST /eo-records/{id}/files` answers `409`.
 
     **Plan versions.** Each `eo_execution_plan` carries engine-written `version` (1, 2, …), `is_active` and
     `supersedes` (the previous version's id). A new plan is refused (`400`, `version` error) while the
@@ -1294,10 +1302,10 @@ components:
         blocking_hidden_count: { type: integer, description: Blocking records the user cannot see. }
         comment_min_length:
           type: integer
-          description: Fewest characters the comment must have (counted after trimming), e.g. 20 for a plan's `reject`. Absent when there is no minimum.
+          description: Fewest characters the comment must have (counted after trimming), e.g. 20 for a plan's `reject` or an obstacle's `record_action`. Absent when there is no minimum.
         comment_field_key:
           type: string
-          description: Field the comment is saved into, e.g. `rejection_reason`; use its label for the comment box. Absent for a plain comment.
+          description: Field the comment is saved into, e.g. `rejection_reason` or `office_action`; use its label for the comment box. Absent for a plain comment.
         auto_field_keys:
           type: array
           items: { type: string }
