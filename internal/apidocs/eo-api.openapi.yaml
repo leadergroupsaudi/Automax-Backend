@@ -42,8 +42,8 @@ info:
     approved plan. The transitions list follows the same rule: `send_for_plan` is not offered on a
     `directive` or when `plan_required` is `no_need`, and `activate` is not offered when it is `plan`. An `eo_execution_plan` is created only while its decision is in
     `send_to_plan_adding`; any other status answers 400 on `parent_record_id`. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed`, `verified`.
-    The body (or the Executive Office on its behalf) runs `confirm_receipt` (assigned → received) at any
-    time, before the plan, with `assignment_owner` (Point of Contact, required) and optional `receipt_notes`.
+    A user of the assignment's `assigned_body` (or a unit under it) runs `confirm_receipt` (assigned → received)
+    at any time; it is not listed for, and is refused (`403`) to, the Executive Office and other departments. It comes before the plan, with `assignment_owner` (Point of Contact, required) and optional `receipt_notes`.
     `receipt_date` is set to today by the step and cannot be sent or edited afterwards ("… is filled in
     automatically"). Receipt is per assignment: confirming one leaves the others `assigned`.
     `activate` ("Start work", received → active) is refused until the active plan is approved when the
@@ -166,7 +166,8 @@ info:
       Labels: decision "Overall %", assignment "Assignment %", plan "Plan %", task "Actual %".
     - Where the decision has a plan, `actual_completion_date` is the date the last task closed.
     - Closure request (`request_closure`, Active → Completed / Request for Closure): run by hand, never
-      automatically. It takes `implementation_outcome`, `final_deliverables` and `completion_evidence`
+      automatically, by a user of the owning department or of an assignment's department; it is not listed
+      for, and is refused (`403`) to, the Executive Office and other departments. It takes `implementation_outcome`, `final_deliverables` and `completion_evidence`
       (at least one file), all required (`400` on that field), plus optional `closure_notes`.
       `actual_completion_date` is filled in by the engine for a decision with a plan (the date the last
       task closed, else today) before the required fields are checked, and any value sent for it is

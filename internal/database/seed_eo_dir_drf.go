@@ -62,6 +62,7 @@ const (
 	eoDirDrfCloseReadsRequestStep = "dir_drf_close_reads_request"
 	eoDirDrfObstacleActionStep    = "dir_drf_obstacle_action"
 	eoDirDrfObstacleTypeStep      = "dir_drf_obstacle_type"
+	eoDirDrfDepartmentStepsStep   = "dir_drf_department_steps"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -123,6 +124,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfCloseReadsRequestStep, eoDDCloseReadsRequest, "the Executive Office closes with a comment; the outcome, date, deliverables and evidence the DA sent with the closure request are not asked again"},
 	{eoDirDrfObstacleActionStep, eoDDObstacleAction, "an obstacle is reported against an assignment with a reason, impact and corrective action; the Executive Office records its action, which closes it, and a closed obstacle is read-only"},
 	{eoDirDrfObstacleTypeStep, eoDDObstacleType, "an obstacle carries a required Obstacle Type: Obstacle or Set back; obstacles still open without one are set to Obstacle"},
+	{eoDirDrfDepartmentStepsStep, eoDDDepartmentSteps, "only the owning or supporting department confirms receipt and requests closure; the Executive Office does not"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3331,4 +3333,18 @@ func eoDDObstacleType(tx *gorm.DB) error {
 		return fmt.Errorf("set the type of open obstacles: %w", err)
 	}
 	return nil
+}
+
+const (
+	eoDDAssignmentStepActors = `{"steps":[{"transition":"confirm_receipt","body_keys":["assigned_body"]}],"denied_roles":["executive_office"]}`
+	eoDDDirectiveStepActors  = `{"steps":[{"transition":"request_closure","body_keys":["owning_body_id"],` +
+		`"child_type_key":"` + eoAssignmentTypeKey + `","child_body_key":"assigned_body"}],"denied_roles":["executive_office"]}`
+)
+
+func eoDDDepartmentSteps(tx *gorm.DB) error {
+	if _, _, err := eoAddCapability(tx, eoAssignmentTypeKey, "step_actors", eoDDAssignmentStepActors); err != nil {
+		return err
+	}
+	_, _, err := eoAddCapability(tx, eoDirectiveTypeKey, "step_actors", eoDDDirectiveStepActors)
+	return err
 }

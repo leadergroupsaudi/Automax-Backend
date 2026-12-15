@@ -230,7 +230,11 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 		} else if !offered {
 			continue
 		}
-		switch err := s.checkActor(ctx, s.records, rec, tr, actor); {
+		err = s.checkActor(ctx, s.records, rec, tr, actor)
+		if err == nil {
+			err = eoCheckStepActor(ctx, eoNewCapabilityReader(s.records, s.types), caps, rec, tr, actor)
+		}
+		switch {
 		case err == nil:
 			// The same rule Execute refuses on, asked now so the offer and the
 			// refusal cannot disagree. A failure to ask is a failure, not "free".
@@ -387,6 +391,9 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 		// names both a role and a chair means the chair, acting in that role.
 		if !eoIsSystemRun(ctx) {
 			if err := s.checkActor(ctx, r, fresh, transition, actor); err != nil {
+				return err
+			}
+			if err := eoCheckStepActor(ctx, eoNewCapabilityReader(r, rt), caps, fresh, transition, actor); err != nil {
 				return err
 			}
 		}
