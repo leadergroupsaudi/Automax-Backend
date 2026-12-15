@@ -198,6 +198,7 @@ func RegisterEOCapabilities() {
 	RegisterCapability(NewEOObstacleLogCapability())
 	RegisterCapability(NewEOStepActorsCapability())
 	RegisterCapability(NewEOOwnerOnlyCapability())
+	RegisterCapability(NewEOClosureReviewCapability())
 	eoDefaultCapabilities.seal()
 }
 

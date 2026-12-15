@@ -153,6 +153,7 @@ type eoStatusRollupConfig struct {
 	PlanStartOwnerKey     string              `json:"plan_start_owner_key"`
 	PlanStartDelegateKey  string              `json:"plan_start_delegate_key"`
 	PlanStartTaskStates   []string            `json:"plan_start_task_states"`
+	ReworkTransition      string              `json:"rework_transition"`
 }
 
 func eoParseStatusRollup(cfg datatypes.JSON) (eoStatusRollupConfig, error) {
@@ -620,6 +621,14 @@ func (s *eoTransitionService) rollupAfterTransition(ctx context.Context, recType
 	if conf, ok := eoStatusRollupOf(caps); ok && !eoIsSystemRun(ctx) &&
 		conf.ChildReopenTransition != "" && t.Code == conf.ReopenTransition {
 		s.reopenFailedWork(ctx, conf, rec, actor, comment)
+		if conf.ReworkTransition != "" {
+			note := fmt.Sprintf("Set automatically: closure of %s was rejected and the work resumes.", rec.Reference)
+			if moved, err := s.runSystem(ctx, rec, conf.ReworkTransition, actor, note); err != nil {
+				log.Printf("eo: record %s: resume work after the closure was rejected: %v", rec.Reference, err)
+			} else if moved != nil {
+				*rec = *moved
+			}
+		}
 	}
 	s.reconcileAncestors(ctx, rec, actor)
 }

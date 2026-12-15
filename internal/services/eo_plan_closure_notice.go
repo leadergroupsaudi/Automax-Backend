@@ -19,7 +19,10 @@ const (
 	eoNoticeToEO          = "eo"
 	eoNoticeToDA          = "da"
 	eoNoticeToDAAssignees = "da_assignees"
+	eoNoticeToDAReopened  = "da_reopened"
 )
+
+const eoNoticeVerifiedState = "verified"
 
 // the same notice for the same record goes out only once in this time
 const eoNoticeRepeatWindow = 5 * time.Minute
@@ -61,7 +64,7 @@ var (
 		nameEn: "Closure approved", nameAr: "اعتماد الإغلاق",
 		whatEn: "The Executive Office verified the work and closed the record.", whatAr: "تحقق المكتب التنفيذي من العمل وأغلق السجل.",
 		actionEn: "None. The record is closed and archived.", actionAr: "لا يوجد. تم إغلاق السجل وأرشفته."}
-	eoClosureRejected = eoPlanClosureEvent{key: "closure_rejected", to: eoNoticeToDA, sms: "EO_CLOSURE_REJECTED_SMS",
+	eoClosureRejected = eoPlanClosureEvent{key: "closure_rejected", to: eoNoticeToDAReopened, sms: "EO_CLOSURE_REJECTED_SMS",
 		nameEn: "Closure rejected", nameAr: "رفض الإغلاق",
 		whatEn: "The Executive Office rejected the closure.", whatAr: "رفض المكتب التنفيذي الإغلاق.",
 		actionEn: "Read the reason, finish the work or evidence and request closure again.", actionAr: "مراجعة السبب واستكمال العمل أو الأدلة ثم طلب الإغلاق مرة أخرى."}
@@ -199,7 +202,8 @@ func (n *eoPlanClosureNotifier) send(ctx context.Context, typeKey string, ev eoP
 }
 
 // recipients: the Executive Office, or the DA (the unit manager and the person the record is
-// delegated to), plus the assigned user of every assignment when the event says so.
+// delegated to), plus the assigned user of every assignment, or of every assignment that is not
+// verified, when the event says so.
 func (n *eoPlanClosureNotifier) recipients(ctx context.Context, ev eoPlanClosureEvent, rec *models.EORecord) []uuid.UUID {
 	if ev.to == eoNoticeToEO {
 		return n.executiveOffice(ctx)
@@ -216,7 +220,7 @@ func (n *eoPlanClosureNotifier) recipients(ctx context.Context, ev eoPlanClosure
 	if id := eoNoticeID(values["assigned_user_id"]); id != nil {
 		ids = append(ids, *id)
 	}
-	if ev.to != eoNoticeToDAAssignees {
+	if ev.to != eoNoticeToDAAssignees && ev.to != eoNoticeToDAReopened {
 		return ids
 	}
 
@@ -226,6 +230,16 @@ func (n *eoPlanClosureNotifier) recipients(ctx context.Context, ev eoPlanClosure
 		return ids
 	}
 	for i := range kids {
+		if ev.to == eoNoticeToDAReopened {
+			code, err := n.read.StateCode(ctx, kids[i].StateID)
+			if err != nil {
+				log.Printf("eo: record %s: %s notice: read the state of %s: %v", rec.Reference, ev.key, kids[i].Reference, err)
+				continue
+			}
+			if code == eoNoticeVerifiedState {
+				continue
+			}
+		}
 		if id := eoNoticeFirstID(eoFlattenStored(&kids[i]), []string{"assigned_user_id", "assignment_owner", "supporting_user"}); id != nil {
 			ids = append(ids, *id)
 		}

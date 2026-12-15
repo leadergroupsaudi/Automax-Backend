@@ -17,11 +17,19 @@ import (
 
 type eoNoticeReader struct {
 	EOCapabilityReader
-	kids []models.EORecord
+	kids  []models.EORecord
+	codes map[uuid.UUID]string
 }
 
 func (f *eoNoticeReader) Children(_ context.Context, _ uuid.UUID, _ string) ([]models.EORecord, error) {
 	return f.kids, nil
+}
+
+func (f *eoNoticeReader) StateCode(_ context.Context, id *uuid.UUID) (string, error) {
+	if id == nil {
+		return "", nil
+	}
+	return f.codes[*id], nil
 }
 
 type eoNoticeSent struct {
@@ -108,6 +116,8 @@ func newEONoticeTest() *eoNoticeTest {
 	delegate := person("delegate", "0500000002")
 	office := person("office", "0500000003")
 	asg := person("asg", "0500000004")
+	done := person("done", "0500000005")
+	reopened, verified := uuid.New(), uuid.New()
 	users.holders[[2]uuid.UUID{uuid.Nil, eoEscRoleID(eoExecutiveOfficeRole)}] = []models.User{*users.byID[office]}
 
 	rec := &models.EORecord{
@@ -115,13 +125,14 @@ func newEONoticeTest() *eoNoticeTest {
 		OwningBodyID: &body, AssignedUserID: &delegate,
 		Values: datatypes.JSON(`{"record_kind":"decision","org_unit_manager":"` + manager.String() + `"}`),
 	}
-	kid := models.EORecord{ID: uuid.New(), Reference: "EO-DIR-2026-013-A1", AssignedUserID: &asg}
+	kid := models.EORecord{ID: uuid.New(), Reference: "EO-DIR-2026-013-A1", AssignedUserID: &asg, StateID: &reopened}
+	verifiedKid := models.EORecord{ID: uuid.New(), Reference: "EO-DIR-2026-013-A2", AssignedUserID: &done, StateID: &verified}
 
 	sender := &eoNoticeSender{failOn: map[string]bool{}}
 	keys := &eoNoticeKeys{seen: map[string]bool{}}
 	return &eoNoticeTest{
 		n: &eoPlanClosureNotifier{
-			read:        &eoNoticeReader{kids: []models.EORecord{kid}},
+			read:        &eoNoticeReader{kids: []models.EORecord{kid, verifiedKid}, codes: map[uuid.UUID]string{reopened: "active", verified: "verified"}},
 			users:       users,
 			depts:       &eoEscDepts{byID: map[uuid.UUID]*models.Department{body: {ID: body, Name: "Protocol"}}},
 			roles:       &eoEscRoles{},
@@ -214,7 +225,8 @@ func TestPlanClosureNoticeSteps(t *testing.T) {
 
 func TestPlanClosureNoticeRecipients(t *testing.T) {
 	da := []string{"delegate@eo.test", "manager@eo.test"}
-	daAndAssignees := []string{"asg@eo.test", "delegate@eo.test", "manager@eo.test"}
+	daAndAssignees := []string{"asg@eo.test", "delegate@eo.test", "done@eo.test", "manager@eo.test"}
+	daAndReopened := []string{"asg@eo.test", "delegate@eo.test", "manager@eo.test"}
 	office := []string{"office@eo.test"}
 	cases := []struct {
 		code string
@@ -227,7 +239,7 @@ func TestPlanClosureNoticeRecipients(t *testing.T) {
 		{"reject_plan", da},
 		{"request_closure", office},
 		{"close", daAndAssignees},
-		{"reject_closure", da},
+		{"reject_closure", daAndReopened},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {
@@ -261,7 +273,7 @@ func TestPlanClosureNoticeUsesDepartmentManagerWithoutUnitManager(t *testing.T) 
 	tt.send("reject_closure")
 	got := tt.sender.channel("notification").to
 	sort.Strings(got)
-	if want := []string{"delegate@eo.test", "head@eo.test"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"asg@eo.test", "delegate@eo.test", "head@eo.test"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("went to %v, want %v", got, want)
 	}
 }

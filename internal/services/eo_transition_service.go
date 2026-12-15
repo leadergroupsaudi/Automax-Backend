@@ -230,6 +230,11 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 		} else if !offered {
 			continue
 		}
+		if offered, err = eoClosureReviewOffered(ctx, eoNewCapabilityReader(s.records, s.types), caps, rec, tr.Code); err != nil {
+			return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
+		} else if !offered {
+			continue
+		}
 		err = s.checkActor(ctx, s.records, rec, tr, actor)
 		if err == nil {
 			err = eoCheckStepActor(ctx, eoNewCapabilityReader(s.records, s.types), caps, rec, tr, actor)
@@ -500,7 +505,7 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 			return err
 		}
 		for _, c := range caps {
-			if err := c.OnTransition(ctx, capRead, fresh, transition, c.Config); err != nil {
+			if err := c.OnTransition(eoWithTransitionComment(ctx, input.Comment), capRead, fresh, transition, c.Config); err != nil {
 				return err
 			}
 		}

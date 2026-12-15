@@ -214,6 +214,9 @@ func eoCommentRule(caps []EOEnabledCapability, transitionCode string) (int, stri
 	if n, key := eoObstacleCommentRule(caps, transitionCode); key != "" {
 		return n, key
 	}
+	if conf, ok := eoClosureRequestOf(caps); ok && conf.MinReason > 0 && eoHas(conf.RejectTransitions, transitionCode) {
+		return conf.MinReason, eoClosureReasonKey
+	}
 	cfg, ok := eoCapabilityConfig(caps, EOPlanTasksKey)
 	if !ok {
 		return 0, ""
