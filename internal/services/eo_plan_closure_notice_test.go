@@ -232,7 +232,7 @@ func TestPlanClosureNoticeRecipients(t *testing.T) {
 		code string
 		want []string
 	}{
-		{"send_for_plan", da},
+		{"send_for_plan", daAndAssignees},
 		{"submit_plan", office},
 		{"resubmit_plan", office},
 		{"approve_plan", daAndAssignees},
@@ -372,7 +372,7 @@ func TestPlanClosureNoticeSkipsInactivePeople(t *testing.T) {
 		}
 	}
 	tt.send("send_for_plan")
-	if got := tt.sender.channel("notification").to; !reflect.DeepEqual(got, []string{"delegate@eo.test"}) {
-		t.Errorf("went to %v, want only the delegate", got)
+	if got := tt.sender.channel("notification").to; !reflect.DeepEqual(got, []string{"delegate@eo.test", "asg@eo.test", "done@eo.test"}) {
+		t.Errorf("went to %v, want everyone but the manager", got)
 	}
 }
