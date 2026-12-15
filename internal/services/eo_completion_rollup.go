@@ -362,7 +362,6 @@ func (s *eoTransitionService) refreshCompletion(ctx context.Context, rec *models
 	updates := map[uuid.UUID]map[string]any{}
 	types := map[uuid.UUID]uuid.UUID{owner.ID: owner.RecordTypeID}
 	var allTasks []models.EORecord
-	var sum float64
 	for i := range work {
 		tasks, err := read.Children(ctx, work[i].ID, conf.TaskTypeKey)
 		if err != nil {
@@ -376,9 +375,6 @@ func (s *eoTransitionService) refreshCompletion(ctx context.Context, rec *models
 		}
 		allTasks = append(allTasks, tasks...)
 		pct := eoWeightedPercent(tasks, conf.ActualKey, conf.WeightKey)
-		if f, ok := pct.(float64); ok {
-			sum += f
-		}
 		if !eoValuesEqual(eoFlattenStored(&work[i])[conf.RollupKey], pct) {
 			updates[work[i].ID] = map[string]any{conf.RollupKey: pct}
 			types[work[i].ID] = work[i].RecordTypeID
@@ -388,7 +384,10 @@ func (s *eoTransitionService) refreshCompletion(ctx context.Context, rec *models
 	ownerUpdate := map[string]any{}
 	var ownerPct any
 	if len(work) > 0 {
-		ownerPct = math.Round(sum/float64(len(work))*100) / 100
+		ownerPct = 0.0
+		if pct := eoWeightedPercent(allTasks, conf.ActualKey, conf.WeightKey); pct != nil {
+			ownerPct = pct
+		}
 	}
 	if !eoValuesEqual(ownerValues[conf.RollupKey], ownerPct) {
 		ownerUpdate[conf.RollupKey] = ownerPct

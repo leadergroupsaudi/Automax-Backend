@@ -154,8 +154,9 @@ info:
       error) while the decision has no Primary assignment for its owning body.
     - Completion (rule C): an assignment's `completion_rate` is its tasks' Actual % (`completion_rate`)
       weighted by `time_standard_days`; when no task has a time standard the tasks count equally, and a
-      task without one carries no weight otherwise. The decision's `completion_rate` is the average of its
-      assignments (an assignment with no tasks counts as 0). A plan's `progress_percent` is the same
+      task without one carries no weight otherwise. The decision's `completion_rate` is its assignments'
+      percentages weighted by the sum of each one's task time standards, so an assignment with no tasks
+      carries no weight (0 while no assignment has a task). A plan's `progress_percent` is the same
       weighted figure over the tasks whose `parent_plan` is that plan. The plan's `values.milestone_progress`
       is an object keyed by stage name (each line of `milestones`), holding the same weighted figure over
       that plan's tasks whose `milestone` is that stage (`null` while a stage has no task). All are
@@ -1381,7 +1382,7 @@ components:
         start_date: { type: string, nullable: true }
         due_date: { type: string, format: date-time, nullable: true }
         closed_at: { type: string, format: date-time, nullable: true }
-        completion_rate: { type: number, nullable: true, description: "Task: its Actual %, typed. Assignment: average of its tasks. Decision: average of its assignments." }
+        completion_rate: { type: number, nullable: true, description: "Task: its Actual %, typed. Assignment: its tasks' Actual % weighted by time standard. Decision: its assignments weighted by the sum of their tasks' time standards." }
         overdue: { type: boolean }
         tasks: { type: array, items: { $ref: "#/components/schemas/TrackerItem" } }
     TrackerRow:
