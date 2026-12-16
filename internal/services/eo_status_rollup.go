@@ -676,8 +676,10 @@ func (s *eoTransitionService) rollupAfterTransition(ctx context.Context, recType
 	}
 	s.refreshCompletion(ctx, rec)
 	if conf, ok := eoStatusRollupOf(caps); ok && !eoIsSystemRun(ctx) &&
-		conf.ChildReopenTransition != "" && t.Code == conf.ReopenTransition {
-		s.reopenFailedWork(ctx, conf, rec, actor, comment)
+		conf.ReopenTransition != "" && t.Code == conf.ReopenTransition {
+		if conf.ChildReopenTransition != "" {
+			s.reopenFailedWork(ctx, conf, rec, actor, comment)
+		}
 		if conf.ReworkTransition != "" {
 			note := fmt.Sprintf("Set automatically: closure of %s was rejected and the work resumes.", rec.Reference)
 			if moved, err := s.runSystem(ctx, rec, conf.ReworkTransition, actor, note); err != nil {

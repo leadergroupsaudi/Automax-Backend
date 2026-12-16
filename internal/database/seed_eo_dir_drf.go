@@ -70,6 +70,9 @@ const (
 	eoDirDrfReceiptOwnerStep      = "dir_drf_receipt_owner"
 	eoDirDrfAssignmentDoneStep    = "dir_drf_assignment_done_by_department"
 	eoDirDrfPlanSamePlanStep      = "dir_drf_plan_resubmit_same_plan"
+	eoDirDrfClosureRejectKeepStep = "dir_drf_closure_reject_keeps_assignments"
+	eoDirDrfAssignmentNoReopen    = "dir_drf_assignment_reopen_retired"
+	eoDirDrfTaskClosesAtFullStep  = "dir_drf_task_closes_at_full"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -139,6 +142,9 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfReceiptOwnerStep, eoDDReceiptOwner, "only the owner of an assignment confirms its receipt; an assignment without an owner is confirmed by its department"},
 	{eoDirDrfAssignmentDoneStep, eoDDAssignmentDone, "the department closes its assignment by marking it completed once its tasks are at 100%; the Executive Office no longer verifies assignments, it approves or rejects the closure of the decision"},
 	{eoDirDrfPlanSamePlanStep, eoDDPlanSamePlan, "a rejected plan and its tasks are edited and resubmitted as the same plan; no new version is created; a submitted plan reads Send to Approve the Plan"},
+	{eoDirDrfClosureRejectKeepStep, eoDDClosureRejectKeeps, "rejecting the closure of a decision returns it to Active and leaves its completed assignments Completed"},
+	{eoDirDrfAssignmentNoReopen, eoDDAssignmentReopenRetired, "the Executive Office has no Reopen step on a completed assignment; it is not part of MVP1"},
+	{eoDirDrfTaskClosesAtFullStep, eoDDTaskClosesAtFull, "saving a task at 100% closes it; an assignment can be marked completed only when every task of it is at 100% and Closed"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3712,6 +3718,84 @@ func eoDDPlanSamePlan(tx *gorm.DB) error {
 			WHERE record_type_id = ? AND state_id = ? AND deleted_at IS NULL AND COALESCE(values->>'is_active', 'true') <> 'false')`,
 		eoDDTaskRejectWithPlan, taskOpen, task.ID, taskRejected, plan.ID, planRejected).Error; err != nil {
 		return fmt.Errorf("reopen the tasks of the rejected plans: %w", err)
+	}
+	return nil
+}
+
+func eoDDClosureRejectKeeps(tx *gorm.DB) error {
+	rollup := eoDDDirectiveRollupPlanStart
+	for _, r := range [][2]string{
+		{`"plan_start_delegate_key":"assigned_user_id"`,
+			`"plan_start_delegate_key":"assigned_user_id","plan_start_task_states":["in_progress"],"rework_transition":"rework"`},
+		{`"reopen_states":["completed"],"child_reopen_transition":"reject",`, ``},
+	} {
+		next := strings.Replace(rollup, r[0], r[1], 1)
+		if next == rollup {
+			return fmt.Errorf("status_rollup config of %q has no %s", eoDirectiveTypeKey, r[0])
+		}
+		rollup = next
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", rollup)
+}
+
+func eoDDAssignmentReopenRetired(tx *gorm.DB) error {
+	wfID, err := eoDDWorkflowID(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wfID, "reject").
+		Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("switch off transition %q of %q: %w", "reject", eoAssignmentTypeKey, err)
+	}
+	return nil
+}
+
+func eoDDTaskClosesAtFull(tx *gorm.DB) error {
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	progress := strings.Replace(eoDDTaskProgressStartFirst, `"full_value":100,`, `"full_value":100,"close_transition":"verify_and_close",`, 1)
+	if progress == eoDDTaskProgressStartFirst {
+		return fmt.Errorf("task_progress config of %q has no full_value", eoTaskTypeKey)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "task_progress", progress); err != nil {
+		return err
+	}
+	review := strings.Replace(eoDDClosureReviewConfig, `"stamp_keys":`,
+		`"task_type_key":"`+eoTaskTypeKey+`","task_progress_key":"completion_rate","task_full_value":100,`+
+			`"task_skip_states":["rejected"],"task_done_states":["closed"],"stamp_keys":`, 1)
+	if review == eoDDClosureReviewConfig {
+		return fmt.Errorf("closure_review config of %q has no stamp_keys", eoAssignmentTypeKey)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "closure_review", review); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "completion_rate").
+		Updates(map[string]any{
+			"help_text":    "A whole number from 0 to 100, updated while the task is In progress and the decision is Active. Saving 100 closes the task.",
+			"help_text_ar": "عدد صحيح من 0 إلى 100، يحدَّث عندما تكون المهمة قيد التنفيذ والقرار جارياً. حفظ 100 يغلق المهمة.",
+		}).Error; err != nil {
+		return fmt.Errorf("describe %s.%s: %w", eoTaskTypeKey, "completion_rate", err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", task.ID, "verified_by").
+		Updates(map[string]any{"required_mode": models.EORequiredNever, "required_at_state_ids": datatypes.JSON(`[]`)}).Error; err != nil {
+		return fmt.Errorf("stop requiring %s.%s: %w", eoTaskTypeKey, "verified_by", err)
+	}
+
+	wfID, err := eoDDWorkflowID(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	closed, err := eoDDWorkflowStateID(tx, wfID, "closed")
+	if err != nil {
+		return err
+	}
+	if err := tx.Exec(`UPDATE eo_records SET state_id = ?, closed_at = COALESCE(closed_at, updated_at)
+		WHERE record_type_id = ? AND deleted_at IS NULL AND values->>'completion_rate' ~ '^100([.]0+){0,1}$'
+		AND state_id IN (SELECT id FROM workflow_states WHERE workflow_id = ? AND code = 'in_progress')`,
+		closed, task.ID, wfID).Error; err != nil {
+		return fmt.Errorf("close the tasks at 100%%: %w", err)
 	}
 	return nil
 }

@@ -127,6 +127,11 @@ info:
       task that has an owner, but not start it. The Executive Office's own steps are unchanged.
       A task's `complete` (Mark completed) and `verify_and_close` steps are refused (`400`,
       `completion_rate` error) unless its Actual % is 100.
+      Saving Actual % at 100 also closes the task: the same `PUT` runs `verify_and_close` by the system, the
+      response carries the `closed` state and `closed_at`, and the history has a row with
+      `is_system_action: true`. `verified_by` stays empty, as nobody verified it, and is not
+      required on a closed task. A closed task has no step back, so its Actual % and `evidence` can no
+      longer be changed.
       `planned_percent` is fixed once the plan is submitted. Every edit is in the record history with the
       field, old and new value, actor and time.
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
@@ -247,9 +252,10 @@ info:
       an error on `parent_record_id`. Obstacles are a log: each report is its own record.
     - Marking an assignment completed (`complete`) needs `implementation_outcome`, `final_deliverables` and
       `evidence` in `values` (`400` on the missing field), and is refused (`400`, `status` error naming them)
-      while a task of the assignment is below 100% Actual % or an obstacle is open. It closes the assignment
-      (`closed_at` is set); no Executive Office step follows. Outside a closure review the Executive Office
-      can still run `reject` ("Reopen", `completed` → `active`).
+      until every task of the assignment is at 100% Actual % and `closed` (`rejected` tasks are skipped), or
+      while an obstacle is open. It closes the assignment
+      (`closed_at` is set); no Executive Office step follows: the assignment's `reject`
+      ("Reopen") is switched off, so it is never listed and cannot be run.
     - `request_closure` is refused (`400`, `status` error naming them) while any assignment is not
       `completed`. The decision never moves there by itself. The closure outcome (`implementation_outcome`, `actual_completion_date`,
       `final_deliverables`) is required at `closed`: it may be sent with `request_closure` and must be
@@ -257,8 +263,7 @@ info:
       `completion_evidence` (Documenta file ids uploaded to the decision) is required at `closed` the
       same way; without it `close` answers `400` with `errors.completion_evidence`.
     - Closure review (Executive Office). The review is of the decision only: `close` or `reject_closure`. The
-      assignment steps `verify` and `mark_not_verified` are switched off. An assignment's own `reject` is
-      not available during the review.
+      assignment steps `verify`, `mark_not_verified` and `reject` are switched off.
     - `close` is listed with `blocked: true` and refused (`409`) while an assignment is not closed. Closing
       the decision also closes its remaining tasks (`verify_and_close`, run by the system).
     - `close` (Approve Closure, Executive Office) asks only for the comment. The outcome, date,
@@ -270,10 +275,12 @@ info:
       answers `409`; `GET /eo-records/{id}/transitions` returns an empty list. Reads are unchanged: the
       record, its history, revisions, children and files stay available, and `POST /eo-records/search`
       with `state_id` set to the closed state finds archived decisions by reference or subject.
-    - `reject_closure` needs a `comment` of at least 20 characters (`400`, `comment` error). It reopens
-      (`reject`) every assignment that is `completed`. The decision
+    - `reject_closure` needs a `comment` of at least 20 characters (`400`, `comment` error). Every
+      `completed` assignment stays `completed`. The decision
       moves to `closure_rejected` and then, by the system, to `active` (`rework`): two history rows.
-      The DA and the assigned user of each reopened assignment are notified (in-app, email, SMS).
+      The DA and the assigned user of each assignment are notified (in-app, email, SMS). The DA can correct
+      the outcome, deliverables and evidence of a completed assignment with `PUT /eo-records/{id}` and run
+      `request_closure` again.
     The same transitions run by hand are refused with `400` and a `status` error unless the children
     allow them: `submit_plan`/`resubmit_plan`/`approve_plan`/`reject_plan` need the active plan in the
     matching state; `report_obstacle` needs an open obstacle and `resume` needs none; `request_closure`
