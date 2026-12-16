@@ -225,7 +225,6 @@ func TestPlanClosureNoticeSteps(t *testing.T) {
 
 func TestPlanClosureNoticeRecipients(t *testing.T) {
 	daAndAssignees := []string{"asg@eo.test", "delegate@eo.test", "done@eo.test", "manager@eo.test"}
-	daAndReopened := []string{"asg@eo.test", "delegate@eo.test", "manager@eo.test"}
 	office := []string{"office@eo.test"}
 	cases := []struct {
 		code string
@@ -238,7 +237,7 @@ func TestPlanClosureNoticeRecipients(t *testing.T) {
 		{"reject_plan", daAndAssignees},
 		{"request_closure", office},
 		{"close", daAndAssignees},
-		{"reject_closure", daAndReopened},
+		{"reject_closure", daAndAssignees},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {
@@ -272,7 +271,7 @@ func TestPlanClosureNoticeUsesDepartmentManagerWithoutUnitManager(t *testing.T) 
 	tt.send("reject_closure")
 	got := tt.sender.channel("notification").to
 	sort.Strings(got)
-	if want := []string{"asg@eo.test", "delegate@eo.test", "head@eo.test"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"asg@eo.test", "delegate@eo.test", "done@eo.test", "head@eo.test"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("went to %v, want %v", got, want)
 	}
 }
