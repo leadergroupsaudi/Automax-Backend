@@ -478,7 +478,9 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 				return err
 			}
 		}
-		input.Values = eoStampTransitionValues(fields, transition, input.Values, actor, input.Comment)
+		if !eoIsUnverifiedClose(ctx) {
+			input.Values = eoStampTransitionValues(fields, transition, input.Values, actor, input.Comment)
+		}
 		if err := s.applyFieldChanges(fields, before, fresh, transition, input, entered); err != nil {
 			return err
 		}

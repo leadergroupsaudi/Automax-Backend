@@ -29,6 +29,7 @@ type eoClosureReviewConfig struct {
 	TaskProgressKey   string   `json:"task_progress_key"`
 	TaskFullValue     float64  `json:"task_full_value"`
 	TaskSkipStates    []string `json:"task_skip_states"`
+	TaskDoneStates    []string `json:"task_done_states"`
 }
 
 type eoClosureReviewCapability struct {
@@ -156,6 +157,10 @@ func eoUnfinishedTasks(ctx context.Context, read EOCapabilityReader, conf eoClos
 			return nil, fmt.Errorf("%s: read task state: %w", EOClosureReviewKey, err)
 		}
 		if eoHas(conf.TaskSkipStates, code) {
+			continue
+		}
+		if len(conf.TaskDoneStates) > 0 && !eoHas(conf.TaskDoneStates, code) {
+			open = append(open, tasks[i])
 			continue
 		}
 		if n, ok := eoFloat(eoFlattenStored(&tasks[i])[conf.TaskProgressKey]); !ok || n < conf.TaskFullValue {

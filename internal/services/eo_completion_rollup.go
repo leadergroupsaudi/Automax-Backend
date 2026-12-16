@@ -471,6 +471,13 @@ func (s *eoTransitionService) AfterUpdate(ctx context.Context, rec *models.EORec
 	if rec == nil || actor == nil {
 		return
 	}
+	if t, err := s.types.GetByID(ctx, rec.RecordTypeID); err != nil || t == nil {
+		log.Printf("eo: record %s: read type after update: %v", rec.Reference, err)
+	} else if caps, err := s.caps.resolve(t); err != nil {
+		log.Printf("eo: record %s: read capabilities after update: %v", rec.Reference, err)
+	} else {
+		s.closeFullTask(ctx, caps, rec, actor)
+	}
 	s.refreshCompletion(ctx, rec)
 	ctx = eoWithRollupCause(ctx, rec.Reference, "")
 	if fresh, err := s.loadRecord(ctx, rec.ID); err == nil && fresh != nil {

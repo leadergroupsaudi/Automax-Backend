@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"strconv"
 
@@ -27,6 +28,7 @@ type eoTaskProgressConfig struct {
 	EvidenceKey     string   `json:"evidence_key"`
 	FullValue       float64  `json:"full_value"`
 	DoneTransitions []string `json:"done_transitions"`
+	CloseTransition string   `json:"close_transition"`
 }
 
 type eoTaskProgressCapability struct {
@@ -48,8 +50,8 @@ func eoParseTaskProgress(cfg datatypes.JSON) (eoTaskProgressConfig, error) {
 	if conf.DecisionTypeKey == "" || conf.ProgressKey == "" {
 		return conf, fmt.Errorf("%s: config needs decision_type_key and progress_key", EOTaskProgressKey)
 	}
-	if (conf.EvidenceKey != "" || len(conf.DoneTransitions) > 0) && conf.FullValue <= 0 {
-		return conf, fmt.Errorf("%s: evidence_key needs a positive full_value", EOTaskProgressKey)
+	if (conf.EvidenceKey != "" || len(conf.DoneTransitions) > 0 || conf.CloseTransition != "") && conf.FullValue <= 0 {
+		return conf, fmt.Errorf("%s: evidence_key, done_transitions and close_transition need a positive full_value", EOTaskProgressKey)
 	}
 	return conf, nil
 }
@@ -170,6 +172,44 @@ func (c *eoTaskProgressCapability) OnTransition(ctx context.Context, read EOCapa
 		return eoValidationError(map[string]string{conf.ProgressKey: i18n.Tf(ctx, "eo_task_done_not_full", shown)})
 	}
 	return nil
+}
+
+type eoUnverifiedCloseCtxKey struct{}
+
+func eoIsUnverifiedClose(ctx context.Context) bool {
+	v, _ := ctx.Value(eoUnverifiedCloseCtxKey{}).(bool)
+	return v
+}
+
+func (s *eoTransitionService) closeFullTask(ctx context.Context, caps []EOEnabledCapability, rec *models.EORecord, actor *models.User) {
+	cfg, ok := eoCapabilityConfig(caps, EOTaskProgressKey)
+	if !ok {
+		return
+	}
+	conf, err := eoParseTaskProgress(cfg)
+	if err != nil || conf.CloseTransition == "" {
+		return
+	}
+	if n, ok := eoFloat(eoFlattenStored(rec)[conf.ProgressKey]); !ok || n < conf.FullValue {
+		return
+	}
+	tr, err := s.transitionFrom(ctx, rec, conf.CloseTransition)
+	if err != nil {
+		log.Printf("eo: task %s: close at full progress: %v", rec.Reference, err)
+		return
+	}
+	if tr == nil {
+		return
+	}
+	note := fmt.Sprintf("Closed automatically because Actual %% reached %s.", strconv.FormatFloat(conf.FullValue, 'f', -1, 64))
+	moved, err := s.runSystem(context.WithValue(ctx, eoUnverifiedCloseCtxKey{}, true), rec, conf.CloseTransition, actor, note)
+	if err != nil {
+		log.Printf("eo: task %s: close at full progress: %v", rec.Reference, err)
+		return
+	}
+	if moved != nil {
+		*rec = *moved
+	}
 }
 
 func (c *eoTaskProgressCapability) decisionState(ctx context.Context, read EOCapabilityReader, conf eoTaskProgressConfig, rec *models.EORecord) (*models.EORecord, string, error) {
