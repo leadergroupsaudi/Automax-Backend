@@ -242,6 +242,9 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 		if err == nil {
 			err = eoCheckOwnerStep(ctx, eoNewCapabilityReader(s.records, s.types), caps, rec, tr, actor)
 		}
+		if err == nil {
+			err = eoCheckPlanRedo(caps, rec, tr, actor)
+		}
 		switch {
 		case err == nil:
 			// The same rule Execute refuses on, asked now so the offer and the
@@ -405,6 +408,9 @@ func (s *eoTransitionService) Execute(ctx context.Context, rec *models.EORecord,
 				return err
 			}
 			if err := eoCheckOwnerStep(ctx, eoNewCapabilityReader(r, rt), caps, fresh, transition, actor); err != nil {
+				return err
+			}
+			if err := eoCheckPlanRedo(caps, fresh, transition, actor); err != nil {
 				return err
 			}
 		}

@@ -35,6 +35,8 @@ type eoClosureRequestConfig struct {
 	AssignmentDoneStates []string `json:"assignment_done_states"`
 	RejectTransitions    []string `json:"reject_transitions"`
 	MinReason            int      `json:"min_reason"`
+	CloseTransitions     []string `json:"close_transitions"`
+	TaskCloseTransition  string   `json:"task_close_transition"`
 }
 
 type eoClosureRequestCapability struct {

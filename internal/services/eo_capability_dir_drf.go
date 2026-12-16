@@ -605,6 +605,9 @@ func (c *eoTaskPlanCapability) planErrors(ctx context.Context, read EOCapability
 	if plan == nil || plan.ParentRecordID == nil || *plan.ParentRecordID != decision.ID {
 		return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_other_directive", decision.Reference)}, nil
 	}
+	if checkLocks && !isNew && eoPlanReplaced(plan) {
+		return c.lockErrors(ctx, conf, plan, code, values, before), nil
+	}
 	if checkLocks && eoHas(conf.LockedStates, code) {
 		if isNew {
 			return map[string]string{conf.PlanKey: i18n.Tf(ctx, "eo_task_plan_closed_for_new", plan.Reference)}, nil

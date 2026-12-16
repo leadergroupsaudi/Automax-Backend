@@ -419,6 +419,7 @@ type eoPlanVersionConfig struct {
 	PlanTypeKey    string   `json:"plan_type_key"`
 	RedoStates     []string `json:"redo_states"`
 	RedoPermission string   `json:"redo_permission"`
+	RedoSteps      []string `json:"redo_transitions"`
 }
 
 func eoParsePlanVersion(cfg datatypes.JSON) (eoPlanVersionConfig, error) {
@@ -481,8 +482,11 @@ func (c *eoPlanVersionCapability) Validate(ctx context.Context, read EOCapabilit
 		return nil, err
 	}
 	plans, isNew, err := c.siblings(ctx, read, conf, rec)
-	if err != nil || !isNew {
+	if err != nil {
 		return nil, err
+	}
+	if !isNew {
+		return c.editErrors(ctx, read, conf, rec)
 	}
 	latest := eoActivePlan(plans)
 	if latest == nil {
@@ -491,6 +495,9 @@ func (c *eoPlanVersionCapability) Validate(ctx context.Context, read EOCapabilit
 	code, err := read.StateCode(ctx, latest.StateID)
 	if err != nil {
 		return nil, fmt.Errorf("plan_version: read plan state: %w", err)
+	}
+	if eoHas(conf.RedoStates, code) && len(conf.RedoSteps) > 0 {
+		return map[string]string{eoPlanVersionErrorKey: i18n.Tf(ctx, "eo_plan_edit_rejected", latest.Reference)}, nil
 	}
 	if eoHas(conf.RedoStates, code) {
 		if conf.RedoPermission != "" && !eoIsSystemRun(ctx) {
@@ -502,6 +509,53 @@ func (c *eoPlanVersionCapability) Validate(ctx context.Context, read EOCapabilit
 		return nil, nil
 	}
 	return map[string]string{eoPlanVersionErrorKey: i18n.Tf(ctx, "eo_plan_version_open", latest.Reference)}, nil
+}
+
+func (c *eoPlanVersionCapability) editErrors(ctx context.Context, read EOCapabilityReader, conf eoPlanVersionConfig, rec *models.EORecord) (map[string]string, error) {
+	if len(conf.RedoSteps) == 0 || eoIsSystemRun(ctx) || eoInTransition(ctx, rec.ID) {
+		return nil, nil
+	}
+	prior, err := read.Record(ctx, rec.ID)
+	if err != nil || prior == nil {
+		return nil, err
+	}
+	code, err := read.StateCode(ctx, prior.StateID)
+	if err != nil {
+		return nil, fmt.Errorf("plan_version: read plan state: %w", err)
+	}
+	if !eoHas(conf.RedoStates, code) {
+		return nil, nil
+	}
+	if eoPlanReplaced(prior) {
+		return map[string]string{eoPlanTasksFrozenKey: i18n.Tf(ctx, "eo_plan_frozen", prior.Reference)}, nil
+	}
+	actor, _ := ctx.Value(eoActorCtxKey{}).(*models.User)
+	if conf.RedoPermission != "" && (actor == nil || !actor.HasPermission(conf.RedoPermission)) {
+		return map[string]string{eoPlanTasksFrozenKey: i18n.Tf(ctx, "eo_plan_resubmit_denied", prior.Reference)}, nil
+	}
+	return nil, nil
+}
+
+func eoPlanReplaced(plan *models.EORecord) bool {
+	return plan != nil && eoFlattenStored(plan)[eoPlanActiveField] == false
+}
+
+func eoCheckPlanRedo(caps []EOEnabledCapability, rec *models.EORecord, t *models.WorkflowTransition, actor *models.User) error {
+	cfg, ok := eoCapabilityConfig(caps, EOPlanVersionKey)
+	if !ok || rec == nil || t == nil || actor == nil {
+		return nil
+	}
+	conf, err := eoParsePlanVersion(cfg)
+	if err != nil || !eoHas(conf.RedoSteps, t.Code) {
+		return err
+	}
+	if eoPlanReplaced(rec) {
+		return fmt.Errorf("transition %q: %w: a newer version replaced this plan", t.Code, ErrEOTransitionNotPermitted)
+	}
+	if conf.RedoPermission != "" && !actor.HasPermission(conf.RedoPermission) {
+		return fmt.Errorf("transition %q: %w: it needs %s", t.Code, ErrEOTransitionNotPermitted, conf.RedoPermission)
+	}
+	return nil
 }
 
 func eoNumber(v any) int {
@@ -617,6 +671,9 @@ func (s *eoTransitionService) rollupAfterTransition(ctx context.Context, recType
 			s.rejectPlanTasks(ctx, conf, rec, actor, comment)
 		}
 	}
+	if conf, ok := eoClosureRequestOf(caps); ok && conf.TaskCloseTransition != "" && eoHas(conf.CloseTransitions, t.Code) {
+		s.closeFinishedTasks(ctx, conf, rec, actor)
+	}
 	s.refreshCompletion(ctx, rec)
 	if conf, ok := eoStatusRollupOf(caps); ok && !eoIsSystemRun(ctx) &&
 		conf.ChildReopenTransition != "" && t.Code == conf.ReopenTransition {
@@ -679,6 +736,37 @@ func (s *eoTransitionService) rejectPlanTasks(ctx context.Context, conf eoPlanTa
 		}
 		if _, err := s.runSystem(ctx, &task, conf.TaskRejectCode, actor, note); err != nil {
 			log.Printf("eo: plan %s: reject task %s: %v", plan.Reference, task.Reference, err)
+		}
+	}
+}
+
+func (s *eoTransitionService) closeFinishedTasks(ctx context.Context, conf eoClosureRequestConfig, rec *models.EORecord, actor *models.User) {
+	read := eoNewCapabilityReader(s.records, s.types)
+	assignments, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
+	if err != nil {
+		log.Printf("eo: record %s: close tasks: %v", rec.Reference, err)
+		return
+	}
+	note := fmt.Sprintf("Closed because %s was closed.", rec.Reference)
+	for i := range assignments {
+		tasks, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
+		if err != nil {
+			log.Printf("eo: record %s: close tasks of %s: %v", rec.Reference, assignments[i].Reference, err)
+			continue
+		}
+		for j := range tasks {
+			task := tasks[j]
+			tr, err := s.transitionFrom(ctx, &task, conf.TaskCloseTransition)
+			if err != nil {
+				log.Printf("eo: record %s: close task %s: %v", rec.Reference, task.Reference, err)
+				continue
+			}
+			if tr == nil {
+				continue
+			}
+			if _, err := s.runSystem(ctx, &task, conf.TaskCloseTransition, actor, note); err != nil {
+				log.Printf("eo: record %s: close task %s: %v", rec.Reference, task.Reference, err)
+			}
 		}
 	}
 }
