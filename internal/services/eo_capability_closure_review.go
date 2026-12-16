@@ -25,6 +25,10 @@ type eoClosureReviewConfig struct {
 	ResultKey         string   `json:"result_key"`
 	NoteKey           string   `json:"note_key"`
 	StampKeys         []string `json:"stamp_keys"`
+	TaskTypeKey       string   `json:"task_type_key"`
+	TaskProgressKey   string   `json:"task_progress_key"`
+	TaskFullValue     float64  `json:"task_full_value"`
+	TaskSkipStates    []string `json:"task_skip_states"`
 }
 
 type eoClosureReviewCapability struct {
@@ -45,6 +49,9 @@ func eoParseClosureReview(cfg datatypes.JSON) (eoClosureReviewConfig, error) {
 	}
 	if len(conf.ReviewStates) == 0 || len(conf.VerifyTransitions) == 0 || len(conf.FailTransitions) == 0 || conf.ResultKey == "" || conf.NoteKey == "" {
 		return conf, fmt.Errorf("%s: config needs review_states, verify_transitions, fail_transitions, result_key and note_key", EOClosureReviewKey)
+	}
+	if conf.TaskTypeKey != "" && (conf.TaskProgressKey == "" || conf.TaskFullValue <= 0) {
+		return conf, fmt.Errorf("%s: task_type_key needs task_progress_key and a positive task_full_value", EOClosureReviewKey)
 	}
 	return conf, nil
 }
@@ -108,6 +115,15 @@ func (c *eoClosureReviewCapability) OnTransition(ctx context.Context, read EOCap
 			return eoValidationError(map[string]string{"status": i18n.Tf(ctx, "eo_review_reject_parent", ref)})
 		}
 	}
+	if eoHas(conf.DoneTransitions, t.Code) && conf.TaskTypeKey != "" && !eoIsSystemRun(ctx) {
+		open, err := eoUnfinishedTasks(ctx, read, conf, rec)
+		if err != nil {
+			return err
+		}
+		if len(open) > 0 {
+			return eoValidationError(map[string]string{"status": i18n.Tf(ctx, "eo_assignment_tasks_open", rec.Reference, eoRefs(open))})
+		}
+	}
 	set := map[string]any{}
 	switch {
 	case verify:
@@ -126,6 +142,27 @@ func (c *eoClosureReviewCapability) OnTransition(ctx context.Context, read EOCap
 		return nil
 	}
 	return eoValidationError(eoApplyValues(rec, set))
+}
+
+func eoUnfinishedTasks(ctx context.Context, read EOCapabilityReader, conf eoClosureReviewConfig, rec *models.EORecord) ([]models.EORecord, error) {
+	tasks, err := read.Children(ctx, rec.ID, conf.TaskTypeKey)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read tasks: %w", EOClosureReviewKey, err)
+	}
+	var open []models.EORecord
+	for i := range tasks {
+		code, err := read.StateCode(ctx, tasks[i].StateID)
+		if err != nil {
+			return nil, fmt.Errorf("%s: read task state: %w", EOClosureReviewKey, err)
+		}
+		if eoHas(conf.TaskSkipStates, code) {
+			continue
+		}
+		if n, ok := eoFloat(eoFlattenStored(&tasks[i])[conf.TaskProgressKey]); !ok || n < conf.TaskFullValue {
+			open = append(open, tasks[i])
+		}
+	}
+	return open, nil
 }
 
 type eoCommentCtxKey struct{}

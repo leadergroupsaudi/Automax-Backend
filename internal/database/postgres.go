@@ -694,7 +694,7 @@ var eoModulePermissions = []models.Permission{
 	// still required, and writing still needs the update codes. The code is
 	// seeded live and is not renamed. See models.EOPermissionViewAllBodies.
 	{Name: "EO Records of Every Classification", Code: models.EOPermissionViewAllClassifications, Module: "eo", Action: "records:view_all_classifications", ActionAr: "عرض السجلات بجميع درجات التصنيف", Description: "Sees executive-office records of every classification, Highly confidential included, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
-	{Name: "EO Resubmit Rejected Plan", Code: models.EOPermissionPlanResubmit, Module: "eo", Action: "plans:resubmit", ActionAr: "إعادة تقديم الخطة", Description: "Prepares and resubmits a new version of a rejected decision plan (the Resubmit action on a rejected plan)", NameAr: "إعادة تقديم الخطة المرفوضة", DescriptionAr: "إعداد نسخة جديدة من خطة القرار المرفوضة وإعادة تقديمها"},
+	{Name: "EO Resubmit Rejected Plan", Code: models.EOPermissionPlanResubmit, Module: "eo", Action: "plans:resubmit", ActionAr: "إعادة تقديم الخطة", Description: "Edits a rejected decision plan and resubmits it for approval", NameAr: "إعادة تقديم الخطة المرفوضة", DescriptionAr: "تعديل خطة القرار المرفوضة وإعادة تقديمها للاعتماد"},
 	{Name: "EO Records Across Bodies (Oversight)", Code: models.EOPermissionViewAllBodies, Module: "eo", Action: "records:view_all_bodies", ActionAr: "عرض السجلات عبر الجهات", Description: "Lifts the restriction to other bodies' executive-office records on every path that builds a record filter, including finding a record to update, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
 }
 

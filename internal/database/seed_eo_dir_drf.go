@@ -68,6 +68,8 @@ const (
 	eoDirDrfTaskOwnerOnlyStep     = "dir_drf_task_owner_only"
 	eoDirDrfClosureReviewStep     = "dir_drf_closure_review"
 	eoDirDrfReceiptOwnerStep      = "dir_drf_receipt_owner"
+	eoDirDrfAssignmentDoneStep    = "dir_drf_assignment_done_by_department"
+	eoDirDrfPlanSamePlanStep      = "dir_drf_plan_resubmit_same_plan"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -135,6 +137,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfTaskOwnerOnlyStep, eoDDTaskOwnerOnly, "only the owner of a task starts it, edits it or reports non-cooperation on it"},
 	{eoDirDrfClosureReviewStep, eoDDClosureReview, "closure needs every assignment Completed with its outcome, deliverables and evidence; the Executive Office marks each Verified or Not Verified and approves closure once all are verified; a rejection needs a reason and returns the record to Active"},
 	{eoDirDrfReceiptOwnerStep, eoDDReceiptOwner, "only the owner of an assignment confirms its receipt; an assignment without an owner is confirmed by its department"},
+	{eoDirDrfAssignmentDoneStep, eoDDAssignmentDone, "the department closes its assignment by marking it completed once its tasks are at 100%; the Executive Office no longer verifies assignments, it approves or rejects the closure of the decision"},
+	{eoDirDrfPlanSamePlanStep, eoDDPlanSamePlan, "a rejected plan and its tasks are edited and resubmitted as the same plan; no new version is created; a submitted plan reads Send to Approve the Plan"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3537,4 +3541,177 @@ func eoDDClosureReview(tx *gorm.DB) error {
 		return fmt.Errorf("status_rollup config of %q has no plan_start_delegate_key", eoDirectiveTypeKey)
 	}
 	return eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", rollup)
+}
+
+func eoDDWorkflowID(tx *gorm.DB, typeKey string) (uuid.UUID, error) {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(typeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return uuid.Nil, fmt.Errorf("read workflow of %q: %w", typeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return uuid.Nil, fmt.Errorf("record type %q has no workflow", typeKey)
+	}
+	return wf.ID, nil
+}
+
+func eoDDWorkflowStateID(tx *gorm.DB, wfID uuid.UUID, code string) (uuid.UUID, error) {
+	var st models.WorkflowState
+	if err := tx.Where("workflow_id = ? AND code = ?", wfID, code).Limit(1).Find(&st).Error; err != nil {
+		return uuid.Nil, fmt.Errorf("read state %q: %w", code, err)
+	}
+	if st.ID == uuid.Nil {
+		return uuid.Nil, fmt.Errorf("workflow %s has no state %q", wfID, code)
+	}
+	return st.ID, nil
+}
+
+func eoDDAssignmentDone(tx *gorm.DB) error {
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	wfID, err := eoDDWorkflowID(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	completed, err := eoDDWorkflowStateID(tx, wfID, "completed")
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.WorkflowState{}).Where("id = ?", completed).Update("state_type", eoStateTerminal).Error; err != nil {
+		return fmt.Errorf("close state %q of %q: %w", "completed", eoAssignmentTypeKey, err)
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).
+		Where("workflow_id = ? AND code IN ?", wfID, []string{"verify", eoDDNotVerifiedCode}).
+		Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("switch off the verification of %q: %w", eoAssignmentTypeKey, err)
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wfID, "reject").
+		Updates(map[string]any{"name": "Reopen", "name_ar": "إعادة فتح"}).Error; err != nil {
+		return fmt.Errorf("name transition %q: %w", "reject", err)
+	}
+	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoTaskLinkKey).
+		Update("blocks_parent_closure", false).Error; err != nil {
+		return fmt.Errorf("stop %q from blocking closure: %w", eoTaskLinkKey, err)
+	}
+	review := strings.Replace(eoDDClosureReviewConfig, `"stamp_keys":`,
+		`"task_type_key":"`+eoTaskTypeKey+`","task_progress_key":"completion_rate","task_full_value":100,"task_skip_states":["rejected"],"stamp_keys":`, 1)
+	if review == eoDDClosureReviewConfig {
+		return fmt.Errorf("closure_review config of %q has no stamp_keys", eoAssignmentTypeKey)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "closure_review", review); err != nil {
+		return err
+	}
+	request := strings.Replace(eoDDClosureRequestCounted, `{"transitions":`,
+		`{"assignment_done_states":["completed","verified"],"reject_transitions":["reject_closure"],"min_reason":20,`+
+			`"close_transitions":["close"],"task_close_transition":"verify_and_close","transitions":`, 1)
+	if request == eoDDClosureRequestCounted {
+		return fmt.Errorf("closure_request config of %q has no transitions", eoDirectiveTypeKey)
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "closure_request", request); err != nil {
+		return err
+	}
+	if err := tx.Exec(`UPDATE eo_records SET closed_at = updated_at
+		WHERE record_type_id = ? AND state_id = ? AND closed_at IS NULL AND deleted_at IS NULL`, asg.ID, completed).Error; err != nil {
+		return fmt.Errorf("close the completed assignments: %w", err)
+	}
+	return nil
+}
+
+func eoDDPlanSamePlan(tx *gorm.DB) error {
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	planWF, err := eoDDWorkflowID(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	taskWF, err := eoDDWorkflowID(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	planRejected, err := eoDDWorkflowStateID(tx, planWF, "rejected")
+	if err != nil {
+		return err
+	}
+	planSubmitted, err := eoDDWorkflowStateID(tx, planWF, "submitted")
+	if err != nil {
+		return err
+	}
+	taskRejected, err := eoDDWorkflowStateID(tx, taskWF, "rejected")
+	if err != nil {
+		return err
+	}
+	taskOpen, err := eoDDWorkflowStateID(tx, taskWF, "open")
+	if err != nil {
+		return err
+	}
+
+	if err := tx.Model(&models.WorkflowState{}).Where("id = ?", planRejected).Update("state_type", eoStateNormal).Error; err != nil {
+		return fmt.Errorf("reopen state %q of %q: %w", "rejected", eoExecutionPlanTypeKey, err)
+	}
+	if err := tx.Model(&models.WorkflowState{}).Where("id = ?", planSubmitted).
+		Updates(map[string]any{"name": "Send to Approve the Plan", "name_ar": "إرسال لاعتماد الخطة"}).Error; err != nil {
+		return fmt.Errorf("name state %q of %q: %w", "submitted", eoExecutionPlanTypeKey, err)
+	}
+	res := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", planWF, "resubmit").
+		Updates(map[string]any{"is_active": true, "name": "Resubmit", "name_ar": "إعادة التقديم"})
+	if res.Error != nil {
+		return fmt.Errorf("switch on transition %q of %q: %w", "resubmit", eoExecutionPlanTypeKey, res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("workflow of %q has %d %q transitions", eoExecutionPlanTypeKey, res.RowsAffected, "resubmit")
+	}
+
+	taskPlan := eoDDTaskPlanRejectable
+	for _, r := range [][2]string{
+		{`"rejected_states":["rejected"],`, ``},
+		{`"locked_states":["submitted","approved","rejected","closed"]`, `"locked_states":["submitted","approved","closed"]`},
+	} {
+		next := strings.Replace(taskPlan, r[0], r[1], 1)
+		if next == taskPlan {
+			return fmt.Errorf("task_plan config of %q has no %s", eoTaskTypeKey, r[0])
+		}
+		taskPlan = next
+	}
+	planVersion := strings.Replace(eoDDPlanVersionResubmit, `"redo_states":`, `"redo_transitions":["resubmit"],"redo_states":`, 1)
+	planTasks := strings.Replace(eoDDPlanTasksResubmit, `"min_reason":20`,
+		`"min_reason":20,"frozen_states":["submitted"],"frozen_message_keys":{"submitted":"eo_plan_frozen_submitted"}`, 1)
+	planParent := strings.Replace(eoDDPlanParentStateAdding, `"eo_plan_only_in_plan_adding"`, `"eo_plan_one_per_decision"`, 1)
+	owner := strings.Replace(eoDDTaskOwnerOnlyConfig, `"plan_prepared_states":["draft"]`, `"plan_prepared_states":["draft","rejected"]`, 1)
+	if planVersion == eoDDPlanVersionResubmit || planTasks == eoDDPlanTasksResubmit || planParent == eoDDPlanParentStateAdding || owner == eoDDTaskOwnerOnlyConfig {
+		return fmt.Errorf("a plan resubmission config could not be extended")
+	}
+	for _, c := range []struct{ typeKey, key, cfg string }{
+		{eoExecutionPlanTypeKey, "plan_version", planVersion},
+		{eoExecutionPlanTypeKey, "plan_tasks", planTasks},
+		{eoExecutionPlanTypeKey, "parent_state", planParent},
+		{eoTaskTypeKey, "task_plan", taskPlan},
+		{eoTaskTypeKey, "owner_only", owner},
+	} {
+		if err := eoDDReplaceCapabilityConfig(tx, c.typeKey, c.key, c.cfg); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Exec(`UPDATE eo_records SET closed_at = NULL
+		WHERE record_type_id = ? AND state_id = ? AND deleted_at IS NULL AND COALESCE(values->>'is_active', 'true') <> 'false'`,
+		plan.ID, planRejected).Error; err != nil {
+		return fmt.Errorf("reopen the rejected plans: %w", err)
+	}
+	if err := tx.Exec(`UPDATE eo_records t SET closed_at = NULL, state_id = COALESCE((
+			SELECT h.from_state_id FROM eo_record_history h JOIN workflow_transitions w ON w.id = h.transition_id
+			WHERE h.record_id = t.id AND w.code = ? ORDER BY h.created_at DESC LIMIT 1), ?)
+		WHERE t.record_type_id = ? AND t.state_id = ? AND t.deleted_at IS NULL
+		AND t.values->>'parent_plan' IN (SELECT id::text FROM eo_records
+			WHERE record_type_id = ? AND state_id = ? AND deleted_at IS NULL AND COALESCE(values->>'is_active', 'true') <> 'false')`,
+		eoDDTaskRejectWithPlan, taskOpen, task.ID, taskRejected, plan.ID, planRejected).Error; err != nil {
+		return fmt.Errorf("reopen the tasks of the rejected plans: %w", err)
+	}
+	return nil
 }

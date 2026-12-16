@@ -41,7 +41,7 @@ info:
     `plan_required` is `plan`, `activate` only when it is not; `approve_plan` and `start_execution` need an
     approved plan. The transitions list follows the same rule: `send_for_plan` is not offered on a
     `directive` or when `plan_required` is `no_need`, and `activate` is not offered when it is `plan`. An `eo_execution_plan` is created only while its decision is in
-    `send_to_plan_adding`; any other status answers 400 on `parent_record_id`. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed`, `verified`.
+    `send_to_plan_adding`; any other status answers 400 on `parent_record_id`. Assignment statuses: `assigned`, `received`, `active`, `obstacles`, `completed` (`verified` remains only on assignments verified before this change).
     Only the assignment's owner (`supporting_user`, else `assigned_user_id`) runs `confirm_receipt`
     (assigned → received), at any time; when it has no owner, any user of its `assigned_body` (or a unit under
     it) does. It is not listed for, and is refused (`403`) to, everyone else, the Executive Office included. It comes before the plan, with `assignment_owner` (Point of Contact, required) and optional `receipt_notes`.
@@ -55,8 +55,8 @@ info:
     belong to `assigned_body` or one of its units (as a member, its manager or its supervisor); otherwise
     the save or step answers 400 with the field named. Values saved before this rule are only checked
     when they change.
-    Task statuses: `open`, `in_progress`, `closed`. Tasks carry planned and actual progress only; the
-    Executive Office verifies each Assignment (SRS v0.4 FR-17, FR-26). The decision's `assigned_user_id`
+    Task statuses: `open`, `in_progress`, `closed`. Tasks carry planned and actual progress only. The
+    department closes its own assignment with `complete`; the Executive Office does not verify assignments. The decision's `assigned_user_id`
     ("Delegated To") is optional when registering and is set at execution.
     The decision's closing step `close` is named "Approve Closure".
 
@@ -79,7 +79,7 @@ info:
     - Tasks hang off an assignment, never the decision itself (`400`, `parent_record_id` error). When the
       decision needs a plan, a new task must name `parent_plan`: a plan of the same decision that is the
       active version (`400`, `parent_plan` error). Tasks may be added only while the plan is
-      a draft: once it is `submitted`, `approved` or `closed`, a new task naming it is refused (`400`,
+      a draft or `rejected`: once it is `submitted`, `approved` or `closed`, a new task naming it is refused (`400`,
       `parent_plan` error) and an edit to a task's `subject_ar`, `subject_en`, `due_date`, `start_date`,
       `task_text`, `responsible_party`, `owner`, `time_standard_days`, `planned_percent`, `sequence`,
       `parent_plan` or `milestone` is refused (`400`, error on that field).
@@ -96,7 +96,7 @@ info:
       decision or an `eo_execution_plan` is refused (`400`, `parent_record_id`); to add one from a plan,
       send the chosen assignment as the parent and the plan as `parent_plan`.
     - Plan creation: an `eo_execution_plan` is created only while its decision is in `send_to_plan_adding`
-      or `plan_rejected` (a new version after a rejection) (`400`, `parent_record_id` error).
+      (`400`, `parent_record_id` error). After a rejection the same plan is edited and resubmitted.
     - Stages (labelled "Stages"; the key stays `milestones`): text with one stage per line, columns split
       by `|`: name, target date (YYYY-MM-DD), duration in whole weeks (1 or more), owning body id, expected
       output, e.g. `Design approved | 2027-03-31 | 4 | <uuid> | Signed design`. Only the name is required;
@@ -123,7 +123,7 @@ info:
       Only the task's `owner` can edit it, upload to it, or run `start` and `report_non_cooperation`; anyone
       else gets `403`, is not offered those steps, and reads `edit_blocked: true` on `GET /eo-records/{id}`.
       While the task has no owner, its creator, users of the assignment's `assigned_body` and the
-      Executive Office can edit and start it. While its plan is still `draft` the same people can also edit a
+      Executive Office can edit and start it. While its plan is `draft` or `rejected` the same people can also edit a
       task that has an owner, but not start it. The Executive Office's own steps are unchanged.
       A task's `complete` (Mark completed) and `verify_and_close` steps are refused (`400`,
       `completion_rate` error) unless its Actual % is 100.
@@ -139,17 +139,15 @@ info:
       approval. An `owner` or `assigned_user_id` filled in before approval does not move it by itself. An assignment's `activate` is refused until the decision's plan is approved.
     - The plan's `reject` needs a `comment` of at least 20 characters (`400`, `comment` error); the
       comment is saved on the plan as `rejection_reason`. The decision then moves `send_to_approve_plan`
-      → `plan_rejected` (`reject_plan`) and stays there. The rejected plan is kept read-only as that
-      version (`closed_at` is set; `rejected` is terminal): `PUT` on it is refused (`400`, `record`
-      error), and its tasks' planned fields cannot be changed or new tasks added to it. Rejecting the
-      plan also moves each of its tasks to the task state `rejected` (step `reject_with_plan`, run by the
-      system, never listed by `GET /eo-records/{id}/transitions`); their `completion_rate` and `evidence`
-      are then fixed. The plan's
-      `resubmit` step is switched off. While the decision is `plan_rejected`, a new plan is created
-      under it with `version` + 1 (only by a user holding `eo:plans:resubmit`; otherwise `400`,
-      `version` error); submitting that plan moves the decision `plan_rejected` →
-      `send_to_approve_plan` (`resubmit_plan`). Each step is a history row. List the decision's
-      `eo_execution_plan` children for the version history.
+      → `plan_rejected` (`reject_plan`) and stays there. The same plan is then revised:
+      it stays open (`closed_at` empty), its tasks keep their state, and the plan and its tasks can be edited
+      and new tasks added to it. Editing a rejected plan and running its `resubmit` step need
+      `eo:plans:resubmit` (`400`, `record` error on `PUT`; `resubmit` is not listed and answers `403`).
+      `resubmit` (`rejected` → `submitted`) moves the decision `plan_rejected` → `send_to_approve_plan`
+      (`resubmit_plan`). Creating another plan is refused (`400`, `parent_record_id` and `version` errors).
+      Every edit and step is a history row of that plan. The plan state `submitted` is named "Send to
+      Approve the Plan", as on the decision. A rejected plan that was already replaced by a newer version
+      (`is_active` = false) stays read-only, with its `rejected` tasks.
     - A `submitted` plan is read-only until it is approved or rejected: `PUT` on it is refused (`400`,
       `record` error); the `approve` and `reject` steps still record their own fields.
     - The decision's plan-driven steps (`submit_plan`, `resubmit_plan`, `approve_plan`, `reject_plan`,
@@ -184,7 +182,7 @@ info:
       task closed, else today) before the required fields are checked, and any value sent for it is
       ignored; `GET /eo-records/{id}/transitions` lists it in that step's `auto_field_keys`. It is
       required for a directive (`400`, `actual_completion_date` error). It is refused (`400`, `status` error) while the record has no task, while any
-      assignment is not `completed` or `verified`, or while any counted task is below 100% Actual %. On success every Executive Office
+      assignment is not `completed`, or while any counted task is below 100% Actual %. On success every Executive Office
       user gets an in-app notification and the step is in the history.
       `GET /eo-records/{id}/transitions` lists `request_closure` only once at least one assignment has
       a counted task and every counted task of it is at 100% Actual %.
@@ -248,20 +246,21 @@ info:
       assignment in any other status, under a decision, or with no parent, the create returns 400 with
       an error on `parent_record_id`. Obstacles are a log: each report is its own record.
     - Marking an assignment completed (`complete`) needs `implementation_outcome`, `final_deliverables` and
-      `evidence` in `values` (`400` on the missing field).
-    - `request_closure` is refused (`400`, `status` error naming them) while any assignment is not `completed`
-      or `verified`. The decision never moves there by itself. The closure outcome (`implementation_outcome`, `actual_completion_date`,
+      `evidence` in `values` (`400` on the missing field), and is refused (`400`, `status` error naming them)
+      while a task of the assignment is below 100% Actual % or an obstacle is open. It closes the assignment
+      (`closed_at` is set); no Executive Office step follows. Outside a closure review the Executive Office
+      can still run `reject` ("Reopen", `completed` → `active`).
+    - `request_closure` is refused (`400`, `status` error naming them) while any assignment is not
+      `completed`. The decision never moves there by itself. The closure outcome (`implementation_outcome`, `actual_completion_date`,
       `final_deliverables`) is required at `closed`: it may be sent with `request_closure` and must be
       present, on the record or as `values` of the `close` step, before the decision closes.
       `completion_evidence` (Documenta file ids uploaded to the decision) is required at `closed` the
       same way; without it `close` answers `400` with `errors.completion_evidence`.
-    - Closure review (Executive Office). While the decision is `completed`, each assignment offers `verify`
-      (Verified, `completed` → `verified`) and `mark_not_verified` (Not Verified, `completed` or `verified` →
-      `completed`), both with a required comment. They write `verification_result` (`verified` |
-      `not_verified`) and `verification_note`; `complete` clears both. Outside the review they are not listed
-      and are refused (`400`, `status` error). `verify` is blocked while the assignment has an open task.
-      An assignment's own `reject` is not available during the review.
-    - `close` is listed with `blocked: true` and refused (`409`) until every assignment is `verified`.
+    - Closure review (Executive Office). The review is of the decision only: `close` or `reject_closure`. The
+      assignment steps `verify` and `mark_not_verified` are switched off. An assignment's own `reject` is
+      not available during the review.
+    - `close` is listed with `blocked: true` and refused (`409`) while an assignment is not closed. Closing
+      the decision also closes its remaining tasks (`verify_and_close`, run by the system).
     - `close` (Approve Closure, Executive Office) asks only for the comment. The outcome, date,
       deliverables, evidence and closure notes come from `request_closure` and are not listed in the
       step's `field_changes`; the Executive Office reads them on the record.
@@ -272,15 +271,13 @@ info:
       record, its history, revisions, children and files stay available, and `POST /eo-records/search`
       with `state_id` set to the closed state finds archived decisions by reference or subject.
     - `reject_closure` needs a `comment` of at least 20 characters (`400`, `comment` error). It reopens
-      (`reject`) only the assignments that are still `completed`; verified ones stay verified. The decision
+      (`reject`) every assignment that is `completed`. The decision
       moves to `closure_rejected` and then, by the system, to `active` (`rework`): two history rows.
-      The DA and the assigned user of each reopened assignment are notified (in-app, email, SMS); users of
-      verified assignments are not.
-
+      The DA and the assigned user of each reopened assignment are notified (in-app, email, SMS).
     The same transitions run by hand are refused with `400` and a `status` error unless the children
     allow them: `submit_plan`/`resubmit_plan`/`approve_plan`/`reject_plan` need the active plan in the
     matching state; `report_obstacle` needs an open obstacle and `resume` needs none; `request_closure`
-    needs every assignment `completed` or `verified`. `activate` ("Assign directly") and `start_execution` may also be
+    needs every assignment `completed`. `activate` ("Assign directly") and `start_execution` may also be
     run by hand without waiting for an assignment to start.
     `report_obstacle` and `resume` are never listed by `GET /eo-records/{id}/transitions` on a decision
     or an assignment: the system runs them when an obstacle is created or the last one closes. To
@@ -297,8 +294,9 @@ info:
     /eo-records/{id}` answers `400` (`errors.record`) and `POST /eo-records/{id}/files` answers `409`.
 
     **Plan versions.** Each `eo_execution_plan` carries engine-written `version` (1, 2, …), `is_active` and
-    `supersedes` (the previous version's id). A new plan is refused (`400`, `version` error) while the
-    active plan is not `rejected`. Only the active (latest) plan drives the decision and gates assignments;
+    `supersedes` (the previous version's id). A decision has one plan: a second one is
+    refused (`400`, `version` error), also after a rejection, so `version` above 1 and `supersedes` appear only on
+    plans created before this change. Only the active (latest) plan drives the decision and gates assignments;
     a superseded version drives nothing. A plan no longer blocks the decision's closure.
 
     **Paging.** `page` starts at 1; `limit` defaults to 20, maximum 100.
