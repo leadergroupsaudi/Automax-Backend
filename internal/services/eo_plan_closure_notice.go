@@ -40,7 +40,7 @@ type eoPlanClosureEvent struct {
 }
 
 var (
-	eoPlanRequested = eoPlanClosureEvent{key: "plan_requested", to: eoNoticeToDA, sms: "EO_PLAN_REQUESTED_SMS",
+	eoPlanRequested = eoPlanClosureEvent{key: "plan_requested", to: eoNoticeToDAAssignees, sms: "EO_PLAN_REQUESTED_SMS",
 		nameEn: "Plan requested", nameAr: "طلب إعداد خطة",
 		whatEn: "The Executive Office asked for an implementation plan.", whatAr: "طلب المكتب التنفيذي إعداد خطة تنفيذ.",
 		actionEn: "Prepare the plan and submit it for approval.", actionAr: "إعداد الخطة وتقديمها للاعتماد."}
