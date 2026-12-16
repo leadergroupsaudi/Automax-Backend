@@ -17,7 +17,6 @@ import (
 // who a plan or closure notice goes to
 const (
 	eoNoticeToEO          = "eo"
-	eoNoticeToDA          = "da"
 	eoNoticeToDAAssignees = "da_assignees"
 	eoNoticeToDAReopened  = "da_reopened"
 )
@@ -52,7 +51,7 @@ var (
 		nameEn: "Plan approved", nameAr: "اعتماد الخطة",
 		whatEn: "The Executive Office approved the plan.", whatAr: "اعتمد المكتب التنفيذي الخطة.",
 		actionEn: "Start the work and keep the progress of your tasks up to date.", actionAr: "البدء في التنفيذ وتحديث نسب إنجاز المهام."}
-	eoPlanRejected = eoPlanClosureEvent{key: "plan_rejected", to: eoNoticeToDA, sms: "EO_PLAN_REJECTED_SMS",
+	eoPlanRejected = eoPlanClosureEvent{key: "plan_rejected", to: eoNoticeToDAAssignees, sms: "EO_PLAN_REJECTED_SMS",
 		nameEn: "Plan rejected", nameAr: "رفض الخطة",
 		whatEn: "The Executive Office rejected the plan.", whatAr: "رفض المكتب التنفيذي الخطة.",
 		actionEn: "Read the rejection reason, fix the plan and submit it again.", actionAr: "مراجعة سبب الرفض وتعديل الخطة وإعادة تقديمها."}
@@ -201,9 +200,9 @@ func (n *eoPlanClosureNotifier) send(ctx context.Context, typeKey string, ev eoP
 	log.Printf("eo: record %s: %s notice done for %d email(s) and %d phone(s)", rec.Reference, ev.key, len(emails), len(phones))
 }
 
-// recipients: the Executive Office, or the DA (the unit manager and the person the record is
-// delegated to), plus the assigned user of every assignment, or of every assignment that is not
-// verified, when the event says so.
+// recipients: the Executive Office, or the DA: the unit manager, the person the record is
+// delegated to and the assigned user of every assignment (only the ones not verified when a
+// closure is rejected).
 func (n *eoPlanClosureNotifier) recipients(ctx context.Context, ev eoPlanClosureEvent, rec *models.EORecord) []uuid.UUID {
 	if ev.to == eoNoticeToEO {
 		return n.executiveOffice(ctx)
@@ -219,9 +218,6 @@ func (n *eoPlanClosureNotifier) recipients(ctx context.Context, ev eoPlanClosure
 	}
 	if id := eoNoticeID(values["assigned_user_id"]); id != nil {
 		ids = append(ids, *id)
-	}
-	if ev.to != eoNoticeToDAAssignees && ev.to != eoNoticeToDAReopened {
-		return ids
 	}
 
 	kids, err := n.read.Children(ctx, rec.ID, eoScheduleAssignmentKey)
