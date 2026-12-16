@@ -46,6 +46,10 @@ var eoDecisionDueSpec = eoAssignmentNoticeSpec{
 	ownerKeys: []string{"assigned_user_id"},
 }
 
+// the decision's Organizational Unit Manager. It starts as the unit's head and can be changed
+// to someone else of the unit, so the alerts go to whoever it names.
+const eoUnitManagerKey = "org_unit_manager"
+
 // eoDueNoticeSpec says who hears about a record's due date. Assignments and tasks use the
 // assignment notice settings.
 func eoDueNoticeSpec(typeKey string, values map[string]any) (eoAssignmentNoticeSpec, bool) {
@@ -262,7 +266,9 @@ func NewEODueWarningHandler(records repository.EORecordRepository, types reposit
 		}
 
 		recipients := eoNoticeRecipients{seen: map[string]bool{}}
-		if bodyID := eoNoticeFirstID(values, spec.bodyKeys); bodyID != nil {
+		if id := eoNoticeID(values[eoUnitManagerKey]); id != nil {
+			recipients.add(ctx, users, *id)
+		} else if bodyID := eoNoticeFirstID(values, spec.bodyKeys); bodyID != nil {
 			body, err := depts.FindByID(ctx, *bodyID)
 			switch {
 			case err != nil || body == nil:

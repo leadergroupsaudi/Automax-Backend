@@ -172,6 +172,7 @@ func TestDueWarningHandler(t *testing.T) {
 	manager := &models.User{ID: uuid.New(), Email: "manager@example.test", IsActive: true}
 	owner := &models.User{ID: uuid.New(), Email: "owner@example.test", IsActive: true}
 	roleManager := &models.User{ID: uuid.New(), Email: "rolemanager@example.test", IsActive: true}
+	unitManager := &models.User{ID: uuid.New(), Email: "unit.manager@example.test", IsActive: true}
 	bodyID := uuid.New()
 	both := []string{"manager@example.test", "owner@example.test"}
 
@@ -208,7 +209,7 @@ func TestDueWarningHandler(t *testing.T) {
 		}
 		records, timers, sender := &eoDueRecords{rec: rec}, &eoSLATimers{}, &eoDueSender{err: s.sendErr}
 		h := NewEODueWarningHandler(records, &eoDueTypes{key: s.typeKey}, timers,
-			&eoDueUsers{byID: map[uuid.UUID]*models.User{manager.ID: manager, owner.ID: owner, roleManager.ID: roleManager}, managers: []models.User{*roleManager}},
+			&eoDueUsers{byID: map[uuid.UUID]*models.User{manager.ID: manager, owner.ID: owner, roleManager.ID: roleManager, unitManager.ID: unitManager}, managers: []models.User{*roleManager}},
 			&eoDueDepts{dept: body}, &eoEscRoles{}, sender)
 		payload := datatypes.JSON(fmt.Sprintf(`{"warning":%d,"days":[3,0]}`, s.warning))
 		err := h(context.Background(), models.EOTimer{ID: uuid.New(), RecordID: rec.ID, CapabilityKey: EODueWarningKey, Payload: payload})
@@ -234,6 +235,10 @@ func TestDueWarningHandler(t *testing.T) {
 			"Directive EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03", nil},
 		{"with no manager saved, the body's Department Manager is warned with the owner", setup{due: 2 * day, warning: 1, noManager: true},
 			"Assignment EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03", []string{"owner@example.test", "rolemanager@example.test"}},
+		{"a decision warns the unit manager named on it instead of the department's manager", setup{typeKey: "eo_directive", due: 2 * day, warning: 1,
+			values:  `{"record_kind":"decision","org_unit_manager":"` + unitManager.ID.String() + `"}`,
+			columns: func(r *models.EORecord) { r.OwningBodyID, r.AssignedUserID = &bodyID, &owner.ID }},
+			"Decision EO-DIR-2026-001-A1 is due on 2026-03-03", "Due date warning sent, due 2026-03-03", []string{"owner@example.test", "unit.manager@example.test"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
