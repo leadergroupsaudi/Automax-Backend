@@ -1354,6 +1354,8 @@ var messages = map[string][2]string{
 	"eo_closure_no_tasks":              {"%s has no tasks yet, so there is nothing to close.", "لا توجد مهام في %s بعد، لذلك لا يوجد ما يُغلق."},
 	"eo_closure_tasks_short":           {"Closure cannot be requested while these assignments have tasks below 100%% with no open obstacle: %s", "لا يمكن طلب الإغلاق ما دامت هذه التكليفات تحتوي على مهام أقل من 100%% دون معوق مفتوح: %s"},
 	"eo_closure_assignments_open":      {"Closure cannot be requested until every assignment is Completed. Not completed yet: %s", "لا يمكن طلب الإغلاق حتى تكتمل جميع التكليفات. غير المكتملة: %s"},
+	"eo_closure_wait_assignments":      {"Closure can be requested once every assignment is Completed.", "يمكن طلب الإغلاق بعد اكتمال جميع التكليفات."},
+	"eo_closure_wait_tasks":            {"Closure can be requested once every task is at 100%.", "يمكن طلب الإغلاق بعد وصول جميع المهام إلى 100%."},
 	"eo_closure_reason_short":          {"Give the reason for rejecting the closure in at least %d characters.", "اكتب سبب رفض الإغلاق في %d حرفاً على الأقل."},
 	"eo_assignment_tasks_open":         {"%s cannot be marked completed until every task is at 100%% and Closed. Not closed yet: %s", "لا يمكن تحديد %s كمكتمل حتى تصل جميع المهام إلى 100%% وتُغلق. غير المغلقة: %s"},
 	"eo_file_not_readable":             {"This file on %s could not be opened. It was either removed from Documenta, or AutoMax does not have access to it there.", "تعذر فتح هذا الملف في %s. إما أنه حُذف من Documenta أو أن AutoMax لا يملك صلاحية الوصول إليه هناك."},

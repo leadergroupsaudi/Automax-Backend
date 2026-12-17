@@ -72,72 +72,18 @@ func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCa
 	if !eoHas(conf.Transitions, t.Code) {
 		return nil
 	}
-	assignments, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
+	found, err := c.outstanding(ctx, read, conf, rec)
 	if err != nil {
-		return fmt.Errorf("%s: read assignments: %w", EOClosureRequestKey, err)
+		return err
 	}
-	var pending []models.EORecord
-	var lastClosed *time.Time
-	total := 0
-	for i := range assignments {
-		tasks, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
-		if err != nil {
-			return fmt.Errorf("%s: read tasks: %w", EOClosureRequestKey, err)
-		}
-		if len(conf.SkipTaskStates) > 0 {
-			kept := tasks[:0:0]
-			for j := range tasks {
-				code, err := read.StateCode(ctx, tasks[j].StateID)
-				if err != nil {
-					return fmt.Errorf("%s: read task state: %w", EOClosureRequestKey, err)
-				}
-				if !eoHas(conf.SkipTaskStates, code) {
-					kept = append(kept, tasks[j])
-				}
-			}
-			tasks = kept
-		}
-		total += len(tasks)
-		short := false
-		for j := range tasks {
-			if n, ok := eoFloat(eoFlattenStored(&tasks[j])[conf.ProgressKey]); !ok || n < conf.FullValue {
-				short = true
-			}
-			if cl := tasks[j].ClosedAt; cl != nil && (lastClosed == nil || cl.After(*lastClosed)) {
-				lastClosed = cl
-			}
-		}
-		if !short {
-			continue
-		}
-		blocked, err := c.hasOpenObstacle(ctx, read, conf, assignments[i].ID)
-		if err != nil {
-			return err
-		}
-		if !blocked {
-			pending = append(pending, assignments[i])
-		}
-	}
-	if total == 0 {
+	if found.tasks == 0 {
 		return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_no_tasks", rec.Reference)})
 	}
-	if len(pending) > 0 {
-		return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_tasks_short", eoRefs(pending))})
+	if len(found.short) > 0 {
+		return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_tasks_short", eoRefs(found.short))})
 	}
-	if len(conf.AssignmentDoneStates) > 0 {
-		var open []models.EORecord
-		for i := range assignments {
-			code, err := read.StateCode(ctx, assignments[i].StateID)
-			if err != nil {
-				return fmt.Errorf("%s: read assignment state: %w", EOClosureRequestKey, err)
-			}
-			if !eoHas(conf.AssignmentDoneStates, code) {
-				open = append(open, assignments[i])
-			}
-		}
-		if len(open) > 0 {
-			return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_assignments_open", eoRefs(open))})
-		}
+	if len(found.open) > 0 {
+		return eoValidationError(map[string]string{eoClosureRequestErrorKey: i18n.Tf(ctx, "eo_closure_assignments_open", eoRefs(found.open))})
 	}
 	if conf.DateKey == "" {
 		return nil
@@ -145,8 +91,8 @@ func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCa
 	values := eoFlattenStored(rec)
 	if eoClosurePlanned(conf, values) {
 		day := time.Now().In(eoDateRuleLocation)
-		if lastClosed != nil {
-			day = lastClosed.In(eoDateRuleLocation)
+		if found.lastClosed != nil {
+			day = found.lastClosed.In(eoDateRuleLocation)
 		}
 		return eoValidationError(eoApplyValues(rec, map[string]any{conf.DateKey: day.Format("2006-01-02")}))
 	}
@@ -154,6 +100,93 @@ func (c *eoClosureRequestCapability) OnTransition(ctx context.Context, read EOCa
 		return eoValidationError(map[string]string{conf.DateKey: i18n.T(ctx, "eo_closure_date_missing")})
 	}
 	return nil
+}
+
+type eoClosureOutstanding struct {
+	tasks      int
+	short      []models.EORecord
+	open       []models.EORecord
+	lastClosed *time.Time
+}
+
+func (c *eoClosureRequestCapability) outstanding(ctx context.Context, read EOCapabilityReader, conf eoClosureRequestConfig, rec *models.EORecord) (eoClosureOutstanding, error) {
+	var out eoClosureOutstanding
+	assignments, err := read.Children(ctx, rec.ID, conf.AssignmentTypeKey)
+	if err != nil {
+		return out, fmt.Errorf("%s: read assignments: %w", EOClosureRequestKey, err)
+	}
+	for i := range assignments {
+		tasks, err := read.Children(ctx, assignments[i].ID, conf.TaskTypeKey)
+		if err != nil {
+			return out, fmt.Errorf("%s: read tasks: %w", EOClosureRequestKey, err)
+		}
+		short := false
+		for j := range tasks {
+			if len(conf.SkipTaskStates) > 0 {
+				code, err := read.StateCode(ctx, tasks[j].StateID)
+				if err != nil {
+					return out, fmt.Errorf("%s: read task state: %w", EOClosureRequestKey, err)
+				}
+				if eoHas(conf.SkipTaskStates, code) {
+					continue
+				}
+			}
+			out.tasks++
+			if n, ok := eoFloat(eoFlattenStored(&tasks[j])[conf.ProgressKey]); !ok || n < conf.FullValue {
+				short = true
+			}
+			if cl := tasks[j].ClosedAt; cl != nil && (out.lastClosed == nil || cl.After(*out.lastClosed)) {
+				out.lastClosed = cl
+			}
+		}
+		if short {
+			blocked, err := c.hasOpenObstacle(ctx, read, conf, assignments[i].ID)
+			if err != nil {
+				return out, err
+			}
+			if !blocked {
+				out.short = append(out.short, assignments[i])
+			}
+		}
+		if len(conf.AssignmentDoneStates) > 0 {
+			code, err := read.StateCode(ctx, assignments[i].StateID)
+			if err != nil {
+				return out, fmt.Errorf("%s: read assignment state: %w", EOClosureRequestKey, err)
+			}
+			if !eoHas(conf.AssignmentDoneStates, code) {
+				out.open = append(out.open, assignments[i])
+			}
+		}
+	}
+	return out, nil
+}
+
+func eoClosureWaiting(ctx context.Context, read EOCapabilityReader, caps []EOEnabledCapability, rec *models.EORecord, code string) ([]models.EORecord, string, error) {
+	conf, ok := eoClosureRequestOf(caps)
+	if !ok || rec == nil || !eoHas(conf.Transitions, code) {
+		return nil, "", nil
+	}
+	found, err := (&eoClosureRequestCapability{}).outstanding(ctx, read, conf, rec)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(found.open) == 0 {
+		if len(found.short) == 0 {
+			return nil, "", nil
+		}
+		return found.short, i18n.T(ctx, "eo_closure_wait_tasks"), nil
+	}
+	waiting := found.open
+	for i := range found.short {
+		listed := false
+		for j := range found.open {
+			listed = listed || found.open[j].ID == found.short[i].ID
+		}
+		if !listed {
+			waiting = append(waiting, found.short[i])
+		}
+	}
+	return waiting, i18n.T(ctx, "eo_closure_wait_assignments"), nil
 }
 
 func eoClosureRequestOf(caps []EOEnabledCapability) (eoClosureRequestConfig, bool) {

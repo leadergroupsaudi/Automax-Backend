@@ -278,10 +278,20 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 				}
 			}
 			blocked := inputs.blockingChildren(tr, toState)
+			waiting, reason, err := eoClosureWaiting(ctx, eoNewCapabilityReader(s.records, s.types), caps, rec, tr.Code)
+			if err != nil {
+				return nil, fmt.Errorf("available transitions for record %s: %w", rec.ID, err)
+			}
+			if len(blocked) == 0 {
+				blocked = waiting
+			} else {
+				reason = ""
+			}
 			out0 := *tr
 			out0.FieldChanges = eoWithoutFieldChanges(tr.FieldChanges, eoLateOnlyFieldKeys(caps, rec, tr.Code))
 			out0.Blocked = len(blocked) > 0
 			out0.BlockedBy = blocked
+			out0.BlockedReason = reason
 			out0.CommentMinLength, out0.CommentFieldKey = eoCommentRule(caps, tr.Code)
 			out0.AutoFieldKeys = eoClosureAutoKeys(caps, rec, tr.Code)
 			out = append(out, out0)

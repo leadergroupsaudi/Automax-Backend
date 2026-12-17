@@ -1362,6 +1362,7 @@ components:
         blocked: { type: boolean, description: True when open child records block this step. }
         blocking_references: { type: array, items: { type: string }, description: References of the blocking records the user can see. }
         blocking_hidden_count: { type: integer, description: Blocking records the user cannot see. }
+        blocked_reason: { type: string, description: 'Why the step is blocked, in the language of the request. Sent for `request_closure` while an assignment is not Completed or a task is below 100%. Names no records; absent for other blocked steps.' }
         comment_min_length:
           type: integer
           description: Fewest characters the comment must have (counted after trimming), e.g. 20 for a plan's `reject` or an obstacle's `record_action`. Absent when there is no minimum.
