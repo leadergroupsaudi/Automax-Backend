@@ -69,6 +69,8 @@ const (
 	eoDirDrfAssignmentOwnerOnly   = "dir_drf_assignment_owner_only"
 	eoDirDrfPlanAssignedStep      = "dir_drf_plan_already_assigned"
 	eoDirDrfPeopleOnCreateStep    = "dir_drf_people_on_create"
+	eoDirDrfChildOwnerStep        = "dir_drf_child_records_owner_only"
+	eoDirDrfPlanOwnerStep         = "dir_drf_plan_assignment_owner_edit"
 	eoDirDrfClosureReviewStep     = "dir_drf_closure_review"
 	eoDirDrfReceiptOwnerStep      = "dir_drf_receipt_owner"
 	eoDirDrfAssignmentDoneStep    = "dir_drf_assignment_done_by_department"
@@ -151,6 +153,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfAssignmentOwnerOnly, eoDDAssignmentOwnerOnly, "only the owner of an assignment starts and completes it; only the owner and the Executive Office edit it; an assignment without an owner belongs to its department"},
 	{eoDirDrfPlanAssignedStep, eoDDPlanAlreadyAssigned, "a decision whose plan is approved moves to Active at once when a task of the plan is already assigned or the work is already delegated"},
 	{eoDirDrfPeopleOnCreateStep, eoDDPeopleOnCreate, "the owner, Delegated To and the point of contact are chosen when a decision or directive is created, and its primary assignment takes the owner and the point of contact"},
+	{eoDirDrfChildOwnerStep, eoDDChildOwner, "only the owner of an assignment adds tasks to it; other departments cannot report its obstacles or ask for support on its tasks"},
+	{eoDirDrfPlanOwnerStep, eoDDPlanOwner, "only the owner of an assignment edits it, also not the Executive Office; only the owner of a plan edits, submits and resubmits it"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3946,4 +3950,36 @@ func eoDDPeopleOnCreate(tx *gorm.DB) error {
 		conf["carry_keys"] = map[string]string{"supporting_user": "org_unit_manager", "assignment_owner": "point_of_contact"}
 		return nil
 	})
+}
+
+func eoDDChildOwner(tx *gorm.DB) error {
+	roles := []string{"executive_office", "admin"}
+	if err := eoDDExtendCapabilityConfig(tx, eoAssignmentTypeKey, "owner_only", func(conf map[string]any) error {
+		conf["children"] = []map[string]any{
+			{"type_key": eoTaskTypeKey, "plan_type_key": eoExecutionPlanTypeKey, "plan_key": "parent_plan",
+				"plan_states": []string{"draft", "rejected"}, "plan_user_keys": []string{"plan_owner"}, "plan_body_key": "owning_body_id"},
+			{"type_key": eoObstacleTypeKey, "department": true, "roles": roles},
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return eoDDExtendCapabilityConfig(tx, eoTaskTypeKey, "owner_only", func(conf map[string]any) error {
+		conf["children"] = []map[string]any{{"type_key": eoSupportRequestTypeKey, "department": true, "roles": roles}}
+		return nil
+	})
+}
+
+const eoDDPlanOwnerOnlyConfig = `{"owner_key":"plan_owner","body_key":"owning_body_id","transitions":["submit","resubmit"],"creator_file_states":["draft"]}`
+
+func eoDDPlanOwner(tx *gorm.DB) error {
+	if err := eoDDExtendCapabilityConfig(tx, eoAssignmentTypeKey, "owner_only", func(conf map[string]any) error {
+		delete(conf, "editor_roles")
+		conf["creator_file_states"] = []string{"assigned"}
+		return nil
+	}); err != nil {
+		return err
+	}
+	_, _, err := eoAddCapability(tx, eoExecutionPlanTypeKey, "owner_only", eoDDPlanOwnerOnlyConfig)
+	return err
 }

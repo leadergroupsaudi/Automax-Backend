@@ -123,6 +123,11 @@ info:
       `evidence` error "Evidence required to complete task"); so is removing the evidence of a task at 100.
       Only the task's `owner` can edit it, upload to it, or run `start` and `report_non_cooperation`; anyone
       else gets `403`, is not offered those steps, and reads `edit_blocked: true` on `GET /eo-records/{id}`.
+      Only an assignment's owner (`supporting_user`) can add an `eo_task` under it; without an owner, users of its
+      `assigned_body` can. While a plan is `draft` or `rejected`, its creator, its `plan_owner` and users of its
+      `owning_body_id` can also add tasks that name it in `parent_plan`. An `eo_obstacle` under an assignment and an
+      `eo_support_request` under a task can be added by the owner, users of the assignment's `assigned_body`, the
+      Executive Office and administrators. Anyone else gets `403` and reads the type in `create_blocked`.
       While the task has no owner, its creator, users of the assignment's `assigned_body` and the
       Executive Office can edit and start it. While its plan is `draft` or `rejected` the same people can also edit a
       task that has an owner, but not start it. The Executive Office's own steps are unchanged.
@@ -441,8 +446,9 @@ paths:
         tracked date or changing an owner or the scope needs a new `change_reason` in the same request
         (`400`, `change_reason` error); see "Reasoned changes" above.
         An `eo_task` with an owner is changed only by that owner once its plan is approved. An `eo_assignment` is changed
-        only by its owner (`supporting_user`), the Executive Office or an administrator; one without an owner also by
-        its creator and the `assigned_body`. Anyone else gets `403`, and the record is returned to them with `edit_blocked: true`.
+        only by its owner (`supporting_user`); one without an owner by its creator and the `assigned_body`. An
+        `eo_execution_plan` is changed, submitted and resubmitted only by its `plan_owner`. The creator of an assignment
+        that is still `assigned`, or of a plan that is still `draft`, can also add files to its empty file fields. Anyone else gets `403`, and the record is returned to them with `edit_blocked: true`.
       x-permissions: ["eo:update", "eo:<type_key>:update"]
       requestBody:
         required: true
@@ -1253,7 +1259,12 @@ components:
         escalated: { type: boolean, readOnly: true, description: "True once the record has been escalated: an SLA escalation was logged for it, or a late escalation level was sent (escalated_level)." }
         late: { type: boolean, readOnly: true, description: "True when due_date has passed and the record is not closed. Shown as a Late flag; it does not block edits or steps." }
         archived: { type: boolean, readOnly: true, description: "Set on GET /eo-records/{id} only. True when the record is a closed decision or sits under one: it is read-only (no edits, child records, steps or uploads)." }
-        edit_blocked: { type: boolean, readOnly: true, description: "Set on GET /eo-records/{id} only. True when the caller may not edit the record because only its owner can (tasks)." }
+        edit_blocked: { type: boolean, readOnly: true, description: "Set on GET /eo-records/{id} only. True when the caller may not edit the record because only its owner can (tasks, assignments and plans)." }
+        create_blocked:
+          type: array
+          readOnly: true
+          items: { type: string }
+          description: "Set on GET /eo-records/{id} and /eo-records/{id}/children. Type keys of the child records the caller may not add under this record, e.g. `eo_task` on another owner's assignment. Absent when nothing is blocked."
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordEnvelope:

@@ -24,6 +24,9 @@ type eoOwnerOnlyConfig struct {
 	ParentBodyKey      string   `json:"parent_body_key"`
 	EditorRoles        []string `json:"editor_roles"`
 	UnownedRoles       []string `json:"unowned_roles"`
+	CreatorFileStates  []string `json:"creator_file_states"`
+
+	Children []eoChildCreateRule `json:"children"`
 }
 
 type eoOwnerOnlyCapability struct {
@@ -47,6 +50,11 @@ func eoParseOwnerOnly(cfg datatypes.JSON) (eoOwnerOnlyConfig, error) {
 	}
 	if (conf.PlanKey == "") != (len(conf.PlanPreparedStates) == 0) {
 		return conf, fmt.Errorf("%s: plan_key and plan_prepared_states go together", EOOwnerOnlyKey)
+	}
+	for _, rule := range conf.Children {
+		if err := rule.validate(); err != nil {
+			return conf, err
+		}
 	}
 	return conf, nil
 }
@@ -89,32 +97,11 @@ func eoOwnerAllows(ctx context.Context, read EOCapabilityReader, conf eoOwnerOnl
 			return true, nil
 		}
 	}
-	body := eoMemberID(values[conf.BodyKey])
-	if conf.ParentBodyKey != "" {
-		if rec.ParentRecordID == nil {
-			return false, nil
-		}
-		parent, err := read.Record(ctx, *rec.ParentRecordID)
-		if err != nil {
-			return false, fmt.Errorf("%s: read parent: %w", EOOwnerOnlyKey, err)
-		}
-		if parent == nil {
-			return false, nil
-		}
-		body = eoMemberID(eoFlattenStored(parent)[conf.ParentBodyKey])
-	}
-	if body == nil {
-		return false, nil
-	}
-	src, ok := read.(eoBodyMemberSource)
-	if !ok {
-		return false, fmt.Errorf("%s: the reader cannot answer department membership", EOOwnerOnlyKey)
-	}
-	in, err := src.UserInBody(ctx, actor.ID, *body)
+	body, err := eoOwnerBody(ctx, read, conf, rec, values)
 	if err != nil {
-		return false, fmt.Errorf("%s: %w", EOOwnerOnlyKey, err)
+		return false, err
 	}
-	return in, nil
+	return eoActorInBody(ctx, read, actor, body)
 }
 
 func eoOwnerPlanPreparing(ctx context.Context, read EOCapabilityReader, conf eoOwnerOnlyConfig, values map[string]any) (bool, error) {
@@ -180,6 +167,70 @@ func eoCheckOwnerEdit(ctx context.Context, read EOCapabilityReader, caps []EOEna
 		return fmt.Errorf("record %s: %w", rec.Reference, ErrEOOwnerOnly)
 	}
 	return nil
+}
+
+func eoCreatorMayAttach(ctx context.Context, read EOCapabilityReader, caps []EOEnabledCapability, rec *models.EORecord, actor *models.User) (bool, error) {
+	cfg, ok := eoCapabilityConfig(caps, EOOwnerOnlyKey)
+	if !ok || rec == nil || actor == nil || rec.CreatedByID != actor.ID {
+		return false, nil
+	}
+	conf, err := eoParseOwnerOnly(cfg)
+	if err != nil || len(conf.CreatorFileStates) == 0 {
+		return false, err
+	}
+	code, err := read.StateCode(ctx, rec.StateID)
+	if err != nil {
+		return false, fmt.Errorf("%s: read state: %w", EOOwnerOnlyKey, err)
+	}
+	return eoHas(conf.CreatorFileStates, code), nil
+}
+
+func eoAddsFilesOnly(fields []models.EOFieldDef, before, values map[string]any) bool {
+	if len(values) == 0 {
+		return false
+	}
+	files := map[string]bool{}
+	for _, f := range fields {
+		files[f.Key] = f.Kind == models.EOKindFile || f.Kind == models.EOKindMultiFile
+	}
+	for key := range values {
+		if !files[key] || !eoIsEmpty(before[key]) {
+			return false
+		}
+	}
+	return true
+}
+
+func eoCheckOwnerSave(ctx context.Context, read EOCapabilityReader, caps []EOEnabledCapability, fields []models.EOFieldDef, rec *models.EORecord, values map[string]any, actor *models.User) error {
+	err := eoCheckOwnerEdit(ctx, read, caps, rec, actor)
+	if !errors.Is(err, ErrEOOwnerOnly) || !eoAddsFilesOnly(fields, eoFlattenStored(rec), values) {
+		return err
+	}
+	allowed, attachErr := eoCreatorMayAttach(ctx, read, caps, rec, actor)
+	if attachErr != nil {
+		return attachErr
+	}
+	if allowed {
+		return nil
+	}
+	return err
+}
+
+func EOUploadBlocked(ctx context.Context, records repository.EORecordRepository, types repository.EORecordTypeRepository, rec *models.EORecord, actor *models.User) (bool, error) {
+	blocked, err := EOEditBlocked(ctx, records, types, rec, actor)
+	if err != nil || !blocked {
+		return blocked, err
+	}
+	t, err := types.GetByID(ctx, rec.RecordTypeID)
+	if err != nil || t == nil {
+		return true, err
+	}
+	caps, err := CapabilitiesFor(t)
+	if err != nil {
+		return true, err
+	}
+	allowed, err := eoCreatorMayAttach(ctx, eoNewCapabilityReader(records, types), caps, rec, actor)
+	return !allowed, err
 }
 
 func EOEditBlocked(ctx context.Context, records repository.EORecordRepository, types repository.EORecordTypeRepository, rec *models.EORecord, actor *models.User) (bool, error) {

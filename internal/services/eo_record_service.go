@@ -905,6 +905,9 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 				"parent_link_type_key": fmt.Sprintf("parent %s was given with no link type: the link type carries the rules that apply to a child (derived deadline, sensitivity cascade), so it cannot be omitted", parent.ID),
 			})
 		}
+		if err := eoCheckChildCreate(ctx, s.records, s.types, parent, t.Key, req.Values, actor); err != nil {
+			return nil, fmt.Errorf("create eo record: %w", err)
+		}
 	}
 
 	// The initial state is resolved before validation because it is the state
@@ -1269,7 +1272,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		if fresh == nil {
 			return fmt.Errorf("record %s of type %s: %w", id, rec.RecordTypeID, ErrEORecordNotFound)
 		}
-		if err := eoCheckOwnerEdit(ctx, eoNewCapabilityReader(r, rt), caps, fresh, actor); err != nil {
+		if err := eoCheckOwnerSave(ctx, eoNewCapabilityReader(r, rt), caps, fields, fresh, req.Values, actor); err != nil {
 			return err
 		}
 

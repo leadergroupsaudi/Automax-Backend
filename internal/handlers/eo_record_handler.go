@@ -688,6 +688,11 @@ func (h *EORecordHandler) list(c *fiber.Ctx, filter *models.EORecordFilter, user
 		ptrs[i] = &rows[i]
 	}
 	h.markEscalated(c.UserContext(), ptrs...)
+	if filter.ParentID != nil {
+		if err := services.EOMarkCreateBlocked(c.UserContext(), h.records, h.types, user, ptrs...); err != nil {
+			log.Printf("[EO] reading who may add records under the children of %s: %v", *filter.ParentID, err)
+		}
+	}
 	return utils.PaginatedSuccessResponse(c, rows, page, limit, total)
 }
 
@@ -714,6 +719,9 @@ func (h *EORecordHandler) Get(c *fiber.Ctx) error {
 		log.Printf("[EO] reading whether %s may be edited: %v", rec.Reference, err)
 	} else {
 		rec.EditBlocked = blocked
+	}
+	if err := services.EOMarkCreateBlocked(c.UserContext(), h.records, h.types, user, rec); err != nil {
+		log.Printf("[EO] reading who may add records under %s: %v", rec.Reference, err)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "eo_record_retrieved"), rec)
 }

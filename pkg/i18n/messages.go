@@ -1327,7 +1327,7 @@ var messages = map[string][2]string{
 	"eo_obstacle_not_active":           {"An obstacle can be reported only while the assignment is Active or in Obstacles. %s is not.", "لا يمكن الإبلاغ عن معوق إلا والتكليف جارٍ أو متعثر. %s ليس كذلك."},
 	"eo_obstacle_needs_assignment":     {"Choose the blocked assignment. An obstacle is always reported against an assignment.", "اختر التكليف المتعثر. يُبلّغ عن المعوق دائماً على تكليف."},
 	"eo_obstacle_closed":               {"Obstacle %s is closed and read-only.", "المعوق %s مغلق وللقراءة فقط."},
-	"eo_obstacle_action_by_step":       {"This is filled in only by the Record Corrective Action step.", "يُملأ هذا الحقل فقط من خطوة تسجيل الإجراء التصحيحي."},
+	"eo_obstacle_action_by_step":       {"This is filled in only by the Action step.", "يُملأ هذا الحقل فقط من خطوة الإجراء."},
 	"eo_obstacle_details_short":        {"Give the action details in at least %d characters.", "اكتب تفاصيل الإجراء في %d حرفاً على الأقل."},
 	"eo_plan_only_in_plan_adding":      {"A plan can be added to %s only while it is in Send to Plan Adding. Move the decision to Send for plan preparation first.", "لا تُضاف خطة إلى %s إلا وهو في مرحلة «إرسال لإعداد الخطة». انقل القرار إلى «إرسال لإعداد الخطة» أولاً."},
 	"eo_plan_not_open_for_plans":       {"%s is not waiting for a plan. A plan is prepared only while the decision is in Send to Plan Adding or Plan Rejected.", "لا ينتظر %s خطة. تُعدّ الخطة فقط عندما يكون القرار في مرحلة «إرسال لإعداد الخطة» أو «تم رفض الخطة»."},
