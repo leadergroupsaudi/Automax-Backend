@@ -146,7 +146,7 @@ type CreateEscalationPolicyRequest struct {
 	Name         string                        `json:"name" validate:"required,min=1,max=200"`
 	Description  string                        `json:"description" validate:"max=1000"`
 	IsActive     *bool                         `json:"is_active"`
-	DepartmentID *string                       `json:"department_id" validate:"omitempty,uuid"`
+	DepartmentID *string                       `json:"department_id" validate:"omitzero,uuid"` // "" = none
 	Steps        []EscalationPolicyStepRequest `json:"steps"`
 }
 
@@ -154,8 +154,8 @@ type UpdateEscalationPolicyRequest struct {
 	Name         *string                       `json:"name" validate:"omitempty,min=1,max=200"`
 	Description  *string                       `json:"description" validate:"omitempty,max=1000"`
 	IsActive     *bool                         `json:"is_active"`
-	DepartmentID *string                       `json:"department_id" validate:"omitempty,uuid"` // nil = no change, "" = none
-	Steps        []EscalationPolicyStepRequest `json:"steps"`                                   // nil = no change; non-nil = full replacement
+	DepartmentID *string                       `json:"department_id" validate:"omitzero,uuid"` // nil = no change, "" = none
+	Steps        []EscalationPolicyStepRequest `json:"steps"`                                  // nil = no change; non-nil = full replacement
 }
 
 // ─── Response types ──────────────────────────────────────────────────────────
