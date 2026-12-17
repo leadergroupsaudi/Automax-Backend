@@ -60,12 +60,15 @@ func (r *escalationPolicyRepository) FindByID(ctx context.Context, id uuid.UUID)
 		Preload("Steps.Targets").
 		Preload("Steps.Targets.Department").
 		Preload("Steps.Targets.Role").
-		Preload("Department").
 		First(&policy, "id = ?", id).Error
 	if err != nil {
 		return nil, err
 	}
-	return &policy, nil
+	policies := []models.EscalationPolicy{policy}
+	if err := r.loadDepartments(ctx, policies); err != nil {
+		return nil, err
+	}
+	return &policies[0], nil
 }
 
 func (r *escalationPolicyRepository) List(ctx context.Context) ([]models.EscalationPolicy, error) {
@@ -77,16 +80,18 @@ func (r *escalationPolicyRepository) List(ctx context.Context) ([]models.Escalat
 		Preload("Steps.Targets").
 		Preload("Steps.Targets.Department").
 		Preload("Steps.Targets.Role").
-		Preload("Department").
 		Order("created_at DESC").
 		Find(&policies).Error
-	return policies, err
+	if err != nil {
+		return nil, err
+	}
+	return policies, r.loadDepartments(ctx, policies)
 }
 
 func (r *escalationPolicyRepository) FindActiveByDepartment(ctx context.Context, departmentID uuid.UUID) (*models.EscalationPolicy, error) {
 	var policies []models.EscalationPolicy
 	err := r.db.WithContext(ctx).
-		Where("department_id = ? AND is_active = true", departmentID).
+		Where("? = ANY(department_ids) AND is_active = true", departmentID.String()).
 		Preload("Steps", func(db *gorm.DB) *gorm.DB {
 			return db.Order("step_order ASC")
 		}).
@@ -99,7 +104,42 @@ func (r *escalationPolicyRepository) FindActiveByDepartment(ctx context.Context,
 	if err != nil || len(policies) == 0 {
 		return nil, err
 	}
+	if err := r.loadDepartments(ctx, policies); err != nil {
+		return nil, err
+	}
 	return &policies[0], nil
+}
+
+// loadDepartments fills each policy's Departments from its DepartmentIDs, in the same order.
+func (r *escalationPolicyRepository) loadDepartments(ctx context.Context, policies []models.EscalationPolicy) error {
+	var ids []uuid.UUID
+	for _, p := range policies {
+		for _, s := range p.DepartmentIDs {
+			if id, err := uuid.Parse(s); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var depts []models.Department
+	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&depts).Error; err != nil {
+		return fmt.Errorf("load policy departments: %w", err)
+	}
+	byID := make(map[string]models.Department, len(depts))
+	for _, d := range depts {
+		byID[d.ID.String()] = d
+	}
+	for i := range policies {
+		policies[i].Departments = nil
+		for _, id := range policies[i].DepartmentIDs {
+			if d, ok := byID[id]; ok {
+				policies[i].Departments = append(policies[i].Departments, d)
+			}
+		}
+	}
+	return nil
 }
 
 func (r *escalationPolicyRepository) ListActive(ctx context.Context) ([]models.EscalationPolicy, error) {

@@ -1107,7 +1107,7 @@ var messages = map[string][2]string{
 
 	// Escalation
 	"escalation_policy_not_found":        {"Escalation policy not found", "سياسة التصعيد غير موجودة"},
-	"escalation_policy_department_taken": {"This department already has an active escalation policy", "لهذه الإدارة سياسة تصعيد نشطة بالفعل"},
+	"escalation_policy_department_taken": {"A department you picked already has an active escalation policy", "إحدى الإدارات المختارة لديها سياسة تصعيد نشطة بالفعل"},
 
 	// Review
 	"only_update_draft_cycle": {"Can only update cycles in draft status", "يمكن تعديل الدورات في حالة المسودة فقط"},

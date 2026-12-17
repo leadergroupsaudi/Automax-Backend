@@ -488,6 +488,11 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		log.Printf("Warning: classification types migration failed: %v", err)
 	}
 
+	// Escalation policy: one department_id → department_ids list
+	if err := migrations.MigrateEscalationPolicyDepartments(db); err != nil {
+		log.Printf("Warning: escalation policy departments migration failed: %v", err)
+	}
+
 	// Migrate user national_id column
 	if err := migrations.MigrateUserNationalID(db); err != nil {
 		log.Printf("Warning: user national_id migration failed: %v", err)
