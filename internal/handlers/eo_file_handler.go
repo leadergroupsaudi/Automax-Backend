@@ -1,10 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/url"
 	"strings"
@@ -66,6 +66,9 @@ type EOFileHandler struct {
 	files repository.EORecordFileRepository
 
 	folders services.EORecordFolderEnsurer
+
+	readerEmail string
+	users       eoUserFinder
 }
 
 func NewEOFileHandler(records repository.EORecordRepository, documenta storage.DocumentaClient) *EOFileHandler {
@@ -405,11 +408,6 @@ func (h *EOFileHandler) serveFile(c *fiber.Ctx, disposition string) error {
 			"%s has no such file. A file can only be read through the record it is filed on.", rec.Reference))
 	}
 
-	// The acting user travels with the call, as it does on upload and folder
-	// creation: without it Documenta's audit trail records every EO read as
-	// system@automax.local.
-	ctx := storage.ContextWithOnBehalf(c.UserContext(), user.Email)
-
 	// ── OWNERSHIP CHECK 2 OF 2: DOCUMENTA'S OWN FILING ──
 	//
 	// The register check above proves the record REFERENCES this id. It
@@ -450,85 +448,26 @@ func (h *EOFileHandler) serveFile(c *fiber.Ctx, disposition string) error {
 	//     GetFileBreadcrumb.
 	//   - It does not fix the SAVE path: a bogus id still lands in the
 	//     register and is only refused when someone tries to read it.
-	//
-	// AN ERROR HERE IS A 5xx, AND THAT IS A KNOWN DEFECT, not a design
-	// choice. A check that could not run has made no decision, so refusing
-	// rather than serving is right. What is wrong is the STATUS a deleted
-	// document gets: MyDocs answers /files/info/<id> with a 404, parseResponse
-	// flattens every non-2xx into a generic error (documenta_http.go:253-258),
-	// and so a file that is simply gone arrives here indistinguishable from an
-	// outage and is reported 500. For a foldered record — the normal case —
-	// that is what happens, and the 404 arm below is reached only for
-	// folderless records and for a file deleted between the two calls.
-	//
-	// It is NOT fixed by an errors.Is arm here: GetFileInfo never returns
-	// storage.ErrFileNotFound, so such an arm would be code that can never
-	// run. Fixing it properly means teaching GetFileInfo to wrap
-	// ErrFileNotFound on a 404 — shared storage code that Goals and KPI also
-	// call — which is deliberately out of scope for this task and is carried
-	// as a follow-up rather than done quietly here.
-	if folder := strings.TrimSpace(rec.DocumentaFolderID); folder != "" {
-		placement, infoErr := h.documenta.GetFileInfo(ctx, fileID)
-		if infoErr != nil {
-			log.Printf("[EO] record %s: could not confirm that file %s is filed in folder %s: %v", rec.Reference, fileID, folder, infoErr)
-			return utils.InternalErrorResponse(c, infoErr, i18n.T(c.UserContext(), "failed_to_retrieve_file"))
-		}
-		// A nil answer and a parent that is not this record's folder get the
-		// same treatment: unproven is refused. An empty ParentUUID — a file at
-		// the workspace root — falls here too, by the same comparison.
-		if placement == nil || !strings.EqualFold(strings.TrimSpace(placement.ParentUUID), folder) {
-			parent := "<none>"
-			if placement != nil {
-				parent = placement.ParentUUID
-			}
-			log.Printf("[EO] record %s: refused a read of file %s — it is filed under %s, not under the record's folder %s", rec.Reference, fileID, parent, folder)
-			return utils.ErrorResponse(c, fiber.StatusNotFound, fmt.Sprintf(
-				"%s has no such file. A file can only be read through the record it is filed on.", rec.Reference))
-		}
-	}
-
-	reader, info, err := h.documenta.DownloadFile(ctx, fileID)
-	if err != nil {
-		// A file the register references and Documenta no longer holds is a
-		// 404, not a 500: nothing in Automax is broken and the operator needs
-		// to be told the document is gone. Any other upstream failure stays a
-		// 5xx, so an outage can never be read as a deleted document.
-		//
-		// HONEST ABOUT ITS REACH. This arm is reached only when the placement
-		// check above did not run or did not fail first: a record with no
-		// folder skips that check entirely, and a file deleted between the
-		// two calls arrives here too. For a FOLDERED record a deleted file is
-		// caught by GetFileInfo instead and reported 500 — the known defect
-		// named there. So this is the right mapping applied to a shrinking
-		// set of cases, not a claim about every deleted document.
-		if errors.Is(err, storage.ErrFileNotFound) {
-			log.Printf("[EO] record %s references file %s, which Documenta does not hold: %v", rec.Reference, fileID, err)
-			return utils.ErrorResponse(c, fiber.StatusNotFound, fmt.Sprintf(
-				"The file %s is referenced by %s but is no longer in Documenta.", fileID, rec.Reference))
-		}
-		log.Printf("[EO] download of file %s on record %s failed: %v", fileID, rec.Reference, err)
+	ctx, cancel := context.WithTimeout(c.UserContext(), eoFileReadTimeout)
+	defer cancel()
+	var payload []byte
+	var info *storage.DmsFile
+	err = h.readFromDocumenta(ctx, rec, fileID, user, func(ctx context.Context) error {
+		var readErr error
+		payload, info, readErr = h.fetchFile(ctx, rec, fileID)
+		return readErr
+	})
+	switch {
+	case errors.Is(err, errEOFileMisfiled):
+		log.Printf("[EO] record %s: refused a read of file %s: %v", rec.Reference, fileID, err)
+		return utils.ErrorResponse(c, fiber.StatusNotFound, fmt.Sprintf(
+			"%s has no such file. A file can only be read through the record it is filed on.", rec.Reference))
+	case errors.Is(err, errEOFileRefused):
+		log.Printf("[EO] record %s: file %s could not be read: %v", rec.Reference, fileID, err)
+		return utils.ErrorResponse(c, fiber.StatusNotFound, i18n.Tf(c.UserContext(), "eo_file_not_readable", rec.Reference))
+	case err != nil:
+		log.Printf("[EO] record %s: reading file %s failed: %v", rec.Reference, fileID, err)
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "failed_to_retrieve_file"))
-	}
-	if reader == nil {
-		// A client that answered (nil, nil, nil) would otherwise panic here
-		// and turn a read into a 500 with no explanation.
-		log.Printf("[EO] record %s: Documenta returned no body for file %s", rec.Reference, fileID)
-		return utils.InternalErrorResponse(c, fmt.Errorf("documenta: nil body for file %s", fileID), i18n.T(c.UserContext(), "failed_to_retrieve_file"))
-	}
-
-	// Buffered, then closed, BEFORE returning. Fiber's SendStream runs after
-	// the handler returns, so a deferred Close would shut the stream before
-	// any bytes were copied and the caller would see an empty reply — the
-	// same incompatibility the KPI evidence download hit against the real
-	// Documenta server and documents in place.
-	payload, readErr := io.ReadAll(reader)
-	closeErr := reader.Close()
-	if readErr != nil {
-		log.Printf("[EO] reading file %s on record %s failed: %v", fileID, rec.Reference, readErr)
-		return utils.InternalErrorResponse(c, readErr, i18n.T(c.UserContext(), "failed_to_retrieve_file"))
-	}
-	if closeErr != nil {
-		log.Printf("[EO] closing file %s on record %s: %v", fileID, rec.Reference, closeErr)
 	}
 
 	// The file id is the fallback name: Documenta sets Content-Disposition on

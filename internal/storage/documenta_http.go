@@ -153,7 +153,7 @@ func (c *httpDocumentaClient) fetchNewToken(ctx context.Context) (string, error)
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("documenta: token request failed (%d): %s", resp.StatusCode, string(body))
+		return "", &DocumentaStatusError{Op: documentaTokenOp, Status: resp.StatusCode, Body: string(body)}
 	}
 
 	var result struct {
@@ -223,6 +223,35 @@ func (c *httpDocumentaClient) doRequest(ctx context.Context, method, path string
 	if err != nil {
 		return nil, err
 	}
+	resp, err := c.send(ctx, token, method, path, body, contentType)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || method != http.MethodGet || body != nil {
+		return resp, err
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+
+	c.dropToken(ctx, token)
+	if token, err = c.getToken(ctx); err != nil {
+		return nil, err
+	}
+	return c.send(ctx, token, method, path, nil, contentType)
+}
+
+func (c *httpDocumentaClient) dropToken(ctx context.Context, token string) {
+	c.mu.Lock()
+	if c.cachedToken == token {
+		c.cachedToken = ""
+		c.tokenExpiry = time.Time{}
+	}
+	c.mu.Unlock()
+	if c.redisClient != nil {
+		if val, err := c.redisClient.Get(ctx, redisTokenKey).Result(); err == nil && val == token {
+			c.redisClient.Del(ctx, redisTokenKey)
+		}
+	}
+}
+
+func (c *httpDocumentaClient) send(ctx context.Context, token, method, path string, body io.Reader, contentType string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return nil, fmt.Errorf("documenta: create request: %w", err)
@@ -254,7 +283,7 @@ func parseResponse[T any](resp *http.Response) (*T, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("documenta: request failed (%d): %s", resp.StatusCode, string(body))
+		return nil, &DocumentaStatusError{Op: "request", Status: resp.StatusCode, Body: string(body)}
 	}
 
 	var envelope struct {
@@ -460,7 +489,7 @@ func (c *httpDocumentaClient) DownloadFile(ctx context.Context, fileID string) (
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return nil, nil, fmt.Errorf("documenta: download file failed (%d): %s", resp.StatusCode, string(body))
+		return nil, nil, &DocumentaStatusError{Op: "download file", Status: resp.StatusCode, Body: string(body)}
 	}
 
 	// Pull metadata from the response headers. MyDocs sets Content-Type,

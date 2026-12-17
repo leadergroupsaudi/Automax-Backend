@@ -18,13 +18,24 @@ const (
 	eoScheduleDirectiveKey  = "eo_directive"
 	eoSchedulePlanKey       = "eo_execution_plan"
 	eoScheduleAssignmentKey = "eo_assignment"
+	eoScheduleTaskKey       = "eo_task"
+	eoScheduleMilestonesKey = "milestones"
 	eoSchedulePlanDueKey    = "plan_submission_date"
 	eoScheduleSearchDepth   = 4
 )
 
 var eoScheduledTypes = map[string]bool{
-	eoScheduleDirectiveKey: true,
+	eoScheduleDirectiveKey:  true,
+	eoScheduleAssignmentKey: true,
 }
+
+var eoScheduleChildDueKeys = map[string][]string{
+	eoScheduleTaskKey:    {"due_date"},
+	"eo_obstacle":        {"due_date"},
+	"eo_support_request": {"due_date", "needed_by"},
+}
+
+var eoScheduleParentKeys = []string{eoScheduleTaskKey, eoScheduleAssignmentKey, eoScheduleDirectiveKey}
 
 func eoSchedulePlanDue(typeKey string, rec *models.EORecord) {
 	if typeKey != eoSchedulePlanKey || rec == nil {
@@ -33,9 +44,12 @@ func eoSchedulePlanDue(typeKey string, rec *models.EORecord) {
 	rec.DueDate = eoParseDay(eoDecodeValues(rec.Values)[eoSchedulePlanDueKey])
 }
 
-func eoScheduleCheck(ctx context.Context, deps DependencyLoader, typeKey string, rec *models.EORecord) (map[string]string, error) {
+func eoScheduleCheck(ctx context.Context, deps DependencyLoader, typeKey string, rec *models.EORecord, before map[string]any) (map[string]string, error) {
 	if rec == nil || deps == nil {
 		return nil, nil
+	}
+	if keys, ok := eoScheduleChildDueKeys[typeKey]; ok {
+		return eoScheduleChildCheck(ctx, deps, keys, rec, before)
 	}
 	var key string
 	var own *time.Time
@@ -63,10 +77,66 @@ func eoScheduleCheck(ctx context.Context, deps DependencyLoader, typeKey string,
 		rec.DueDate = due
 		return nil, nil
 	}
+	errs := map[string]string{}
 	if own != nil && due != nil && own.After(*due) {
-		return map[string]string{key: i18n.Tf(ctx, "eo_date_after_directive_due", eoDay(due))}, nil
+		errs[key] = i18n.Tf(ctx, "eo_date_after_directive_due", eoDay(due))
 	}
-	return nil, nil
+	if typeKey == eoSchedulePlanKey && due != nil {
+		values := eoDecodeValues(rec.Values)
+		if before == nil || eoComparable(before[eoScheduleMilestonesKey]) != eoComparable(values[eoScheduleMilestonesKey]) {
+			stages, _ := eoParseMilestones(values[eoScheduleMilestonesKey])
+			for _, stage := range stages {
+				if stage.Target != nil && stage.Target.After(*due) {
+					errs[eoScheduleMilestonesKey] = i18n.Tf(ctx, "eo_stage_after_directive_due", stage.Name, eoDay(due))
+					break
+				}
+			}
+		}
+	}
+	if len(errs) == 0 {
+		return nil, nil
+	}
+	return errs, nil
+}
+
+func eoScheduleChildCheck(ctx context.Context, deps DependencyLoader, keys []string, rec *models.EORecord, before map[string]any) (map[string]string, error) {
+	values := eoFlattenStored(rec)
+	days := map[string]*time.Time{}
+	for _, key := range keys {
+		day := eoParseDay(values[key])
+		if day == nil || (before != nil && eoSameDay(eoParseDay(before[key]), day)) {
+			continue
+		}
+		days[key] = day
+	}
+	if len(days) == 0 {
+		return nil, nil
+	}
+	var limit *time.Time
+	var holder string
+	for _, parentKey := range eoScheduleParentKeys {
+		parent, err := deps.Ancestor(ctx, rec, parentKey)
+		if err != nil {
+			return nil, fmt.Errorf("due date check: %w", err)
+		}
+		if parent == nil || parent.DueDate == nil {
+			continue
+		}
+		due := eoParseDay(parent.DueDate.Format("2006-01-02"))
+		if due != nil && (limit == nil || due.Before(*limit)) {
+			limit, holder = due, parent.Reference
+		}
+	}
+	if limit == nil {
+		return nil, nil
+	}
+	errs := map[string]string{}
+	for key, day := range days {
+		if day.After(*limit) {
+			errs[key] = i18n.Tf(ctx, "eo_date_after_parent_due", holder, eoDay(limit))
+		}
+	}
+	return errs, nil
 }
 
 func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepository, rec *models.EORecord) {
@@ -75,7 +145,7 @@ func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepositor
 	}
 	err := records.Transaction(ctx, func(r repository.EORecordRepository, rt repository.EORecordTypeRepository, timers repository.EOTimerRepository) error {
 		ids := map[string]uuid.UUID{}
-		for _, key := range []string{eoScheduleDirectiveKey, eoScheduleAssignmentKey} {
+		for _, key := range []string{eoScheduleDirectiveKey, eoScheduleAssignmentKey, eoScheduleTaskKey} {
 			t, err := rt.GetByKey(ctx, key)
 			if err != nil {
 				return err
@@ -94,11 +164,25 @@ func eoRefreshSchedule(ctx context.Context, records repository.EORecordRepositor
 			return err
 		}
 		due := eoParseDay(dir.DueDate.Format("2006-01-02"))
+		limits := map[uuid.UUID]*time.Time{}
 		for _, asg := range byType[ids[eoScheduleAssignmentKey]] {
 			if asg.DueDate != nil && !asg.DueDate.After(*due) {
+				limits[asg.ID] = eoParseDay(asg.DueDate.Format("2006-01-02"))
 				continue
 			}
 			if err := eoScheduleSetDue(ctx, r, rt, timers, rec, asg, due); err != nil {
+				return err
+			}
+		}
+		for _, task := range byType[ids[eoScheduleTaskKey]] {
+			limit := due
+			if task.ParentRecordID != nil && limits[*task.ParentRecordID] != nil {
+				limit = limits[*task.ParentRecordID]
+			}
+			if task.ClosedAt != nil || task.DueDate == nil || !task.DueDate.After(*limit) {
+				continue
+			}
+			if err := eoScheduleSetDue(ctx, r, rt, timers, rec, task, limit); err != nil {
 				return err
 			}
 		}
@@ -128,7 +212,7 @@ func eoScheduleDirectiveOf(ctx context.Context, r repository.EORecordRepository,
 }
 
 func eoScheduleDescendants(ctx context.Context, r repository.EORecordRepository, rootID uuid.UUID, ids map[string]uuid.UUID) (map[uuid.UUID][]models.EORecord, error) {
-	wanted := map[uuid.UUID]bool{ids[eoScheduleAssignmentKey]: true}
+	wanted := map[uuid.UUID]bool{ids[eoScheduleAssignmentKey]: true, ids[eoScheduleTaskKey]: true}
 	out := map[uuid.UUID][]models.EORecord{}
 	frontier := []uuid.UUID{rootID}
 	for depth := 0; depth < eoScheduleSearchDepth && len(frontier) > 0; depth++ {

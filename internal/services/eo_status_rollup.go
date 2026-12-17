@@ -153,6 +153,7 @@ type eoStatusRollupConfig struct {
 	PlanStartOwnerKey     string              `json:"plan_start_owner_key"`
 	PlanStartDelegateKey  string              `json:"plan_start_delegate_key"`
 	PlanStartTaskStates   []string            `json:"plan_start_task_states"`
+	PlanStartAssigned     bool                `json:"plan_start_already_assigned"`
 	ReworkTransition      string              `json:"rework_transition"`
 }
 
@@ -964,7 +965,7 @@ func (s *eoTransitionService) runSystem(ctx context.Context, rec *models.EORecor
 }
 
 func eoPlanStarted(ctx context.Context, read EOCapabilityReader, conf eoStatusRollupConfig, rec, plan *models.EORecord) (string, error) {
-	if conf.PlanStartDelegateKey != "" && eoWasAssigned(ctx, rec.ID, conf.PlanStartDelegateKey) &&
+	if conf.PlanStartDelegateKey != "" && (conf.PlanStartAssigned || eoWasAssigned(ctx, rec.ID, conf.PlanStartDelegateKey)) &&
 		!eoIsEmpty(eoFlattenStored(rec)[conf.PlanStartDelegateKey]) {
 		return "the work was delegated", nil
 	}
@@ -977,7 +978,7 @@ func eoPlanStarted(ctx context.Context, read EOCapabilityReader, conf eoStatusRo
 			if !direct && conf.PlanStartTaskPlanKey != "" && eoIDString(values[conf.PlanStartTaskPlanKey]) != plan.ID.String() {
 				continue
 			}
-			if eoWasAssigned(ctx, tasks[i].ID, conf.PlanStartOwnerKey) && !eoIsEmpty(values[conf.PlanStartOwnerKey]) {
+			if (conf.PlanStartAssigned || eoWasAssigned(ctx, tasks[i].ID, conf.PlanStartOwnerKey)) && !eoIsEmpty(values[conf.PlanStartOwnerKey]) {
 				return "a task of the plan was assigned", nil
 			}
 			if len(conf.PlanStartTaskStates) == 0 {

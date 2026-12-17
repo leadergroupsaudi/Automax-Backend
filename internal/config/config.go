@@ -232,6 +232,7 @@ type EOPlatformConfig struct {
 }
 
 type DocumentaConfig struct {
+	ReaderEmail   string
 	BaseURL       string
 	ClientID      string
 	ClientSecret  string
@@ -571,6 +572,7 @@ func Load() *Config {
 			ClientID:      getEnv("EO_DOCUMENTA_CLIENT_ID", ""),
 			ClientSecret:  getEnv("EO_DOCUMENTA_CLIENT_SECRET", ""),
 			WorkspaceName: getEnv("EO_DOCUMENTA_WORKSPACE_NAME", ""),
+			ReaderEmail:   getEnv("EO_DOCUMENTA_READER_EMAIL", ""),
 			Enabled:       EODocumentaEnabled(),
 		},
 		ReadyToClose: ReadyToCloseConfig{

@@ -516,7 +516,8 @@ func main() {
 
 	eoFileHandler := handlers.NewEOFileHandler(eoRecordRepo, eoDocumentaClient).
 		WithFileRegister(eoTypeRepo, repository.NewEORecordFileRepository(db)).
-		WithFolderEnsurer(services.EOFolderEnsurerOf(eoRecordService))
+		WithFolderEnsurer(services.EOFolderEnsurerOf(eoRecordService)).
+		WithFallbackReaders(cfg.EODocumenta.ReaderEmail, userRepo)
 	eoRecordTypeHandler := handlers.NewEORecordTypeHandler(eoTypeRepo, eoRecordRepo)
 
 	// The timer worker's handler is the ROUTER, not the escalation handler.
@@ -827,6 +828,7 @@ func main() {
 
 	eoRecords := v1.Group("/eo-records", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)))
 	eoTypePermission := middleware.NewEOTypePermission(eoRecordRepo, eoTypeRepo)
+	eoRecords.Use(handlers.EOChangeBroadcast(wsHub))
 	eoRecordHandler.RegisterRoutes(eoRecords, authMiddleware.RequirePermission, eoTypePermission.RequireEOTypePermission)
 
 	eoFileHandler.RegisterRoutes(eoRecords, authMiddleware.RequirePermission, eoTypePermission.RequireEOTypePermission)

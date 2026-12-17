@@ -60,14 +60,15 @@ func eoParseCompletion(cfg datatypes.JSON) (eoCompletionConfig, error) {
 }
 
 type eoPrimaryAssignmentConfig struct {
-	AssignmentTypeKey string   `json:"assignment_type_key"`
-	LinkTypeKey       string   `json:"link_type_key"`
-	BodyKey           string   `json:"body_key"`
-	AssignedBodyKey   string   `json:"assigned_body_key"`
-	RoleKey           string   `json:"role_key"`
-	PrimaryValue      string   `json:"primary_value"`
-	StartKey          string   `json:"start_key"`
-	RequiredFor       []string `json:"required_for"`
+	AssignmentTypeKey string            `json:"assignment_type_key"`
+	LinkTypeKey       string            `json:"link_type_key"`
+	BodyKey           string            `json:"body_key"`
+	AssignedBodyKey   string            `json:"assigned_body_key"`
+	RoleKey           string            `json:"role_key"`
+	PrimaryValue      string            `json:"primary_value"`
+	StartKey          string            `json:"start_key"`
+	RequiredFor       []string          `json:"required_for"`
+	CarryKeys         map[string]string `json:"carry_keys"`
 }
 
 func eoParsePrimaryAssignment(cfg datatypes.JSON) (eoPrimaryAssignmentConfig, error) {
@@ -515,6 +516,12 @@ func (s *eoRecordService) createPrimaryAssignment(ctx context.Context, caps []EO
 	}
 	if conf.StartKey != "" {
 		values[conf.StartKey] = time.Now().In(eoDateRuleLocation).Format("2006-01-02")
+	}
+	stored := eoFlattenStored(rec)
+	for key, from := range conf.CarryKeys {
+		if user := eoIDString(stored[from]); user != "" {
+			values[key] = user
+		}
 	}
 	parentID := rec.ID
 	if _, err := s.create(ctx, &models.EORecordCreateRequest{

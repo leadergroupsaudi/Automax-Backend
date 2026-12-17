@@ -20,7 +20,9 @@ type eoOwnerOnlyConfig struct {
 	Transitions        []string `json:"transitions"`
 	PlanKey            string   `json:"plan_key"`
 	PlanPreparedStates []string `json:"plan_prepared_states"`
+	BodyKey            string   `json:"body_key"`
 	ParentBodyKey      string   `json:"parent_body_key"`
+	EditorRoles        []string `json:"editor_roles"`
 	UnownedRoles       []string `json:"unowned_roles"`
 }
 
@@ -40,8 +42,8 @@ func eoParseOwnerOnly(cfg datatypes.JSON) (eoOwnerOnlyConfig, error) {
 	if err := eoDecodeStrict(cfg, EOOwnerOnlyKey, &conf); err != nil {
 		return conf, err
 	}
-	if conf.OwnerKey == "" || conf.ParentBodyKey == "" {
-		return conf, fmt.Errorf("%s: config needs owner_key and parent_body_key", EOOwnerOnlyKey)
+	if conf.OwnerKey == "" || (conf.BodyKey == "") == (conf.ParentBodyKey == "") {
+		return conf, fmt.Errorf("%s: config needs owner_key and one of body_key or parent_body_key", EOOwnerOnlyKey)
 	}
 	if (conf.PlanKey == "") != (len(conf.PlanPreparedStates) == 0) {
 		return conf, fmt.Errorf("%s: plan_key and plan_prepared_states go together", EOOwnerOnlyKey)
@@ -87,17 +89,20 @@ func eoOwnerAllows(ctx context.Context, read EOCapabilityReader, conf eoOwnerOnl
 			return true, nil
 		}
 	}
-	if rec.ParentRecordID == nil {
-		return false, nil
+	body := eoMemberID(values[conf.BodyKey])
+	if conf.ParentBodyKey != "" {
+		if rec.ParentRecordID == nil {
+			return false, nil
+		}
+		parent, err := read.Record(ctx, *rec.ParentRecordID)
+		if err != nil {
+			return false, fmt.Errorf("%s: read parent: %w", EOOwnerOnlyKey, err)
+		}
+		if parent == nil {
+			return false, nil
+		}
+		body = eoMemberID(eoFlattenStored(parent)[conf.ParentBodyKey])
 	}
-	parent, err := read.Record(ctx, *rec.ParentRecordID)
-	if err != nil {
-		return false, fmt.Errorf("%s: read parent: %w", EOOwnerOnlyKey, err)
-	}
-	if parent == nil {
-		return false, nil
-	}
-	body := eoMemberID(eoFlattenStored(parent)[conf.ParentBodyKey])
 	if body == nil {
 		return false, nil
 	}
@@ -161,6 +166,11 @@ func eoCheckOwnerEdit(ctx context.Context, read EOCapabilityReader, caps []EOEna
 	conf, err := eoParseOwnerOnly(cfg)
 	if err != nil {
 		return err
+	}
+	for _, role := range actor.Roles {
+		if eoHas(conf.EditorRoles, role.Code) {
+			return nil
+		}
 	}
 	allowed, err := eoOwnerAllows(ctx, read, conf, rec, actor)
 	if err != nil {

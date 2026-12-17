@@ -108,7 +108,7 @@ func (h *EOFileHandler) List(c *fiber.Ctx) error {
 	}
 
 	if len(legacy) > 0 {
-		h.fillFromDocumenta(storage.ContextWithOnBehalf(ctx, user.Email), rec, entries, legacy)
+		h.fillFromDocumenta(ctx, user, rec, entries, legacy)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, "", entries)
 }
@@ -121,13 +121,15 @@ func (h *EOFileHandler) List(c *fiber.Ctx) error {
 // unavailable WITHOUT its metadata: the register can be made to hold a
 // foreign id, and its name must not be disclosed through this record (the
 // same placement rule the download route applies).
-func (h *EOFileHandler) fillFromDocumenta(ctx context.Context, rec *models.EORecord, entries []models.EORecordFileEntry, idx []int) {
+func (h *EOFileHandler) fillFromDocumenta(ctx context.Context, user *models.User, rec *models.EORecord, entries []models.EORecordFileEntry, idx []int) {
 	if h.documenta == nil {
 		for _, i := range idx {
 			entries[i].Unavailable = true
 		}
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, eoFileReadTimeout)
+	defer cancel()
 	folder := strings.TrimSpace(rec.DocumentaFolderID)
 	sem := make(chan struct{}, eoFileInfoConcurrency)
 	var wg sync.WaitGroup
@@ -143,7 +145,12 @@ func (h *EOFileHandler) fillFromDocumenta(ctx context.Context, rec *models.EORec
 					e.Unavailable = true
 				}
 			}()
-			info, err := h.documenta.GetFileInfo(ctx, e.ID)
+			var info *storage.DmsFile
+			err := h.readFromDocumenta(ctx, rec, e.ID, user, func(ctx context.Context) error {
+				var infoErr error
+				info, infoErr = h.documenta.GetFileInfo(ctx, e.ID)
+				return infoErr
+			})
 			if err != nil || info == nil {
 				if err != nil {
 					log.Printf("[EO] record %s: GetFileInfo for file %s failed: %v", rec.Reference, e.ID, err)

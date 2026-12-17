@@ -1179,21 +1179,6 @@ func TestEOFileReadWhenDocumentaDisabled(t *testing.T) {
 	}
 }
 
-// TestEOFileDownloadWhenDocumentaHasLostTheFile drives the states the REAL
-// client produces for a record whose file is gone — which are not the same
-// state for a foldered and a folderless record, and the difference is a known
-// defect rather than a design.
-//
-// MyDocs answers /files/info/<id> with a 404 and parseResponse
-// (documenta_http.go:253-258) flattens every non-2xx into a generic error, so
-// GetFileInfo cannot say "not found". A foldered record therefore fails the
-// placement check and reports 500 for a document that is merely deleted. The
-// 404 mapping that the download arm applies is reached only when the
-// placement check did not run.
-//
-// Both are pinned, so the defect is visible in the suite instead of being
-// described in a comment nobody re-reads, and so the fix (teaching
-// GetFileInfo to wrap ErrFileNotFound) lands on a test that changes colour.
 func TestEOFileDownloadWhenDocumentaHasLostTheFile(t *testing.T) {
 	fileID := uuid.New().String()
 
@@ -1226,12 +1211,10 @@ func TestEOFileDownloadWhenDocumentaHasLostTheFile(t *testing.T) {
 		}
 	})
 
-	t.Run("a foldered record gets 500 today, which is the known defect", func(t *testing.T) {
-		// EXACTLY what the real client returns for a deleted file: a generic
-		// error carrying the upstream 404, with no ErrFileNotFound to match.
+	t.Run("a foldered record gets 404", func(t *testing.T) {
 		rec := eoRecordHolding(t, map[string]any{"attachments": []any{fileID}})
 		doc := eoReadFake(rec, "", nil)
-		doc.infoErr = errors.New("documenta: request failed (404): {\"error\":\"node not found\"}")
+		doc.infoErr = &storage.DocumentaStatusError{Op: "request", Status: 404, Body: "{\"error\":\"node not found\"}"}
 		repo := &eoFakeRecordRepo{byID: map[uuid.UUID]*models.EORecord{rec.ID: rec}}
 
 		app := eoUploadApp(NewEOFileHandler(repo, doc), eoTestUser())
@@ -1239,12 +1222,9 @@ func TestEOFileDownloadWhenDocumentaHasLostTheFile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
 		}
-		// Asserted as it IS, with the reason recorded: refusing is right,
-		// the status is not. When GetFileInfo learns to wrap
-		// ErrFileNotFound this assertion is what must change to 404.
-		if resp.StatusCode < 500 {
+		if resp.StatusCode != fiber.StatusNotFound {
 			raw, _ := io.ReadAll(resp.Body)
-			t.Fatalf("status = %d, want a 5xx: an unconfirmed placement must never serve the bytes: %s", resp.StatusCode, string(raw))
+			t.Fatalf("status = %d, want 404: %s", resp.StatusCode, string(raw))
 		}
 		eoRefusalEnvelope(t, resp)
 		if doc.downloadCalls != 0 {
@@ -1466,11 +1446,6 @@ func TestEOFileDownloadRefusesAFileFiledOutsideTheRecordsFolder(t *testing.T) {
 			// An outage is not a pass EITHER, and it is not a 404: a check
 			// that could not run has made no decision, and reporting it as
 			// "no such file" would tell an operator the document is gone.
-			//
-			// It is a 5xx and NOT a 404-by-ErrFileNotFound, deliberately:
-			// GetFileInfo never returns storage.ErrFileNotFound (parseResponse
-			// flattens every non-2xx into a generic error), so an errors.Is
-			// arm on this call would be code that can never run.
 			rec := eoRecordHolding(t, map[string]any{"attachments": []any{fileID}})
 			doc := eoReadFake(rec, "SECRET-BYTES", &storage.DmsFile{UUID: fileID, Name: "secret.pdf"})
 			doc.infoErr = errors.New("documenta: request failed (503)")

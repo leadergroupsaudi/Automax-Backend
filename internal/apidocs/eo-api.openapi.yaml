@@ -47,6 +47,7 @@ info:
     it) does. It is not listed for, and is refused (`403`) to, everyone else, the Executive Office included. It comes before the plan, with `assignment_owner` (Point of Contact, required) and optional `receipt_notes`.
     `receipt_date` is set to today by the step and cannot be sent or edited afterwards ("… is filled in
     automatically"). Receipt is per assignment: confirming one leaves the others `assigned`.
+    `activate` and `complete` follow the same owner rule as `confirm_receipt`.
     `activate` ("Start work", received → active) is refused until the active plan is approved when the
     decision needs one.
     An assignment's `supporting_user` (labelled "Owner", SRS v0.4 5.2) defaults to the head of
@@ -57,7 +58,7 @@ info:
     when they change.
     Task statuses: `open`, `in_progress`, `closed`. Tasks carry planned and actual progress only. The
     department closes its own assignment with `complete`; the Executive Office does not verify assignments. The decision's `assigned_user_id`
-    ("Delegated To") is optional when registering and is set at execution.
+    ("Delegated To") is optional when registering and can be set later.
     The decision's closing step `close` is named "Approve Closure".
 
     **Engine-filled and checked values.**
@@ -136,12 +137,11 @@ info:
       field, old and new value, actor and time.
     - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
       an optional `approving_body` (org unit) for an approving entity. Approving the active plan moves the
-      decision `send_to_approve_plan` → `plan_approved` (`approve_plan`), and it stays there. It moves
-      `plan_approved` → `active` (`start_execution`, a separate history row) only on a later action: a
-      save or step that sets a new `owner` (Assigned To) on a task of that plan, or a new
-      `assigned_user_id` (Delegated To) on the decision, or an assignment becoming `active`, or a
-      task of that plan being `in_progress` (`start`), including a task whose `owner` was set before
-      approval. An `owner` or `assigned_user_id` filled in before approval does not move it by itself. An assignment's `activate` is refused until the decision's plan is approved.
+      decision `send_to_approve_plan` → `plan_approved` (`approve_plan`). It then moves
+      `plan_approved` → `active` (`start_execution`, a separate history row) as soon as a task of that plan
+      has an `owner` (Assigned To), the decision has an `assigned_user_id` (Delegated To), an assignment is
+      `active`, or a task of that plan is `in_progress`. When the `owner` or `assigned_user_id` was already
+      filled in before approval, it moves straight to `active` on approval. An assignment's `activate` is refused until the decision's plan is approved.
     - The plan's `reject` needs a `comment` of at least 20 characters (`400`, `comment` error); the
       comment is saved on the plan as `rejection_reason`. The decision then moves `send_to_approve_plan`
       → `plan_rejected` (`reject_plan`) and stays there. The same plan is then revised:
@@ -162,7 +162,17 @@ info:
     - `org_unit_manager` defaults to the head (manager) of `owning_body_id` and may be changed to another
       user of that unit or one of its sub-units (`400`, `org_unit_manager` error otherwise). Changing
       `owning_body_id` without sending a new `org_unit_manager` resets it to the new unit's head.
-      `origin_date` is labelled "Decision/Directive Date".
+      It is labelled "Decision/Directive Owner". `origin_date` is labelled "Decision/Directive Date".
+    - `point_of_contact` on the decision is an optional user of `owning_body_id` (`400`, `point_of_contact`
+      error otherwise). When the record is created, its Primary assignment takes `supporting_user` from
+      `org_unit_manager` and `assignment_owner` from `point_of_contact`. Later edits on the decision are not copied.
+    - Due dates: `due_date` of a task or an obstacle, and `due_date` and `needed_by` of a support request, cannot be later than the
+      earliest due date among the task, assignment and decision above them (`400` on that field); it is checked
+      when the date is set or changed. A plan's stage target dates cannot be later than the decision's due date
+      (`400`, `milestones` error). When the due date of a decision or an assignment is brought forward, later
+      due dates of its assignments and open tasks are moved to it.
+    - Live updates: after every successful write under `/eo-records`, clients connected to
+      `/ws/broadcast` receive `{"type":"eo_changed"}`. It carries no record data; clients reload what they show.
     - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
       (`start_date` = today). `activate` and `send_for_plan` (leaving Draft) are refused (`400`, `status`
       error) while the decision has no Primary assignment for its owning body.
@@ -430,6 +440,9 @@ paths:
         Moving a
         tracked date or changing an owner or the scope needs a new `change_reason` in the same request
         (`400`, `change_reason` error); see "Reasoned changes" above.
+        An `eo_task` with an owner is changed only by that owner once its plan is approved. An `eo_assignment` is changed
+        only by its owner (`supporting_user`), the Executive Office or an administrator; one without an owner also by
+        its creator and the `assigned_body`. Anyone else gets `403`, and the record is returned to them with `edit_blocked: true`.
       x-permissions: ["eo:update", "eo:<type_key>:update"]
       requestBody:
         required: true
@@ -753,10 +766,18 @@ paths:
     get:
       tags: [Files]
       summary: Download a file
+      description: >-
+        AutoMax checks the caller's permission, the record's visibility and that the file is filed on the record.
+        The file is then read from Documenta as the caller. If Documenta refuses the caller, it is read as
+        EO_DOCUMENTA_READER_EMAIL (when set), the uploader, then the record's creator. Short Documenta failures are retried.
+        404: the file is not on this record, was removed from Documenta, or no reader has access to it.
+        500: Documenta failed. 503: Documenta is not configured.
       x-permissions: ["eo:view", "eo:<type_key>:view"]
       responses:
         "200": { description: The file (attachment), content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   /eo-records/{id}/files/{file_id}/preview:
     parameters:
@@ -765,10 +786,18 @@ paths:
     get:
       tags: [Files]
       summary: Preview a file inline
+      description: >-
+        AutoMax checks the caller's permission, the record's visibility and that the file is filed on the record.
+        The file is then read from Documenta as the caller. If Documenta refuses the caller, it is read as
+        EO_DOCUMENTA_READER_EMAIL (when set), the uploader, then the record's creator. Short Documenta failures are retried.
+        404: the file is not on this record, was removed from Documenta, or no reader has access to it.
+        500: Documenta failed. 503: Documenta is not configured.
       x-permissions: ["eo:view", "eo:<type_key>:view"]
       responses:
         "200": { description: The file (inline), content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   /eo-records/names:
     post:

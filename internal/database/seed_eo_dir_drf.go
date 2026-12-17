@@ -66,6 +66,9 @@ const (
 	eoDirDrfTaskStartFirstStep    = "dir_drf_task_start_first"
 	eoDirDrfTaskStartsWorkStep    = "dir_drf_task_starts_work"
 	eoDirDrfTaskOwnerOnlyStep     = "dir_drf_task_owner_only"
+	eoDirDrfAssignmentOwnerOnly   = "dir_drf_assignment_owner_only"
+	eoDirDrfPlanAssignedStep      = "dir_drf_plan_already_assigned"
+	eoDirDrfPeopleOnCreateStep    = "dir_drf_people_on_create"
 	eoDirDrfClosureReviewStep     = "dir_drf_closure_review"
 	eoDirDrfReceiptOwnerStep      = "dir_drf_receipt_owner"
 	eoDirDrfAssignmentDoneStep    = "dir_drf_assignment_done_by_department"
@@ -145,6 +148,9 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfClosureRejectKeepStep, eoDDClosureRejectKeeps, "rejecting the closure of a decision returns it to Active and leaves its completed assignments Completed"},
 	{eoDirDrfAssignmentNoReopen, eoDDAssignmentReopenRetired, "the Executive Office has no Reopen step on a completed assignment; it is not part of MVP1"},
 	{eoDirDrfTaskClosesAtFullStep, eoDDTaskClosesAtFull, "saving a task at 100% closes it; an assignment can be marked completed only when every task of it is at 100% and Closed"},
+	{eoDirDrfAssignmentOwnerOnly, eoDDAssignmentOwnerOnly, "only the owner of an assignment starts and completes it; only the owner and the Executive Office edit it; an assignment without an owner belongs to its department"},
+	{eoDirDrfPlanAssignedStep, eoDDPlanAlreadyAssigned, "a decision whose plan is approved moves to Active at once when a task of the plan is already assigned or the work is already delegated"},
+	{eoDirDrfPeopleOnCreateStep, eoDDPeopleOnCreate, "the owner, Delegated To and the point of contact are chosen when a decision or directive is created, and its primary assignment takes the owner and the point of contact"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3798,4 +3804,146 @@ func eoDDTaskClosesAtFull(tx *gorm.DB) error {
 		return fmt.Errorf("close the tasks at 100%%: %w", err)
 	}
 	return nil
+}
+
+const (
+	eoDDAssignmentOwnerStepActors = `{"steps":[{"transition":"confirm_receipt","owner_key":"supporting_user","body_keys":["assigned_body"]},` +
+		`{"transition":"activate","owner_key":"supporting_user","body_keys":["assigned_body"]},` +
+		`{"transition":"complete","owner_key":"supporting_user","body_keys":["assigned_body"]}],"denied_roles":["executive_office"]}`
+	eoDDAssignmentOwnerOnlyConfig = `{"owner_key":"supporting_user","body_key":"assigned_body","editor_roles":["executive_office","admin"]}`
+)
+
+func eoDDAssignmentOwnerOnly(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "step_actors", eoDDAssignmentOwnerStepActors); err != nil {
+		return err
+	}
+	_, _, err := eoAddCapability(tx, eoAssignmentTypeKey, "owner_only", eoDDAssignmentOwnerOnlyConfig)
+	return err
+}
+
+func eoDDExtendCapabilityConfig(tx *gorm.DB, typeKey, capKey string, change func(map[string]any) error) error {
+	ty, err := eoDDTypeByKey(tx, typeKey)
+	if err != nil {
+		return err
+	}
+	var caps []struct {
+		Key    string         `json:"key"`
+		Config map[string]any `json:"config"`
+	}
+	if err := json.Unmarshal(ty.Capabilities, &caps); err != nil {
+		return fmt.Errorf("%s capabilities do not decode: %w", typeKey, err)
+	}
+	for _, c := range caps {
+		if c.Key != capKey {
+			continue
+		}
+		if c.Config == nil {
+			c.Config = map[string]any{}
+		}
+		if err := change(c.Config); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(c.Config)
+		if err != nil {
+			return fmt.Errorf("encode %s config of %s: %w", capKey, typeKey, err)
+		}
+		return eoDDReplaceCapabilityConfig(tx, typeKey, capKey, string(raw))
+	}
+	return fmt.Errorf("%s has no %s capability to update", typeKey, capKey)
+}
+
+func eoDDPlanAlreadyAssigned(tx *gorm.DB) error {
+	if err := eoDDExtendCapabilityConfig(tx, eoDirectiveTypeKey, "status_rollup", func(conf map[string]any) error {
+		conf["plan_start_already_assigned"] = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	wfID, err := eoDDWorkflowID(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	planWfID, err := eoDDWorkflowID(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	approved, err := eoDDWorkflowStateID(tx, planWfID, "approved")
+	if err != nil {
+		return err
+	}
+	var step models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ? AND is_active = ?", wfID, "start_execution", true).Limit(1).Find(&step).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "start_execution", err)
+	}
+	if step.ID == uuid.Nil {
+		return fmt.Errorf("workflow of %q has no transition %q", eoDirectiveTypeKey, "start_execution")
+	}
+	var ids []uuid.UUID
+	if err := tx.Raw(`SELECT d.id FROM eo_records d
+		WHERE d.record_type_id = ? AND d.state_id = ? AND d.deleted_at IS NULL AND EXISTS (
+			SELECT 1 FROM eo_records p WHERE p.record_type_id = ? AND p.parent_record_id = d.id AND p.state_id = ?
+			AND p.deleted_at IS NULL AND COALESCE(p.values->>'is_active', 'true') <> 'false'
+			AND (d.assigned_user_id IS NOT NULL OR EXISTS (
+				SELECT 1 FROM eo_records t WHERE t.record_type_id = ? AND t.deleted_at IS NULL
+				AND (t.values->>'parent_plan' = p.id::text OR t.parent_record_id = p.id)
+				AND COALESCE(t.values->>'owner', '') <> '')))`,
+		dir.ID, step.FromStateID, plan.ID, approved, task.ID).Scan(&ids).Error; err != nil {
+		return fmt.Errorf("find the decisions whose plan is already assigned: %w", err)
+	}
+	for _, id := range ids {
+		if err := tx.Model(&models.EORecord{}).Where("id = ? AND record_type_id = ?", id, dir.ID).
+			Update("state_id", step.ToStateID).Error; err != nil {
+			return fmt.Errorf("move decision %s to Active: %w", id, err)
+		}
+		if err := tx.Create(&models.EORecordHistory{RecordID: id, RecordTypeID: dir.ID, TransitionID: &step.ID,
+			FromStateID: &step.FromStateID, ToStateID: &step.ToStateID, IsSystemAction: true,
+			Comment: "Set automatically: the approved plan was already assigned."}).Error; err != nil {
+			return fmt.Errorf("record the move of decision %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func eoDDPeopleOnCreate(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, dir.ID, []eoDDField{{key: "point_of_contact", label: "Point of Contact", labelAr: "منسق الجهة",
+		kind: models.EOKindUser, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help:   "The unit's contact person. Copied to the primary assignment and can be changed when receipt is confirmed.",
+		helpAr: "منسق الوحدة. ينسخ إلى التكليف الرئيسي ويمكن تغييره عند تأكيد الاستلام."}}, nil, nil); err != nil {
+		return err
+	}
+	for key, updates := range map[string]map[string]any{
+		"point_of_contact": {"sort_order": 111},
+		"org_unit_manager": {"label": "Decision/Directive Owner", "label_ar": "مالك القرار/التوجيه"},
+		"assigned_user_id": {
+			"help_text":    "The person the work is delegated to. Optional; it can also be set later.",
+			"help_text_ar": "الشخص المفوض بالعمل. اختياري ويمكن تحديده لاحقاً."},
+	} {
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", dir.ID, key).Updates(updates).Error; err != nil {
+			return fmt.Errorf("update %s.%s: %w", eoDirectiveTypeKey, key, err)
+		}
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "body_members",
+		`{"pairs":[{"body_key":"owning_body_id","user_keys":["org_unit_manager","point_of_contact"]}]}`); err != nil {
+		return err
+	}
+	return eoDDExtendCapabilityConfig(tx, eoDirectiveTypeKey, "primary_assignment", func(conf map[string]any) error {
+		conf["carry_keys"] = map[string]string{"supporting_user": "org_unit_manager", "assignment_owner": "point_of_contact"}
+		return nil
+	})
 }

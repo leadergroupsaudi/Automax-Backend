@@ -940,7 +940,7 @@ func (s *eoRecordService) create(ctx context.Context, req *models.EORecordCreate
 	}
 	eoSyncAssignee(t.Key, nil, rec)
 	eoSchedulePlanDue(t.Key, rec)
-	planErrs, err := eoScheduleCheck(ctx, s.deps, t.Key, rec)
+	planErrs, err := eoScheduleCheck(ctx, s.deps, t.Key, rec, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create eo record: %w", err)
 	}
@@ -1302,7 +1302,7 @@ func (s *eoRecordService) update(ctx context.Context, id uuid.UUID, req *models.
 		}
 		eoSyncAssignee(t.Key, before, fresh)
 		eoSchedulePlanDue(t.Key, fresh)
-		planErrs, err := eoScheduleCheck(ctx, &eoRecordDeps{records: r, types: rt}, t.Key, fresh)
+		planErrs, err := eoScheduleCheck(ctx, &eoRecordDeps{records: r, types: rt}, t.Key, fresh, before)
 		if err != nil {
 			return err
 		}
