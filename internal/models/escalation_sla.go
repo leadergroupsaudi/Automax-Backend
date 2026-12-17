@@ -27,9 +27,9 @@ type EscalationSLA struct {
 	NotifiedUser   *User      `gorm:"foreignKey:NotifiedUserID" json:"notified_user,omitempty"`
 
 	// Policy step that triggered this notification (nil = legacy hardcoded logic)
-	EscalationPolicyID     *uuid.UUID             `gorm:"type:uuid;index" json:"escalation_policy_id,omitempty"`
-	EscalationPolicyStepID *uuid.UUID             `gorm:"type:uuid;index" json:"escalation_policy_step_id,omitempty"`
-	EscalationPolicyStep   *EscalationPolicyStep  `gorm:"foreignKey:EscalationPolicyStepID" json:"escalation_policy_step,omitempty"`
+	EscalationPolicyID     *uuid.UUID            `gorm:"type:uuid;index" json:"escalation_policy_id,omitempty"`
+	EscalationPolicyStepID *uuid.UUID            `gorm:"type:uuid;index" json:"escalation_policy_step_id,omitempty"`
+	EscalationPolicyStep   *EscalationPolicyStep `gorm:"foreignKey:EscalationPolicyStepID" json:"escalation_policy_step,omitempty"`
 
 	// EscalationType classifies the trigger: "state_sla" | "global_sla"
 	EscalationType string `gorm:"size:20;default:'state_sla'" json:"escalation_type"`
@@ -44,6 +44,8 @@ type EscalationSLA struct {
 	// SLA context
 	SLAHoursAllowed int     `gorm:"default:0" json:"sla_hours_allowed"` // configured SLA hours for the state
 	HoursInState    float64 `gorm:"default:0" json:"hours_in_state"`    // actual hours incident spent in the state
+	// SLAMinutesAllowed is the exact SLA at escalation time; nil on rows created before it existed.
+	SLAMinutesAllowed *int `json:"sla_minutes_allowed,omitempty"`
 
 	NotifiedAt *time.Time `gorm:"index" json:"notified_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -58,24 +60,24 @@ func (e *EscalationSLA) BeforeCreate(_ *gorm.DB) error {
 
 // EscalationSLAResponse is the API response for a breach notification record.
 type EscalationSLAResponse struct {
-	ID                     uuid.UUID                      `json:"id"`
-	IncidentID             *uuid.UUID                     `json:"incident_id,omitempty"`
-	Incident               *IncidentResponse              `json:"incident,omitempty"`
-	StateID                *uuid.UUID                     `json:"state_id,omitempty"`
-	State                  *WorkflowStateResponse         `json:"state,omitempty"`
-	TransitionID           *uuid.UUID                     `json:"transition_id,omitempty"`
-	NotifiedUserID         *uuid.UUID                     `json:"notified_user_id,omitempty"`
-	NotifiedUser           *UserResponse                  `json:"notified_user,omitempty"`
-	Email                  string                         `json:"email"`
-	Phone                  string                         `json:"phone"`
-	Actions                []string                       `json:"actions"`
-	SLAHoursAllowed        int                            `json:"sla_hours_allowed"`
-	HoursInState           float64                        `json:"hours_in_state"`
-	EscalationPolicyID     *uuid.UUID                     `json:"escalation_policy_id,omitempty"`
-	EscalationPolicyStepID *uuid.UUID                     `json:"escalation_policy_step_id,omitempty"`
-	EscalationType         string                         `json:"escalation_type"`
-	NotifiedAt             *time.Time                     `json:"notified_at,omitempty"`
-	CreatedAt              time.Time                      `json:"created_at"`
+	ID                     uuid.UUID              `json:"id"`
+	IncidentID             *uuid.UUID             `json:"incident_id,omitempty"`
+	Incident               *IncidentResponse      `json:"incident,omitempty"`
+	StateID                *uuid.UUID             `json:"state_id,omitempty"`
+	State                  *WorkflowStateResponse `json:"state,omitempty"`
+	TransitionID           *uuid.UUID             `json:"transition_id,omitempty"`
+	NotifiedUserID         *uuid.UUID             `json:"notified_user_id,omitempty"`
+	NotifiedUser           *UserResponse          `json:"notified_user,omitempty"`
+	Email                  string                 `json:"email"`
+	Phone                  string                 `json:"phone"`
+	Actions                []string               `json:"actions"`
+	SLAHoursAllowed        int                    `json:"sla_hours_allowed"`
+	HoursInState           float64                `json:"hours_in_state"`
+	EscalationPolicyID     *uuid.UUID             `json:"escalation_policy_id,omitempty"`
+	EscalationPolicyStepID *uuid.UUID             `json:"escalation_policy_step_id,omitempty"`
+	EscalationType         string                 `json:"escalation_type"`
+	NotifiedAt             *time.Time             `json:"notified_at,omitempty"`
+	CreatedAt              time.Time              `json:"created_at"`
 }
 
 func ToEscalationSLAResponse(e *EscalationSLA) EscalationSLAResponse {
@@ -168,6 +170,7 @@ type EscalationLogEntryResponse struct {
 	Recipient              EscalationRecipientResponse `json:"recipient"`
 	Actions                []string                    `json:"actions,omitempty"`
 	SLAHoursAllowed        int                         `json:"sla_hours_allowed"`
+	SLAMinutesAllowed      *int                        `json:"sla_minutes_allowed,omitempty"`
 	HoursInState           float64                     `json:"hours_in_state"`
 	CreatedAt              time.Time                   `json:"created_at"`
 }

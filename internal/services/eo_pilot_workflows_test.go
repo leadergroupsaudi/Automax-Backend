@@ -99,7 +99,7 @@ func eoWfNewFixture(t *testing.T) *eoWfFixture {
 		typeIDs: map[string]uuid.UUID{},
 	}
 	f.records = NewEORecordServiceWithSLA(f.repo, f.types, repository.NewEOSequenceRepository(db), f.wfRepo, repository.NewEscalationPolicyRepository(db))
-	exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(db), repository.NewDepartmentRepository(db), nil)
+	exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(db, nil), repository.NewDepartmentRepository(db), nil)
 	f.transits = NewEOTransitionServiceWithSLA(f.repo, f.types, f.wfRepo, exec, repository.NewEscalationPolicyRepository(db))
 	// THE LINE main.go CARRIES. Without it the close_parent action has no
 	// transition service and fails on every record, loudly.
@@ -536,7 +536,7 @@ func TestEoPilotChildrenThatCloseTheirParent(t *testing.T) {
 		}
 		// Re-dispatch the same action by hand: the reply is already in its
 		// terminal state, so the transition cannot be run a second time.
-		exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(f.db), repository.NewDepartmentRepository(f.db), nil)
+		exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(f.db, nil), repository.NewDepartmentRepository(f.db), nil)
 		exec.SetTransitions(f.transits)
 		var tr models.WorkflowTransition
 		if err := f.db.Preload("Actions").Where("id = ?", actions[0].TransitionID).Limit(1).Find(&tr).Error; err != nil {
@@ -775,7 +775,7 @@ func TestEoPilotCloseParentOnAnAlreadyClosedParentIsANoOp(t *testing.T) {
 	closedAt := *closed.ClosedAt
 
 	// Dispatch the same action a second time by hand, as a redelivery would.
-	exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(f.db), repository.NewDepartmentRepository(f.db), nil)
+	exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(f.db, nil), repository.NewDepartmentRepository(f.db), nil)
 	exec.SetTransitions(f.transits)
 	var action models.TransitionAction
 	if err := f.db.Where("action_type = ?", "close_parent").
@@ -966,7 +966,7 @@ func TestEoDirectiveSpawnsATaskOnItsTransition(t *testing.T) {
 		if err := f.db.Preload("Actions").Where("id = ?", action.TransitionID).Limit(1).Find(&tr).Error; err != nil {
 			t.Fatalf("read the transition: %v", err)
 		}
-		exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(f.db), repository.NewDepartmentRepository(f.db), nil)
+		exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(f.db, nil), repository.NewDepartmentRepository(f.db), nil)
 		exec.SetTransitions(f.transits)
 		if err := exec.ExecuteActions(context.Background(), f.reread(t, directive), &tr, f.actor); err != nil {
 			t.Fatalf("re-dispatch: %v", err)

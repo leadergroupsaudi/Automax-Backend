@@ -26,6 +26,14 @@ type IncidentRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*models.Incident, error)
 	FindByIDWithRelations(ctx context.Context, id uuid.UUID) (*models.Incident, error)
 	FindByIncidentNumber(ctx context.Context, number string) (*models.Incident, error)
+
+	// Nazaha (see incident_nazaha_repository.go)
+	ListByCallerNumber(ctx context.Context, callerNumber string) ([]models.CallerPreviousReport, error)
+	CreatePreviousReportLinks(ctx context.Context, incidentID uuid.UUID, previousIDs []uuid.UUID) error
+	LoadNazahaRelations(ctx context.Context, incident *models.Incident) error
+	ListPreviousReports(ctx context.Context, incidentID uuid.UUID) ([]models.IncidentRef, error)
+	ReplacePreviousReportLinks(ctx context.Context, incidentID uuid.UUID, previousIDs []uuid.UUID) error
+	MatchReporterName(ctx context.Context, ids []uuid.UUID, search string) (map[uuid.UUID]bool, error)
 	FindByIDs(ctx context.Context, ids []uuid.UUID) ([]models.Incident, error)
 	// FindRecurrences returns, per incident ID, the latest earlier incident with the same
 	// classification and record type within radiusMeters; Count is the total number of such earlier incidents.
@@ -311,6 +319,9 @@ const stateCodeSubquery = `current_state_id IN (
 // added to one automatically applies to the other.
 func (r *incidentRepository) applyIncidentFilters(ctx context.Context, query *gorm.DB, filter *models.IncidentFilter) *gorm.DB {
 	// Apply filters
+	if len(filter.IncidentIDs) != 0 {
+		query = query.Where("incidents.id IN ?", filter.IncidentIDs)
+	}
 	if len(filter.WorkflowID) != 0 {
 		query = query.Where("incidents.workflow_id IN ?", filter.WorkflowID)
 	}
@@ -401,6 +412,10 @@ func (r *incidentRepository) applyIncidentFilters(ctx context.Context, query *go
 		}
 	}
 
+	if pattern := callerNumberPattern(filter.CallerNumberSearch); pattern != "" {
+		query = query.Where("incidents.caller_number ILIKE ?", pattern)
+	}
+
 	if filter.CallerIdentity != "" {
 		query = query.Where("caller_identity = ?", filter.CallerIdentity)
 	}
@@ -446,7 +461,14 @@ func (r *incidentRepository) applyIncidentFilters(ctx context.Context, query *go
 	}
 	if filter.Search != "" {
 		searchPattern := "%" + filter.Search + "%"
-		query = query.Where("incidents.incident_number ILIKE ? OR incidents.title ILIKE ? OR incidents.description ILIKE ?", searchPattern, searchPattern, searchPattern)
+		if r.cfg != nil && r.cfg.IsNazaha() {
+			// Nazaha: also find incidents by the reporter's name.
+			query = query.Where(r.db.
+				Where("incidents.incident_number ILIKE ? OR incidents.title ILIKE ? OR incidents.description ILIKE ?", searchPattern, searchPattern, searchPattern).
+				Or(reporterNameCondition(filter.Search)))
+		} else {
+			query = query.Where("incidents.incident_number ILIKE ? OR incidents.title ILIKE ? OR incidents.description ILIKE ?", searchPattern, searchPattern, searchPattern)
+		}
 	}
 	if filter.TaskID != "" {
 		query = query.Where("NULLIF(custom_fields, '')::jsonb -> 'lookup:TASK ID' ->> 'value' ILIKE ?", "%"+filter.TaskID+"%")
@@ -692,9 +714,11 @@ func (r *incidentRepository) GenerateIncidentNumber(ctx context.Context) (string
 	year := time.Now().Year()
 	prefix := fmt.Sprintf("INC-%d-", year)
 	var maxNumber *string
+	// Unscoped() to include soft-deleted rows in the MAX calculation
+	// Order by length first so legacy short numbers don't outrank wider ones in a plain text MAX.
 	err := r.db.WithContext(ctx).Unscoped().Model(&models.Incident{}).
-		Select("MAX(incident_number)").
-		Where("incident_number LIKE ? ", prefix+"%").
+		Select("incident_number").Where("incident_number LIKE ?", prefix+"%").
+		Order("length(incident_number) DESC, incident_number DESC").Limit(1).
 		Scan(&maxNumber).Error
 	if err != nil {
 		return "", err
@@ -714,8 +738,11 @@ func (r *incidentRepository) GenerateRequestNumber(ctx context.Context) (string,
 	prefix := fmt.Sprintf("REQ-%d-", year)
 	var maxNumber *string
 	// Unscoped() to include soft-deleted rows in the MAX calculation
+	// Order by length first so legacy short numbers (REQ-2026-0002) don't outrank wider ones
+	// (REQ-2026-000118) in a plain text MAX.
 	err := r.db.WithContext(ctx).Unscoped().Model(&models.Incident{}).
-		Select("MAX(incident_number)").Where("incident_number LIKE ?", prefix+"%").
+		Select("incident_number").Where("incident_number LIKE ?", prefix+"%").
+		Order("length(incident_number) DESC, incident_number DESC").Limit(1).
 		Scan(&maxNumber).Error
 	if err != nil {
 		return "", err
@@ -733,9 +760,11 @@ func (r *incidentRepository) GenerateComplaintNumber(ctx context.Context) (strin
 	year := time.Now().Year()
 	prefix := fmt.Sprintf("COMP-%d-", year)
 	var maxNumber *string
+	// Unscoped() to include soft-deleted rows in the MAX calculation
+	// Order by length first so legacy short numbers don't outrank wider ones in a plain text MAX.
 	err := r.db.WithContext(ctx).Unscoped().Model(&models.Incident{}).
-		Select("MAX(incident_number)").
-		Where("incident_number LIKE ?", prefix+"%").
+		Select("incident_number").Where("incident_number LIKE ?", prefix+"%").
+		Order("length(incident_number) DESC, incident_number DESC").Limit(1).
 		Scan(&maxNumber).Error
 	if err != nil {
 		return "", err
@@ -753,9 +782,11 @@ func (r *incidentRepository) GenerateQueryNumber(ctx context.Context) (string, e
 	year := time.Now().Year()
 	prefix := fmt.Sprintf("QRY-%d-", year)
 	var maxNumber *string
+	// Unscoped() to include soft-deleted rows in the MAX calculation
+	// Order by length first so legacy short numbers don't outrank wider ones in a plain text MAX.
 	err := r.db.WithContext(ctx).Unscoped().Model(&models.Incident{}).
-		Select("MAX(incident_number)").
-		Where("incident_number LIKE ?", prefix+"%").
+		Select("incident_number").Where("incident_number LIKE ?", prefix+"%").
+		Order("length(incident_number) DESC, incident_number DESC").Limit(1).
 		Scan(&maxNumber).Error
 	if err != nil {
 		return "", err
@@ -1360,6 +1391,9 @@ func (r *incidentRepository) GetStatsV2(ctx context.Context, filter *models.Inci
 					phonePattern, phonePattern, phonePattern)
 			}
 		}
+		if pattern := callerNumberPattern(filter.CallerNumberSearch); pattern != "" {
+			q = q.Where("incidents.caller_number ILIKE ?", pattern)
+		}
 		if filter.SLABreached != nil {
 			q = q.Where("incidents.sla_breached = ?", *filter.SLABreached)
 		}
@@ -1381,7 +1415,14 @@ func (r *incidentRepository) GetStatsV2(ctx context.Context, filter *models.Inci
 		}
 		if filter.Search != "" {
 			searchPattern := "%" + filter.Search + "%"
-			q = q.Where("incidents.incident_number ILIKE ? OR incidents.title ILIKE ? OR incidents.description ILIKE ?", searchPattern, searchPattern, searchPattern)
+			if r.cfg != nil && r.cfg.IsNazaha() {
+				// Nazaha: also find incidents by the reporter's name.
+				q = q.Where(r.db.
+					Where("incidents.incident_number ILIKE ? OR incidents.title ILIKE ? OR incidents.description ILIKE ?", searchPattern, searchPattern, searchPattern).
+					Or(reporterNameCondition(filter.Search)))
+			} else {
+				q = q.Where("incidents.incident_number ILIKE ? OR incidents.title ILIKE ? OR incidents.description ILIKE ?", searchPattern, searchPattern, searchPattern)
+			}
 		}
 		if filter.TransitionID != nil || filter.FromStateID != nil || filter.ToStateID != nil {
 			subQuery := r.db.WithContext(ctx).
@@ -2595,4 +2636,15 @@ func (r *incidentRepository) FindRecurrences(ctx context.Context, ids []uuid.UUI
 		result[id] = info
 	}
 	return result, nil
+}
+
+// callerNumberPattern builds the ILIKE pattern for the caller number filter,
+// matching the reporter phone filter's handling of "+" (decoded as a space in
+// query strings) and leading zeros. Returns "" when nothing is left to match.
+func callerNumberPattern(raw string) string {
+	phone := strings.TrimLeft(strings.TrimPrefix(strings.TrimSpace(raw), "+"), "0")
+	if phone == "" {
+		return ""
+	}
+	return "%" + phone + "%"
 }

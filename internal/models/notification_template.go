@@ -34,6 +34,7 @@ const (
 	TemplateActionMissingInfo      = "missing_info"
 	TemplateActionCustom           = "custom"
 	TemplateActionSmsFeedback      = "sms_feedback"
+	TemplateActionOTP              = "otp" // one-time passcode SMS; has its own small variable list
 )
 
 // AvailableVariablesByActionType documents which template variables are injected at send-time
@@ -236,6 +237,10 @@ var AvailableVariablesByActionType = map[string][]string{
 		"address", "city", "country",
 		"incident_url", "sla_page_url", "sla_page_link",
 	},
+	// ── One-time passcode (OTP) ──────────────────────────────────────────────
+	// validity_minutes is worked out by the backend from the real OTP expiry, so it is listed
+	// here only and not in the general list.
+	TemplateActionOTP: {"otp", "validity_minutes"},
 	// ── Custom / catch-all ───────────────────────────────────────────────────
 	TemplateActionCustom: {
 		// Core incident
@@ -263,6 +268,40 @@ var AvailableVariablesByActionType = map[string][]string{
 	},
 }
 
+// ClientTemplateVariables are the variables used by the client's 940 SMS templates (940sms.xlsx).
+// They are added to every action type's list so they always show in the template form.
+// Some are only filled by one flow (e.g. otp, request_number); where the sending code does not
+// supply a value, set a default value for it in the template form.
+var ClientTemplateVariables = []string{
+	// Incident / location (already filled by the incident flows)
+	"incident_number", "classification_name", "location_name",
+	// Links
+	"incident_url", "sms_link", "report_url", "report_link", "feedback_url", "feedback_link", "location_url",
+	// Request and merged-incident numbers
+	"request_number", "master_incident_number", "department_name", "comment",
+	// Deadline reminder and inquiry templates
+	"days_remaining", "inquiry_number", "closure_response",
+}
+
+// init adds ClientTemplateVariables to every action type's list (no duplicates).
+func init() {
+	for actionType, names := range AvailableVariablesByActionType {
+		if actionType == TemplateActionOTP {
+			continue // OTP templates keep their own short list
+		}
+		have := make(map[string]bool, len(names))
+		for _, n := range names {
+			have[n] = true
+		}
+		for _, n := range ClientTemplateVariables {
+			if !have[n] {
+				names = append(names, n)
+			}
+		}
+		AvailableVariablesByActionType[actionType] = names
+	}
+}
+
 // NotificationTemplate stores a bilingual template (EN + AR) in a single row.
 type NotificationTemplate struct {
 	ID         uuid.UUID `gorm:"type:uuid;primaryKey"                    json:"id"`
@@ -276,6 +315,9 @@ type NotificationTemplate struct {
 	SubjectAR  string    `gorm:"column:subject_ar;type:text"             json:"subject_ar,omitempty"`
 	BodyAR     string    `gorm:"column:body_ar;type:text"                json:"body_ar,omitempty"`
 	Variables  string    `gorm:"type:text"                               json:"variables,omitempty"`
+	// VariableDefaults is a JSON object of fixed values for variables, e.g. {"validity_minutes":"1"}.
+	// Used at send time only when the code does not supply that variable (or supplies it empty).
+	VariableDefaults string `gorm:"type:text"                               json:"variable_defaults,omitempty"`
 	// ProviderTemplateID is the template identifier in the external provider (e.g. Twilio Content SID).
 	ProviderTemplateID string              `gorm:"size:100"                                json:"provider_template_id"`
 	TransitionID       *uuid.UUID          `gorm:"type:uuid;index"                         json:"transition_id,omitempty"`
@@ -299,8 +341,9 @@ type NotificationTemplateCreateRequest struct {
 	Code               string     `json:"code"          validate:"required"`
 	Channel            string     `json:"channel"       validate:"required,oneof=email sms"`
 	ModuleType         string     `json:"module_type"   validate:"omitempty,oneof=incident complaint request query global"`
-	ActionType         string     `json:"action_type"   validate:"omitempty,oneof=escalation assignment closure status_change ready_to_close new_incident convert_to_request missing_info custom"`
+	ActionType         string     `json:"action_type"   validate:"omitempty,oneof=escalation assignment closure status_change ready_to_close new_incident convert_to_request missing_info custom otp"`
 	Variables          string     `json:"variables"`
+	VariableDefaults   string     `json:"variable_defaults"`
 	ProviderTemplateID string     `json:"provider_template_id" validate:"omitempty,max=100"`
 	TransitionID       *uuid.UUID `json:"transition_id"`
 	SubjectEN          string     `json:"subject_en"`
@@ -321,6 +364,7 @@ type NotificationTemplateUpdateRequest struct {
 	ModuleType         *string    `json:"module_type"`
 	ActionType         *string    `json:"action_type"`
 	Variables          *string    `json:"variables"`
+	VariableDefaults   *string    `json:"variable_defaults"`
 	ProviderTemplateID *string    `json:"provider_template_id" validate:"omitempty,max=100"`
 	TransitionID       *uuid.UUID `json:"transition_id"`
 	IsActive           *bool      `json:"is_active"`
@@ -352,6 +396,7 @@ type NotificationTemplateResponse struct {
 	SubjectAR          string     `json:"subject_ar,omitempty"`
 	BodyAR             string     `json:"body_ar,omitempty"`
 	Variables          string     `json:"variables,omitempty"`
+	VariableDefaults   string     `json:"variable_defaults,omitempty"`
 	ProviderTemplateID string     `json:"provider_template_id"`
 	TransitionID       *uuid.UUID `json:"transition_id,omitempty"`
 	IsActive           bool       `json:"is_active"`
@@ -372,6 +417,7 @@ func ToNotificationTemplateResponse(t *NotificationTemplate) NotificationTemplat
 		SubjectAR:          t.SubjectAR,
 		BodyAR:             t.BodyAR,
 		Variables:          t.Variables,
+		VariableDefaults:   t.VariableDefaults,
 		ProviderTemplateID: t.ProviderTemplateID,
 		TransitionID:       t.TransitionID,
 		IsActive:           t.IsActive,

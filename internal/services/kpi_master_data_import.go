@@ -89,7 +89,9 @@ func masterSpecFor(entityType string) (masterEntitySpec, bool) {
 			masterRequired("name_en", "Name (English)", "الاسم (بالإنجليزية)", 38),
 			masterColumn("name_ar", "Name (Arabic)", "الاسم (بالعربية)", 38),
 			masterRequired("operational_objective", "Parent Objective", "الهدف الرئيسي", 34),
-			masterRequired("goal", "Goal", "الهدف", 34),
+			// The goal is inherited from the parent objective; a value here
+			// is only checked against the parent's goal.
+			masterColumn("goal", "Goal", "الهدف", 34),
 			masterColumn("pillar", "Pillar", "الركيزة", 26),
 			masterColumn("enabler", "Enabler", "الممكّن", 26),
 			masterChoiceColumn("is_active", "Active", "نشط", 14, []string{"Yes", "No"}, []string{"نعم", "لا"}),
@@ -104,7 +106,7 @@ func masterSpecFor(entityType string) (masterEntitySpec, bool) {
 			masterColumn("enabler", "Enabler", "الممكّن", 26),
 			masterColumn("owner", "Owner (Department)", "المالك (الإدارة)", 28),
 			masterChoiceColumn("status", "Status", "الحالة", 16,
-				[]string{"draft", "active", "on_hold", "complete", "cancelled"},
+				[]string{"Draft", "Active", "On Hold", "Complete", "Cancelled"}, // the master data form's labels
 				[]string{"مسودة", "نشط", "معلق", "مكتمل", "ملغى"}),
 		}}, true
 	case KpiMasterDomain:
@@ -112,7 +114,7 @@ func masterSpecFor(entityType string) (masterEntitySpec, bool) {
 			masterRequired("name_en", "Name (English)", "الاسم (بالإنجليزية)", 38),
 			masterColumn("name_ar", "Name (Arabic)", "الاسم (بالعربية)", 38),
 			masterRequiredChoiceColumn("type", "Domain Type", "نوع النطاق", 22,
-				[]string{"strategy", "award", "strategy_and_award"},
+				[]string{"Strategy", "Award", "Strategy & Award"}, // the master data form's labels
 				[]string{"استراتيجي", "جائزة", "استراتيجي وجائزة"}),
 			masterChoiceColumn("is_active", "Active", "نشط", 14, []string{"Yes", "No"}, []string{"نعم", "لا"}),
 		}}, true
@@ -191,7 +193,48 @@ func kpiMasterDataFileSlug(entityType string) string {
 	}
 }
 
-func BuildKpiMasterDataImportTemplate(entityType, lang string) ([]byte, error) {
+// Reference columns are dropdowns of what exists in the system (Lists
+// sheet, filled from db at download time); a Strategic Goal fills in
+// automatically from the Parent Objective picked on the row.
+// masterTemplateColumns are the columns of a Master Data import sheet: its
+// own template, and the same tab in the KPI Dictionary workbook.
+func masterTemplateColumns(spec masterEntitySpec) []kpiTemplateColumn {
+	entityType := spec.key
+	cols := withLists(spec.cols, map[string]string{
+		"owner": listDepartments, "department": listDepartments, "goal": listGoals, "pillar": listPillars, "enabler": listEnablers,
+		"operational_objective": listObjectives, "objective": listObjectives, "award_criterion": listCriteriaNames,
+	})
+	// The strategic goal follows from the parent objective (Operational
+	// Objectives: "operational_objective"; Initiatives: "objective").
+	for _, parentKey := range []string{"operational_objective", "objective"} {
+		for _, c := range cols {
+			if c.key != parentKey {
+				continue
+			}
+			for i := range cols {
+				if cols[i].key == "goal" {
+					cols[i].formula = lookupFormula(templateColLetter(cols, parentKey), lookupParentName, lookupParentGoal)
+					cols[i].hintEn, cols[i].hintAr = "Filled automatically from the Parent Objective.", "يُعبأ تلقائياً من الهدف الرئيسي."
+				}
+			}
+		}
+	}
+	// Operational Objectives: Goal is read-only on the form (it follows the
+	// Parent Objective). Initiatives keep their Goal dropdown: the
+	// initiative form lets you choose it.
+	if entityType == KpiMasterProcess {
+		cols = withFollowedGoal(cols, "operational_objective", lookupParentName, lookupParentGoal, "Parent Objective", "الهدف الرئيسي")
+		for i := range cols {
+			if cols[i].key == "goal" {
+				cols[i].hintEn = "Filled automatically from the Parent Objective (read-only, as on the form). To change it, change the Parent Objective."
+				cols[i].hintAr = "يُعبأ تلقائياً من الهدف الرئيسي (للقراءة فقط كما في النموذج). لتغييره غيّر الهدف الرئيسي."
+			}
+		}
+	}
+	return cols
+}
+
+func BuildKpiMasterDataImportTemplate(ctx context.Context, db *gorm.DB, entityType, lang string) ([]byte, error) {
 	spec, ok := masterSpecFor(entityType)
 	if !ok {
 		return nil, fmt.Errorf("unknown master-data entity type %q", entityType)
@@ -200,6 +243,11 @@ func BuildKpiMasterDataImportTemplate(entityType, lang string) ([]byte, error) {
 	if lang == KpiTemplateLangAR {
 		language = utils.LanguageArabic
 	}
+	lists, err := kpiSystemLists(ctx, db, lang)
+	if err != nil {
+		return nil, fmt.Errorf("loading dropdown lists: %w", err)
+	}
+	cols := masterTemplateColumns(spec)
 	cfg := utils.WorkbookConfig{
 		Language:     language,
 		Title:        fmt.Sprintf("KPI Master Data Import Template — %s", spec.sheet),
@@ -208,11 +256,14 @@ func BuildKpiMasterDataImportTemplate(entityType, lang string) ([]byte, error) {
 		ActiveSheet:  spec.sheet,
 		Instructions: buildKpiMasterDataInstructions(spec),
 		Sheets: []utils.SheetConfig{{
-			Name:         spec.sheet,
-			Columns:      toExcelColumns(spec.cols),
-			DataRows:     kpiMasterTemplateDataRows,
-			FreezeHeader: true,
+			Name:             spec.sheet,
+			Columns:          toExcelColumns(cols),
+			DataRows:         kpiMasterTemplateDataRows,
+			FreezeHeader:     true,
+			ConditionalFills: masterTemplateFills(entityType),
 		}},
+		ListsSheet: kpiTemplateListsSheet,
+		Lists:      lists,
 	}
 	return utils.GenerateExcelTemplate(cfg)
 }
@@ -350,7 +401,18 @@ type masterObjectiveRef struct {
 	EnablerID *uuid.UUID
 }
 
+// masterAwardName is an award criterion / sub-criterion holding a name.
+type masterAwardName struct {
+	ID uuid.UUID
+	No string
+}
+
 type masterDataImporter struct {
+	// awardNames: names of the live award criteria / sub-criteria (keys
+	// from awardNameKeys); acceptedAwardNames: the same for this file's rows.
+	awardNames         map[string]masterAwardName
+	acceptedAwardNames map[string]int
+
 	db   *gorm.DB
 	ctx  context.Context
 	opts KpiImportOptions
@@ -360,11 +422,16 @@ type masterDataImporter struct {
 	spec            masterEntitySpec
 	structuralError bool
 	sheet           string
+	onlySheet       string // read only this worksheet ("" = find it)
 	recs            []*masterImportRec
 
 	existing         map[string]*masterExisting
+	ambiguous        map[string]int // identity key → number of existing records sharing it (>1 only)
+	deletedCriteria  map[int]uuid.UUID
+	deletedDims      map[string]uuid.UUID
 	refs             map[string]*masterRefIndex
 	objectives       map[uuid.UUID]masterObjectiveRef
+	criterionNos     map[uuid.UUID]int
 	accepted         map[string]int    // identity key → Excel row already accepted
 	acceptedExisting map[uuid.UUID]int // resolved existing record → Excel row already accepted
 }
@@ -397,10 +464,18 @@ func CommitKpiMasterDataImport(ctx context.Context, db *gorm.DB, entityType stri
 }
 
 func buildKpiMasterDataPlan(ctx context.Context, db *gorm.DB, entityType string, data []byte, fileName string, userID uuid.UUID, opts KpiImportOptions) (*masterDataImporter, error) {
+	return buildKpiMasterDataPlanSheet(ctx, db, entityType, data, fileName, userID, opts, "")
+}
+
+// buildKpiMasterDataPlanSheet is buildKpiMasterDataPlan reading only the
+// named worksheet (the combined KPI workbook has one sheet per entity);
+// onlySheet "" finds the entity's sheet among all worksheets.
+func buildKpiMasterDataPlanSheet(ctx context.Context, db *gorm.DB, entityType string, data []byte, fileName string, userID uuid.UUID, opts KpiImportOptions, onlySheet string) (*masterDataImporter, error) {
 	spec, ok := masterSpecFor(entityType)
 	if !ok {
 		return nil, fmt.Errorf("unknown master-data entity type %q", entityType)
 	}
+	optErr := ValidateKpiMasterDataImportOptions(opts)
 	opts.normalize()
 	imp := &masterDataImporter{
 		db:         db,
@@ -408,6 +483,7 @@ func buildKpiMasterDataPlan(ctx context.Context, db *gorm.DB, entityType string,
 		entityType: entityType,
 		spec:       spec,
 		opts:       opts,
+		onlySheet:  onlySheet,
 		res: &KpiImportResult{
 			FileName: fileName,
 			Options:  opts,
@@ -415,6 +491,11 @@ func buildKpiMasterDataPlan(ctx context.Context, db *gorm.DB, entityType string,
 			Warnings: []KpiImportIssue{},
 			Items:    []KpiImportItem{},
 		},
+	}
+	if optErr != nil {
+		imp.structural("", optErr.Error())
+		imp.finalize()
+		return imp, nil
 	}
 	if err := imp.parseWorkbook(data); err != nil {
 		return nil, err
@@ -427,6 +508,34 @@ func buildKpiMasterDataPlan(ctx context.Context, db *gorm.DB, entityType string,
 	}
 	imp.finalize()
 	return imp, nil
+}
+
+// ValidateKpiMasterDataImportOptions rejects unknown existing_mode /
+// error_mode values instead of silently falling back to the defaults. Empty
+// values are allowed (defaults apply).
+func ValidateKpiMasterDataImportOptions(opts KpiImportOptions) error {
+	switch opts.ExistingMode {
+	case "", KpiImportExistingSkip, KpiImportExistingUpdate:
+	default:
+		return fmt.Errorf("existing_mode %q is not valid (allowed: %s, %s)", opts.ExistingMode, KpiImportExistingSkip, KpiImportExistingUpdate)
+	}
+	switch opts.ErrorMode {
+	case "", KpiImportErrorsSkipInvalid, KpiImportErrorsAbort:
+	default:
+		return fmt.Errorf("error_mode %q is not valid (allowed: %s, %s)", opts.ErrorMode, KpiImportErrorsSkipInvalid, KpiImportErrorsAbort)
+	}
+	return nil
+}
+
+// KpiSubNoPrefixError returns a message when subNo is not
+// "<criterionNo>.<something>" — sub-criteria are numbered under their
+// criterion (e.g. 3.1, 3.2 under criterion 3).
+func KpiSubNoPrefixError(criterionNo int, subNo string) string {
+	prefix := strconv.Itoa(criterionNo) + "."
+	if !strings.HasPrefix(subNo, prefix) || len(subNo) == len(prefix) {
+		return fmt.Sprintf("Sub No. %q must start with %q (the criterion number followed by a dot).", subNo, prefix)
+	}
+	return ""
 }
 
 // ─── Parser ─────────────────────────────────────────────────────────────────
@@ -442,7 +551,7 @@ func masterColumnAliases(key string) []string {
 	case "owner":
 		return []string{"owner", "owner_id", "owner name", "owner (department)", "المالك", "المالك (الإدارة)"}
 	case "goal":
-		return []string{"goal", "goal_id", "strategic_goal", "strategic goal", "الهدف الاستراتيجي"}
+		return []string{"goal", "goal_id", "strategic_goal", "strategic goal", "الهدف", "الهدف الاستراتيجي"}
 	case "pillar":
 		return []string{"pillar", "pillar_id", "الركيزة"}
 	case "enabler":
@@ -462,7 +571,7 @@ func masterColumnAliases(key string) []string {
 	case "award_criterion":
 		return []string{"award_criterion", "award_criterion_id", "award criterion", "criterion", "معيار الجائزة"}
 	case "sub_no":
-		return []string{"sub_no", "subno", "sub no.", "sub number", "الرقم الفرعي"}
+		return []string{"sub_no", "subno", "sub no.", "sub number", "sub-criterion no.", "sub criterion no.", "الرقم الفرعي", "رقم المعيار الفرعي"}
 	case "contact_info":
 		return []string{"contact_info", "contactinfo", "contact info", "معلومات الاتصال"}
 	case "status":
@@ -475,7 +584,12 @@ func masterColSpecs(spec masterEntitySpec) []colSpec {
 	specs := make([]colSpec, 0, len(spec.cols))
 	for _, c := range spec.cols {
 		// Accept generated headers plus legacy aliases from older exports.
-		aliases := append([]string{c.en, c.ar}, masterColumnAliases(c.key)...)
+		// Headers are compared after normHeader (lowercase, no "*"), so the
+		// labels and aliases are normalised the same way.
+		var aliases []string
+		for _, a := range append([]string{c.en, c.ar}, masterColumnAliases(c.key)...) {
+			aliases = append(aliases, normHeader(a))
+		}
 		specs = append(specs, colSpec{key: c.key, match: hdrAny(aliases...), required: c.required})
 	}
 	return specs
@@ -535,7 +649,10 @@ func (imp *masterDataImporter) locateSheet(xf *excelize.File) (string, [][]strin
 	var found []candidate
 	for _, name := range xf.GetSheetList() {
 		normalized := normHeader(name)
-		if normalized == normHeader("Instructions") || normalized == "تعليمات" {
+		if normalized == normHeader("Instructions") || normalized == "تعليمات" || normalized == normHeader(kpiTemplateListsSheet) || normalized == "القوائم" {
+			continue
+		}
+		if imp.onlySheet != "" && name != imp.onlySheet {
 			continue
 		}
 		rows, err := xf.GetRows(name, excelize.Options{RawCellValue: true})
@@ -633,8 +750,14 @@ func masterRowEmpty(row []string) bool {
 
 func (imp *masterDataImporter) loadExisting(db *gorm.DB) error {
 	imp.existing = map[string]*masterExisting{}
+	imp.awardNames = map[string]masterAwardName{}
+	imp.acceptedAwardNames = map[string]int{}
+	imp.ambiguous = map[string]int{}
+	imp.deletedCriteria = map[int]uuid.UUID{}
+	imp.deletedDims = map[string]uuid.UUID{}
 	imp.refs = map[string]*masterRefIndex{}
 	imp.objectives = map[uuid.UUID]masterObjectiveRef{}
+	imp.criterionNos = map[uuid.UUID]int{}
 	imp.accepted = map[string]int{}
 	imp.acceptedExisting = map[uuid.UUID]int{}
 
@@ -712,13 +835,25 @@ func (imp *masterDataImporter) loadExisting(db *gorm.DB) error {
 	}
 	for _, c := range criteria {
 		addRef("criterion", c.ID, c.NameEn, c.NameAr, strconv.Itoa(c.CriterionNo))
+		imp.criterionNos[c.ID] = c.CriterionNo
 	}
 
 	addExisting := func(me *masterExisting, keys ...string) {
 		for _, key := range keys {
-			if key != "" {
-				imp.existing[key] = me
+			if key == "" {
+				continue
 			}
+			// Several live records can share an identity (e.g. duplicate
+			// names created before duplicates were blocked). Remember the
+			// ambiguity so an update never picks an arbitrary one.
+			if prev := imp.existing[key]; prev != nil && prev.ID != me.ID {
+				if imp.ambiguous[key] == 0 {
+					imp.ambiguous[key] = 1
+				}
+				imp.ambiguous[key]++
+				continue
+			}
+			imp.existing[key] = me
 		}
 	}
 
@@ -793,6 +928,20 @@ func (imp *masterDataImporter) loadExisting(db *gorm.DB) error {
 		for _, item := range items {
 			addExisting(&masterExisting{ID: item.ID, NameEn: item.NameEn, NameAr: item.NameAr, Code: strconv.Itoa(item.CriterionNo), Deleted: item.DeletedAt.Valid},
 				"award-criterion|"+strconv.Itoa(item.CriterionNo))
+			if !item.DeletedAt.Valid {
+				for _, k := range awardNameKeys("", item.NameEn, item.NameAr) {
+					imp.awardNames[k] = masterAwardName{ID: item.ID, No: strconv.Itoa(item.CriterionNo)}
+				}
+			}
+		}
+		// criterion_no has a plain unique index, so a soft-deleted criterion
+		// still holds its number; such rows are restored instead of inserted.
+		var deleted []models.AwardCriterion
+		if err := db.Unscoped().Select("id, criterion_no").Where("deleted_at IS NOT NULL").Find(&deleted).Error; err != nil {
+			return err
+		}
+		for _, item := range deleted {
+			imp.deletedCriteria[item.CriterionNo] = item.ID
 		}
 	case KpiMasterAwardSubCriterion:
 		var items []models.AwardSubCriterion
@@ -802,6 +951,9 @@ func (imp *masterDataImporter) loadExisting(db *gorm.DB) error {
 		for _, item := range items {
 			addExisting(&masterExisting{ID: item.ID, NameEn: item.NameEn, NameAr: item.NameAr, Code: item.SubNo},
 				"award-sub-criterion|"+item.AwardCriterionID.String()+"|"+masterRefKey(item.SubNo))
+			for _, k := range awardNameKeys(item.AwardCriterionID.String(), item.NameEn, item.NameAr) {
+				imp.awardNames[k] = masterAwardName{ID: item.ID, No: item.SubNo}
+			}
 		}
 	case KpiMasterAwardKpiMeasure:
 		var items []models.AwardKpiMeasure
@@ -831,6 +983,15 @@ func (imp *masterDataImporter) loadExisting(db *gorm.DB) error {
 		for _, item := range items {
 			addExisting(&masterExisting{ID: item.ID, NameEn: item.NameEn, NameAr: item.NameAr, Deleted: item.DeletedAt.Valid},
 				"segmentation-dimension|"+masterRefKey(item.NameEn))
+		}
+		// name_en has a plain unique index; a soft-deleted dimension with the
+		// exact same name is restored instead of inserted.
+		var deleted []models.KpiSegmentationDimension
+		if err := db.Unscoped().Select("id, name_en").Where("deleted_at IS NOT NULL").Find(&deleted).Error; err != nil {
+			return err
+		}
+		for _, item := range deleted {
+			imp.deletedDims[item.NameEn] = item.ID
 		}
 	case KpiMasterOrganization:
 		var items []models.KpiOrganization
@@ -894,10 +1055,10 @@ func (imp *masterDataImporter) validateRec(r *masterImportRec) {
 			if domainType, ok := normalizeMetricChoice(raw, masterDomainTypeChoices); ok {
 				v.Type = domainType
 			} else {
-				reject("Domain Type", fmt.Sprintf("Domain Type %q is not valid. Allowed: strategy, award, strategy_and_award.", raw))
+				reject("Domain Type", fmt.Sprintf("Domain Type %q is not valid. Allowed: Strategy, Award, Strategy & Award.", raw))
 			}
 		} else {
-			reject("Domain Type", "Domain Type is required (strategy, award or strategy_and_award).")
+			reject("Domain Type", "Domain Type is required (Strategy, Award or Strategy & Award).")
 		}
 		v.Code = strings.TrimSpace(read("code"))
 	}
@@ -968,6 +1129,9 @@ func (imp *masterDataImporter) validateRec(r *masterImportRec) {
 		v.PillarID = resolve("pillar", read("pillar"), "Pillar", false)
 		v.EnablerID = resolve("enabler", read("enabler"), "Enabler", false)
 	case KpiMasterProcess:
+		if utf8.RuneCountInString(read("unit")) > 255 {
+			reject("Unit", "Unit must be at most 255 characters.")
+		}
 		v.OperationalObjectiveID = resolve("objective", read("operational_objective"), "Parent Objective", true)
 		v.GoalID = resolve("goal", read("goal"), "Goal", false)
 		v.PillarID = resolve("pillar", read("pillar"), "Pillar", false)
@@ -975,7 +1139,11 @@ func (imp *masterDataImporter) validateRec(r *masterImportRec) {
 		v.DepartmentID = resolve("department", read("department"), "Department", false)
 		if v.OperationalObjectiveID != nil {
 			if ref, ok := imp.objectives[*v.OperationalObjectiveID]; ok {
-				if v.GoalID == nil && read("goal") == "" {
+				// The strategic goal always comes from the parent objective.
+				if ref.GoalID != nil {
+					if v.GoalID != nil && *v.GoalID != *ref.GoalID {
+						reject("Goal", "Goal must match the parent objective's goal (leave it blank to inherit it).")
+					}
 					v.GoalID = ref.GoalID
 				}
 				if v.PillarID == nil && read("pillar") == "" {
@@ -985,9 +1153,9 @@ func (imp *masterDataImporter) validateRec(r *masterImportRec) {
 					v.EnablerID = ref.EnablerID
 				}
 			}
-		}
-		if v.GoalID == nil && read("goal") == "" {
-			reject("Goal", "Goal is required.")
+			if v.GoalID == nil && read("goal") == "" {
+				reject("Goal", "The parent objective has no goal; enter the Goal.")
+			}
 		}
 	case KpiMasterInitiative:
 		v.GoalID = resolve("goal", read("goal"), "Goal", true)
@@ -995,8 +1163,20 @@ func (imp *masterDataImporter) validateRec(r *masterImportRec) {
 		v.PillarID = resolve("pillar", read("pillar"), "Pillar", false)
 		v.EnablerID = resolve("enabler", read("enabler"), "Enabler", false)
 		v.OwnerID = resolve("department", read("owner"), "Owner", false)
+		if v.ObjectiveID != nil && v.GoalID != nil {
+			if ref, ok := imp.objectives[*v.ObjectiveID]; ok && (ref.GoalID == nil || *ref.GoalID != *v.GoalID) {
+				reject("Parent Objective", "Parent Objective must belong to the initiative's Goal.")
+			}
+		}
 	case KpiMasterAwardSubCriterion:
 		v.AwardCriterionID = resolve("criterion", read("award_criterion"), "Award Criterion", true)
+		if v.AwardCriterionID != nil && v.SubNo != "" {
+			if no, ok := imp.criterionNos[*v.AwardCriterionID]; ok {
+				if msg := KpiSubNoPrefixError(no, v.SubNo); msg != "" {
+					reject("Sub-Criterion No.", msg)
+				}
+			}
+		}
 	}
 
 	if r.Rejected {
@@ -1018,11 +1198,18 @@ func (imp *masterDataImporter) validateRec(r *masterImportRec) {
 		}
 		return
 	}
+	if n := imp.ambiguousCount(r); n > 1 && imp.opts.ExistingMode == KpiImportExistingUpdate {
+		r.reject("Name (English)", fmt.Sprintf("%d existing records match this row; it cannot be updated unambiguously. Remove the duplicates in Master Data first.", n))
+		return
+	}
 	for _, key := range keys {
 		if row, dup := imp.accepted[key]; dup {
 			r.reject("Name (English)", fmt.Sprintf("Duplicate record in this file — row %d has the same identity.", row))
 			return
 		}
+	}
+	if imp.awardNameTaken(r) {
+		return
 	}
 	if r.Existing != nil {
 		if row, dup := imp.acceptedExisting[r.Existing.ID]; dup {
@@ -1066,6 +1253,58 @@ func (imp *masterDataImporter) identityKeys(r *masterImportRec) []string {
 	}
 }
 
+// awardNameKeys are the name keys of an award criterion (scope "") or of a
+// sub-criterion (scope = its criterion's ID): the English name, and the
+// Arabic name when given.
+func awardNameKeys(scope, nameEn, nameAr string) []string {
+	var keys []string
+	if k := masterRefKey(nameEn); k != "" {
+		keys = append(keys, scope+"|en|"+k)
+	}
+	if k := masterRefKey(nameAr); k != "" {
+		keys = append(keys, scope+"|ar|"+k)
+	}
+	return keys
+}
+
+// awardNameTaken rejects an award criterion / sub-criterion row whose name
+// is already used by another record (in the system, or on an earlier row
+// of this file): they are unique by number and by name — a sub-criterion's
+// name within its criterion.
+func (imp *masterDataImporter) awardNameTaken(r *masterImportRec) bool {
+	scope := ""
+	switch r.EntityType {
+	case KpiMasterAwardCriterion:
+	case KpiMasterAwardSubCriterion:
+		scope = uuidString(r.Payload.AwardCriterionID)
+	default:
+		return false
+	}
+	what := "An award criterion"
+	if scope != "" {
+		what = "A sub-criterion of this criterion"
+	}
+	keys := awardNameKeys(scope, r.Payload.NameEn, r.Payload.NameAr)
+	for _, k := range keys {
+		field, name := "Name (English)", r.Payload.NameEn
+		if strings.Contains(k, "|ar|") {
+			field, name = "Name (Arabic)", r.Payload.NameAr
+		}
+		if held, ok := imp.awardNames[k]; ok && (r.Existing == nil || held.ID != r.Existing.ID) {
+			r.reject(field, fmt.Sprintf("%s named %q already exists (No. %s).", what, strings.TrimSpace(name), held.No))
+			return true
+		}
+		if row, ok := imp.acceptedAwardNames[k]; ok {
+			r.reject(field, fmt.Sprintf("Duplicate name in this file — row %d has the same name.", row))
+			return true
+		}
+	}
+	for _, k := range keys {
+		imp.acceptedAwardNames[k] = r.Row
+	}
+	return false
+}
+
 func uuidString(id *uuid.UUID) string {
 	if id == nil {
 		return ""
@@ -1089,6 +1328,32 @@ func (imp *masterDataImporter) lookupExisting(r *masterImportRec) (*masterExisti
 		found = me
 	}
 	return found, false
+}
+
+// ambiguousCount returns how many existing records share any of the row's
+// identity keys (0 when the match is unique or absent).
+func (imp *masterDataImporter) ambiguousCount(r *masterImportRec) int {
+	max := 0
+	for _, key := range imp.identityKeys(r) {
+		if n := imp.ambiguous[key]; n > max {
+			max = n
+		}
+	}
+	return max
+}
+
+// restoresDeleted reports whether creating r will un-delete a soft-deleted
+// record that still holds its unique key.
+func (imp *masterDataImporter) restoresDeleted(r *masterImportRec) bool {
+	switch r.EntityType {
+	case KpiMasterAwardCriterion:
+		_, ok := imp.deletedCriteria[r.Payload.CriterionNo]
+		return ok
+	case KpiMasterSegmentationDimension:
+		_, ok := imp.deletedDims[r.Payload.NameEn]
+		return ok
+	}
+	return false
 }
 
 // ─── Finalize ───────────────────────────────────────────────────────────────
@@ -1127,9 +1392,24 @@ func (imp *masterDataImporter) finalize() {
 			if (r.EntityType == KpiMasterDomain || r.EntityType == KpiMasterAwardKpiMeasure) && r.Payload.Code != "" {
 				imp.warn(imp.sheet, r.Row, r.recordID(), "Code", "Code is used to match existing records; it is not changed by the update.")
 			}
+			// Criteria and sub-criteria are matched by number, so an update
+			// with another name renames the stored record: say so.
+			if existingAction == kpiImportActionUpdate && (r.EntityType == KpiMasterAwardCriterion || r.EntityType == KpiMasterAwardSubCriterion) {
+				if r.Payload.NameEn != "" && !strings.EqualFold(strings.TrimSpace(r.Existing.NameEn), r.Payload.NameEn) {
+					imp.warn(imp.sheet, r.Row, r.recordID(), "Name (English)",
+						fmt.Sprintf("Number %s already exists as %q; the update renames it to %q.", r.recordID(), r.Existing.NameEn, r.Payload.NameEn))
+				}
+				if r.Set["name_ar"] && strings.TrimSpace(r.Existing.NameAr) != "" && strings.TrimSpace(r.Existing.NameAr) != r.Payload.NameAr {
+					imp.warn(imp.sheet, r.Row, r.recordID(), "Name (Arabic)",
+						fmt.Sprintf("Number %s already exists as %q; the update renames it to %q.", r.recordID(), r.Existing.NameAr, r.Payload.NameAr))
+				}
+			}
 		default:
 			r.action = kpiImportActionCreate
 			item.Action = kpiImportActionCreate
+			if imp.restoresDeleted(r) {
+				item.Reason = "restores a previously deleted record with the same identity"
+			}
 			if (r.EntityType == KpiMasterDomain || r.EntityType == KpiMasterAwardKpiMeasure) && r.Payload.Code != "" {
 				imp.warn(imp.sheet, r.Row, r.recordID(), "Code", "Code is assigned automatically; the Code cell is ignored when creating a record.")
 			}
@@ -1212,7 +1492,7 @@ var (
 	masterDomainTypeChoices = []metricChoice{
 		mc("strategy", "strategic", "استراتيجي", "استراتيجية"),
 		mc("award", "جائزة"),
-		mc("strategy_and_award", "strategy and award", "استراتيجي وجائزة"),
+		mc("strategy_and_award", "strategy and award", "strategy & award", "استراتيجي وجائزة", "استراتيجي و جائزة"),
 	}
 	masterInitiativeStatusChoices = []metricChoice{
 		mc("draft", "مسودة"),

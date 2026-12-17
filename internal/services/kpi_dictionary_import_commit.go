@@ -46,9 +46,27 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 			return err
 		}
 	}
+	for _, n := range imp.md[mdOrganization] {
+		if create(n) {
+			if err := insert("organization "+n.NameEn, &models.KpiOrganization{ID: n.ID, NameEn: n.NameEn, NameAr: n.NameAr, IsActive: true}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, n := range imp.md[mdAwardMeasure] {
+		if create(n) {
+			// Code is left empty so Postgres assigns it from award_kpi_measure_code_seq.
+			if err := insert("award KPI measure "+n.NameEn, &models.AwardKpiMeasure{ID: n.ID, NameEn: n.NameEn, NameAr: n.NameAr, Version: 1}); err != nil {
+				return err
+			}
+		}
+	}
 	for _, n := range imp.md[mdPillar] {
 		if create(n) {
 			if err := insert("pillar "+n.NameEn, &models.Pillar{ID: n.ID, NameEn: n.NameEn, NameAr: n.NameAr, OwnerID: idOf(n.Owner), IsActive: true}); err != nil {
+				return err
+			}
+			if err := setInactive(tx, &models.Pillar{}, n); err != nil {
 				return err
 			}
 		}
@@ -56,6 +74,9 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 	for _, n := range imp.md[mdEnabler] {
 		if create(n) {
 			if err := insert("enabler "+n.NameEn, &models.Enabler{ID: n.ID, NameEn: n.NameEn, NameAr: n.NameAr, OwnerID: idOf(n.Owner), IsActive: true}); err != nil {
+				return err
+			}
+			if err := setInactive(tx, &models.Enabler{}, n); err != nil {
 				return err
 			}
 		}
@@ -75,13 +96,27 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 			if err := insert("operational objective "+n.NameEn, o); err != nil {
 				return err
 			}
+			if err := setInactive(tx, &models.OperationalObjective{}, n); err != nil {
+				return err
+			}
 		}
 	}
 	for _, n := range imp.md[mdProcess] {
 		if create(n) {
 			p := &models.Process{ID: n.ID, NameEn: n.NameEn, NameAr: n.NameAr, OperationalObjectiveID: n.Objective.ID, IsActive: true}
+			// Goal always comes from the parent objective; pillar and enabler
+			// too unless the Operational Objectives sheet gives its own.
 			p.GoalID, p.PillarID, p.EnablerID = idOf(n.Objective.Goal), idOf(n.Objective.Pillar), idOf(n.Objective.Enabler)
+			if n.Pillar != nil {
+				p.PillarID = idOf(n.Pillar)
+			}
+			if n.Enabler != nil {
+				p.EnablerID = idOf(n.Enabler)
+			}
 			if err := insert("process "+n.NameEn, p); err != nil {
+				return err
+			}
+			if err := setInactive(tx, &models.Process{}, n); err != nil {
 				return err
 			}
 		}
@@ -110,7 +145,10 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 	}
 	for _, n := range imp.md[mdInitiative] {
 		if create(n) {
-			i := &models.Initiative{ID: n.ID, NameEn: n.NameEn, NameAr: n.NameAr, GoalID: idOf(n.Goal), PillarID: idOf(n.Pillar), EnablerID: idOf(n.Enabler), OwnerID: idOf(n.Owner), Status: "draft"}
+			i := &models.Initiative{ID: n.ID, NameEn: n.NameEn, NameAr: n.NameAr, GoalID: idOf(n.Goal), ObjectiveID: idOf(n.Objective), PillarID: idOf(n.Pillar), EnablerID: idOf(n.Enabler), OwnerID: idOf(n.Owner), Status: "draft"}
+			if n.Status != "" {
+				i.Status = n.Status
+			}
 			if err := insert("initiative "+n.NameEn, i); err != nil {
 				return err
 			}
@@ -133,6 +171,11 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 				return fmt.Errorf("updating KPI %s: record no longer exists", k.Code)
 			}
 		}
+		if (k.action == kpiImportActionCreate && len(k.RelatedDepts) > 0) || (k.action == kpiImportActionUpdate && k.present["related_depts"]) {
+			if err := replaceKpiRelatedDepartments(tx, k, idOf); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Metrics
@@ -144,7 +187,7 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 			ID: uuid.New(), KpiID: k.ID, KpiType: k.Type, Name: k.NameEn, MetricCode: cutRunes(k.Code+"-M1", 50),
 			MetricStatus: "Active", MetricType: "Numeric", BaselineValue: k.Baseline, Weight: 1,
 			CalculationType: "Direct Value", Direction: directionFor(k.Polarity), DecimalPrecision: 2,
-			AggregationMethod: "Average", ReportingFrequency: "Quarterly", DataSource: cutRunes(k.DataSource, 100),
+			AggregationMethod: "Average", ReportingFrequency: metricFrequencyFor(k.Frequency), DataSource: cutRunes(k.DataSource, 100),
 			CalculationTraceRequired: true, CreatedByID: imp.userID,
 		}
 		if err := insert("metric for "+k.Code, m); err != nil {
@@ -186,25 +229,33 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 		}
 	}
 
-	// Historical quarterly performance → approved KPI entries.
+	// Historical performance (any period) → approved KPI entries.
 	for _, p := range imp.perfs {
 		if p.action != kpiImportActionCreate && p.action != kpiImportActionUpdate {
 			continue
 		}
 		k := p.Kpi
-		if k.MetricID == nil {
+		metricID := k.MetricID
+		if p.Metric != nil {
+			metricID = &p.Metric.ID
+		}
+		label := perfRecordID(p)
+		if metricID == nil {
 			return fmt.Errorf("KPI %s has no metric to attach performance to", k.Code)
 		}
 		e := models.KpiEntry{
-			KpiID: k.ID, KpiType: k.Type, MetricID: *k.MetricID, ReportingYear: p.Year, PeriodCode: fmt.Sprintf("q%d", p.Quarter),
+			KpiID: k.ID, KpiType: k.Type, MetricID: *metricID, ReportingYear: p.Year, PeriodCode: p.PeriodCode,
 			CalculationTypeSnapshot: "Direct Value", DirectionSnapshot: directionFor(k.Polarity), DecimalPrecisionSnapshot: 2,
 			AggregationMethodSnapshot: "Average", TargetValueSnapshot: p.Target, ActualValue: p.Actual,
-			DataSourceType: "Import", SourceReference: cutRunes(fmt.Sprintf("%s — %s row %d", imp.res.FileName, p.Sheet, p.Row), 500),
+			DataSourceType: "File Import", SourceReference: cutRunes(fmt.Sprintf("%s — %s row %d", imp.res.FileName, p.Sheet, p.Row), 500),
 			DataQualityStatus: "Not Verified", Status: models.KpiEntryStatusApproved, EntryVersion: 1,
 		}
 		actual := p.Actual
 		e.DirectActualValue = &actual
-		start, end := quarterStart(p.Year, p.Quarter), quarterEnd(p.Year, p.Quarter)
+		start, end, ok := PeriodDateRange(p.Year, p.PeriodCode)
+		if !ok {
+			return fmt.Errorf("performance %s: invalid period", label)
+		}
 		e.PeriodStart, e.PeriodEnd = &start, &end
 		e.ComputeAchievement()
 
@@ -215,16 +266,16 @@ func (imp *kpiImporter) commit(tx *gorm.DB) error {
 				"source_reference": e.SourceReference, "updated_at": now,
 			})
 			if res.Error != nil {
-				return fmt.Errorf("updating performance %s %d Q%d: %w", k.Code, p.Year, p.Quarter, res.Error)
+				return fmt.Errorf("updating performance %s: %w", label, res.Error)
 			}
 			if res.RowsAffected == 0 {
-				return fmt.Errorf("updating performance %s %d Q%d: record no longer exists", k.Code, p.Year, p.Quarter)
+				return fmt.Errorf("updating performance %s: record no longer exists", label)
 			}
 			continue
 		}
 		e.ID = uuid.New()
 		e.SubmittedByID, e.ApprovedByID = &imp.userID, &imp.userID
-		if err := insert(fmt.Sprintf("performance %s %d Q%d", k.Code, p.Year, p.Quarter), &e); err != nil {
+		if err := insert("performance "+label, &e); err != nil {
 			return err
 		}
 	}
@@ -254,25 +305,30 @@ func (imp *kpiImporter) newKpiModel(k *kpiRec, idOf func(*mdNode) *uuid.UUID) in
 			OwnerType: k.OwnerType, OwnerDeptID: idOf(k.OwnerDept), OwningAgencyID: idOf(k.Agency),
 			Polarity: k.Polarity, ActivationStatus: models.KPIStatusDraft, DescriptionEn: k.DescriptionEn, DescriptionAr: k.DescriptionAr,
 			Formula: k.Formula, Baseline: k.Baseline, ReportingFrequency: k.Frequency, Lifecycle: k.Lifecycle, DataSource: k.DataSource,
-			Notes: k.Notes,
+			Notes: k.Notes, Classification: k.Classification, TargetRequirement: k.TargetRequirement, UnitOfMeasure: k.UnitOfMeasure,
+			OwnerOrgID: idOf(k.OwnerOrg), AwardKpiMeasureID: idOf(k.AwardMeasure),
 		}
 	case models.KPITypeAward:
 		return &models.AwardKPI{
 			ID: k.ID, Code: k.Code, NameEn: k.NameEn, NameAr: k.NameAr,
-			GoalID: idOf(k.Goal), AwardSubCriterionID: idOf(k.SubCriterion), PillarID: idOf(k.Pillar), DomainID: idOf(k.Domain),
+			GoalID: idOf(k.Goal), OperationalObjectiveID: idOf(k.Objective), ProcessID: idOf(k.Process),
+			AwardSubCriterionID: idOf(k.SubCriterion), PillarID: idOf(k.Pillar), DomainID: idOf(k.Domain),
 			OwnerType: k.OwnerType, OwnerDeptID: idOf(k.OwnerDept), OwningAgencyID: idOf(k.Agency),
 			Polarity: k.Polarity, ActivationStatus: models.KPIStatusDraft, DescriptionEn: k.DescriptionEn, DescriptionAr: k.DescriptionAr,
 			Formula: k.Formula, Baseline: k.Baseline, ReportingFrequency: k.Frequency, Lifecycle: k.Lifecycle, DataSource: k.DataSource,
-			Notes: k.Notes,
+			Notes: k.Notes, Classification: k.Classification, TargetRequirement: k.TargetRequirement, UnitOfMeasure: k.UnitOfMeasure,
+			OwnerOrgID: idOf(k.OwnerOrg), AwardKpiMeasureID: idOf(k.AwardMeasure),
 		}
 	}
 	return &models.StrategicKPI{
 		ID: k.ID, Code: k.Code, NameEn: k.NameEn, NameAr: k.NameAr,
 		PillarID: idOf(k.Pillar), GoalID: idOf(k.Goal), DomainID: idOf(k.Domain),
+		OperationalObjectiveID: idOf(k.Objective), ProcessID: idOf(k.Process), AwardSubCriterionID: idOf(k.SubCriterion),
 		OwnerType: k.OwnerType, OwnerDeptID: idOf(k.OwnerDept), OwningAgencyID: idOf(k.Agency),
 		Polarity: k.Polarity, ActivationStatus: models.KPIStatusDraft, DescriptionEn: k.DescriptionEn, DescriptionAr: k.DescriptionAr,
 		Formula: k.Formula, Baseline: k.Baseline, ReportingFrequency: k.Frequency, Lifecycle: k.Lifecycle, DataSource: k.DataSource,
-		SegmentationAxes: k.SegAxes, Notes: k.Notes,
+		SegmentationAxes: k.SegAxes, Notes: k.Notes, Classification: k.Classification, TargetRequirement: k.TargetRequirement,
+		UnitOfMeasure: k.UnitOfMeasure, OwnerOrgID: idOf(k.OwnerOrg), AwardKpiMeasureID: idOf(k.AwardMeasure),
 	}
 }
 
@@ -280,22 +336,120 @@ func (imp *kpiImporter) newKpiModel(k *kpiRec, idOf func(*mdNode) *uuid.UUID) in
 // given in the workbook. Activation status and workflow are deliberately
 // left alone — they are managed by the KPI workflow, not the import.
 func (imp *kpiImporter) kpiUpdates(k *kpiRec, idOf func(*mdNode) *uuid.UUID) map[string]interface{} {
+	// Required columns are always written. An optional column is written
+	// only when its cell holds a value (kpiRec.present): a blank cell keeps
+	// the stored value instead of clearing it.
 	u := map[string]interface{}{
-		"name_en": k.NameEn, "name_ar": k.NameAr, "pillar_id": idOf(k.Pillar), "goal_id": idOf(k.Goal), "domain_id": idOf(k.Domain),
-		"owner_type": k.OwnerType, "owner_dept_id": idOf(k.OwnerDept), "owning_agency_id": idOf(k.Agency), "polarity": k.Polarity,
-		"description_en": k.DescriptionEn, "description_ar": k.DescriptionAr, "formula": k.Formula, "baseline": k.Baseline,
-		"reporting_frequency": k.Frequency, "lifecycle": k.Lifecycle, "data_source": k.DataSource,
-		"notes": k.Notes, "updated_at": time.Now(),
+		"name_en": k.NameEn, "owner_dept_id": idOf(k.OwnerDept), "polarity": k.Polarity,
+		"reporting_frequency": k.Frequency, "updated_at": time.Now(),
 	}
-	switch k.Type {
-	case models.KPITypeStrategic:
-		u["segmentation_axes"] = k.SegAxes
-	case models.KPITypeOperational:
+	if k.NameAr != "" {
+		u["name_ar"] = k.NameAr
+	}
+	// Pillar and Goal follow the objective when their cells are blank.
+	if k.Pillar != nil {
+		u["pillar_id"] = idOf(k.Pillar)
+	}
+	if k.Goal != nil {
+		u["goal_id"] = idOf(k.Goal)
+	}
+	if k.present["domain"] {
+		u["domain_id"] = idOf(k.Domain)
+	}
+	if k.present["agency"] {
+		u["owning_agency_id"] = idOf(k.Agency)
+	}
+	if k.DescriptionEn != "" {
+		u["description_en"] = k.DescriptionEn
+	}
+	if k.DescriptionAr != "" {
+		u["description_ar"] = k.DescriptionAr
+	}
+	if k.present["formula"] {
+		u["formula"] = k.Formula
+	}
+	if k.present["baseline"] {
+		u["baseline"] = k.Baseline
+	}
+	if k.present["data_source"] {
+		u["data_source"] = k.DataSource
+	}
+	if k.present["lifecycle"] {
+		u["lifecycle"] = k.Lifecycle
+	}
+	if k.present["notes"] {
+		u["notes"] = k.Notes
+	}
+	if k.present["classification"] {
+		u["classification"] = k.Classification
+	}
+	if k.present["target_requirement"] {
+		u["target_requirement"] = k.TargetRequirement
+	}
+	if k.present["unit"] {
+		u["unit_of_measure"] = k.UnitOfMeasure
+	}
+	if k.present["award_measure"] {
+		u["award_kpi_measure_id"] = idOf(k.AwardMeasure)
+	}
+	// Owner Type / Organization: the current template has neither column,
+	// so the stored owner (an External KPI and its organization) is kept.
+	// When an older workbook fills them, the organization only applies to
+	// external owners, as on the form.
+	if k.present["owner_type"] || k.present["owner_org"] {
+		u["owner_type"] = k.OwnerType
+		if k.OwnerType != models.KPIOwnerTypeExternal {
+			u["owner_org_id"] = nil
+		} else {
+			u["owner_org_id"] = idOf(k.OwnerOrg)
+		}
+	}
+	if k.Process != nil {
 		u["operational_objective_id"], u["process_id"] = idOf(k.Objective), idOf(k.Process)
-	case models.KPITypeAward:
+	}
+	if k.present["seg"] && k.Type == models.KPITypeStrategic {
+		u["segmentation_axes"] = k.SegAxes
+	}
+	// Criteria / Sub-Criteria apply to every KPI type (as on the forms).
+	if k.present["sub_criterion"] || k.present["sub_no"] || k.present["criterion"] || k.present["sub_name"] {
 		u["award_sub_criterion_id"] = idOf(k.SubCriterion)
 	}
 	return u
+}
+
+// replaceKpiRelatedDepartments sets the KPI's Related Departments to the
+// workbook's list (on update only when the cell holds a value).
+func replaceKpiRelatedDepartments(tx *gorm.DB, k *kpiRec, idOf func(*mdNode) *uuid.UUID) error {
+	var ids []uuid.UUID
+	for _, d := range k.RelatedDepts {
+		if id := idOf(d); id != nil {
+			ids = append(ids, *id)
+		}
+	}
+	model := kpiModelFor(k.Type)
+	switch m := model.(type) {
+	case *models.StrategicKPI:
+		m.ID = k.ID
+	case *models.OperationalKPI:
+		m.ID = k.ID
+	case *models.AwardKPI:
+		m.ID = k.ID
+	}
+	assoc := tx.Model(model).Association("RelatedDepartments")
+	if len(ids) == 0 {
+		if err := assoc.Clear(); err != nil {
+			return fmt.Errorf("clearing related departments of KPI %s: %w", k.Code, err)
+		}
+		return nil
+	}
+	var depts []models.Department
+	if err := tx.Where("id IN ?", ids).Find(&depts).Error; err != nil {
+		return fmt.Errorf("loading related departments of KPI %s: %w", k.Code, err)
+	}
+	if err := assoc.Replace(depts); err != nil {
+		return fmt.Errorf("setting related departments of KPI %s: %w", k.Code, err)
+	}
+	return nil
 }
 
 // newDeptCode derives a unique department code from the name's initials
@@ -323,6 +477,22 @@ func (imp *kpiImporter) newDeptCode(name string) string {
 	return code
 }
 
+// metricFrequencyFor maps a KPI's reporting frequency to the Metric form's
+// spelling for the default metric; Quarterly when the KPI has none.
+func metricFrequencyFor(kpiFrequency string) string {
+	switch NormalizeFrequency(kpiFrequency) {
+	case models.KPIFrequencyMonthly:
+		return "Monthly"
+	case models.KPIFrequencySemiAnnual:
+		return "Semiannual"
+	case models.KPIFrequencyAnnually:
+		return "Annual"
+	case models.KPIFrequencyCustom:
+		return "Ad Hoc"
+	}
+	return "Quarterly"
+}
+
 func directionFor(polarity string) string {
 	if polarity == models.KPIPolarityDescending {
 		return "Lower is Better"
@@ -336,4 +506,17 @@ func cutRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+// setInactive stores Active = No for a master data record the workbook
+// created (written separately: GORM skips a false value on a column with a
+// default of true).
+func setInactive(tx *gorm.DB, model interface{}, n *mdNode) error {
+	if !n.Inactive {
+		return nil
+	}
+	if err := tx.Model(model).Where("id = ?", n.ID).Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("setting %s %q inactive: %w", kindLabel(n.Kind), n.NameEn, err)
+	}
+	return nil
 }

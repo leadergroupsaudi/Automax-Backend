@@ -4,6 +4,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/automax/backend/pkg/constants"
 )
 
 type Config struct {
@@ -12,6 +14,9 @@ type Config struct {
 	Server                      ServerConfig
 	Database                    DatabaseConfig
 	Redis                       RedisConfig
+	NATS                        NATSConfig
+	Registry                    RegistryConfig
+	Zetron                      ZetronConfig
 	MinIO                       MinIOConfig
 	JWT                         JWTConfig
 	LDAP                        LDAPConfig
@@ -34,6 +39,7 @@ type Config struct {
 	AIQuality                   AIQualityConfig
 	Nasaq                       NasaqConfig
 	AutoAssign                  AutoAssignConfig
+	IncidentDraft               IncidentDraftConfig
 	GoalManagement              GoalManagementConfig
 	EOPlatform                  EOPlatformConfig
 	License                     LicenseConfig
@@ -45,6 +51,7 @@ type Config struct {
 	SyncDeptAttributesToUser    bool   // env: SYNC_DEPT_ATTRIBUTES_TO_USER — when true, assigning a department to a user auto-appends the department's locations/classifications to that user. Default: false.
 	MaxDescriptionLength        int    // env: MAX_DESCRIPTION_LENGTH — max description length allowed for incident creation for EPM940 clients. Default: 500.
 	ClientCode                  string // env: CLIENT_CODE — client identifier, e.g. "EPM940".
+	NotifyReporterStateCode     string // env: NOTIFY_REPORTER_STATE_CODE — destination workflow state code that triggers reporter notification, e.g. "closed". Empty disables.
 	Report                      ReportConfig
 	ImageValidation             ImageValidationConfig
 	CitizenAttachmentSizeLimit  string // env: CITIZEN_ATTACHMENT_SIZE_LIMIT — max attachment size in bytes for citizen-submitted incidents (EPM940 ENV_CONFIGURATION lookup value). Default: 5242880 (5MB).
@@ -52,6 +59,24 @@ type Config struct {
 	ChatbotURL                  string // env: CHATBOT_URL — URL of the chatbot (EPM940 ENV_CONFIGURATION lookup value). Default: placeholder — override in .env.
 	KpiDictionaryWorkflowCode   string // env: KPI_DICTIONARY_WORKFLOW_CODE — Workflow.Code the KPI Workflow (Draft->Reviewed->Approved->Active->Closed) is looked up by. Default: "kpi_dictionary_workflow" — must match the Code seeded in seed_kpi_dictionary_workflow.go, or nothing will resolve.
 	Geo                         GeoConfig
+}
+
+// IsNazaha reports whether this deployment is the Nazaha client.
+func (c *Config) IsNazaha() bool {
+	return strings.EqualFold(strings.TrimSpace(c.ClientCode), constants.CLIENT_CODE.NAZAHA)
+}
+
+// IsEPMCL reports whether this deployment is the EPMCL client.
+func (c *Config) IsEPMCL() bool {
+	return strings.EqualFold(strings.TrimSpace(c.ClientCode), constants.CLIENT_CODE.EPMCL)
+}
+
+// ShouldNotifyReporter reports whether the reporter must be notified for a transition
+// into the workflow state with the given code. It is true only when
+// NOTIFY_REPORTER_STATE_CODE is set and equals stateCode (case-insensitive).
+func (c *Config) ShouldNotifyReporter(stateCode string) bool {
+	want := strings.TrimSpace(c.NotifyReporterStateCode)
+	return want != "" && strings.EqualFold(want, strings.TrimSpace(stateCode))
 }
 
 // GeoConfig holds settings for geolocation-based queries (e.g. radius search
@@ -196,6 +221,20 @@ type AutoAssignConfig struct {
 	IntervalMinutes int
 }
 
+// IncidentDraftConfig holds incident draft defaults; admins can override them at runtime.
+type IncidentDraftConfig struct {
+	// TTLDays is how long an untouched draft lives (0 = never).
+	TTLDays int
+	// ExpiryWarnDays is the window in which the list reports days_to_expiry (default 7). env: INCIDENT_DRAFT_EXPIRY_WARN_DAYS
+	ExpiryWarnDays int
+	// AutoSaveSeconds is how often the form auto-saves a draft with unsaved changes (default 60).
+	// env: INCIDENT_DRAFT_AUTOSAVE_SECONDS
+	AutoSaveSeconds int
+	// PruneIntervalMinutes controls how often the prune runs (default 1440, daily; it also runs at
+	// startup). env: INCIDENT_DRAFT_PRUNE_INTERVAL_MINUTES
+	PruneIntervalMinutes int
+}
+
 type GoalManagementConfig struct {
 	Enabled bool // env: GOAL_MANAGEMENT
 }
@@ -323,6 +362,11 @@ type DatabaseConfig struct {
 	Password string
 	DBName   string
 	SSLMode  string
+
+	MaxOpenConns       int // env: DB_MAX_OPEN_CONNS
+	MaxIdleConns       int // env: DB_MAX_IDLE_CONNS (max idle connections retained in the pool)
+	ConnMaxLifetimeMin int // env: DB_CONN_MAX_LIFETIME_MIN
+	ConnMaxIdleTimeMin int // env: DB_CONN_MAX_IDLE_TIME_MIN
 }
 
 type RedisConfig struct {
@@ -330,6 +374,52 @@ type RedisConfig struct {
 	Port     string
 	Password string
 	DB       int
+}
+
+// NATSConfig is the NATS connection. URL is env: NATS_URL, same env-var style as the database settings.
+type NATSConfig struct {
+	URL string
+}
+
+// RegistryConfig is the Automax Registry origin. Dispatch Management screens
+// are forwarded there; the rows stay in Registry.
+type RegistryConfig struct {
+	BaseURL string // env: REGISTRY_BASE_URL (default http://localhost:8082)
+}
+
+// ZetronConfig drives the fire-station alarm: Automax tells a Zetron Acom
+// console (ICD 025-9595, TCP port 22025) to alert the fire stations a
+// dispatcher picked for an incident. env: ZETRON_*.
+type ZetronConfig struct {
+	Enabled bool   // ZETRON_ENABLED (default false)
+	ACSAddr string // ZETRON_ACS_ADDR host:port of the console CAD interface (e.g. 10.0.5.21:22025)
+	// Encoding of the XML payload: utf16le (default), utf16be or utf8. The ICD
+	// does not state the UTF-16 byte order; confirm with Zetron on site.
+	Encoding string // ZETRON_ENCODING
+	// Requester is written on every request for tracing on the Zetron side.
+	Requester string // ZETRON_REQUESTER (default "automax")
+	// Optional console log-on before the first alarm. Leave the user empty when
+	// an operator keeps the console logged on: logging on from Automax could
+	// take the console away from them.
+	ConsoleUser     string // ZETRON_CONSOLE_USER
+	ConsolePassword string // ZETRON_CONSOLE_PASSWORD (sent in plain text, as the ICD requires)
+	ConsoleProfile  string // ZETRON_CONSOLE_PROFILE
+	// AlarmMode: "status" (default, as Automax 1/2) sends AlarmStatus as a
+	// TETRA status message to the station's radio id on AlarmLine with
+	// AlarmPriority (SendDataMessage). "channel" tunes AlarmLine to the station's radio channel and
+	// sends AlarmPage (SetRadioChannel + SelectLine + InstantPage); "page"
+	// only sends AlarmPage, which Zetron configured per station.
+	AlarmMode string // ZETRON_ALARM_MODE (default "status")
+	// AlarmLine is the ACOM line: the console call line in status mode
+	// (Automax 1/2 AcomConsoleCallLine), the line wired to the station radio
+	// in channel mode.
+	AlarmLine     string // ZETRON_ALARM_LINE
+	AlarmPriority string // ZETRON_ALARM_PRIORITY status mode: normal (default) | preEmptive | emergency
+	AlarmStatus   string // ZETRON_ALARM_STATUS status mode: status code sent (default "40001")
+	// AlarmPage is the instant page to send. "{channel}" is replaced by the
+	// station's channel id, e.g. "FS_{channel}" in page mode.
+	AlarmPage      string // ZETRON_ALARM_PAGE (default "STATION_ALERT")
+	TimeoutSeconds int    // ZETRON_TIMEOUT_SECONDS per console command (default 15)
 }
 
 type MinIOConfig struct {
@@ -383,10 +473,14 @@ type ADBaseerConfig struct {
 	OTPTTLSeconds int
 	// OTPMaxAttempts is how many OTP submissions one challenge allows.
 	OTPMaxAttempts int
-	// ActiveStatuses are the employeeInfo.status values allowed to log in.
+	// ActiveStatuses is no longer used: after the OTP, AD-Baseer's isValid is
+	// the only check (employeeInfo.status is not validated by Automax).
 	ActiveStatuses []string
 	// InsecureSkipVerify disables TLS verification; refused in production.
 	InsecureSkipVerify bool
+	// LogAPI logs every AD-Baseer request and response (credentials, tokens,
+	// OTPs and personal data masked) for troubleshooting.
+	LogAPI bool
 }
 
 func (c ADBaseerConfig) IsMock() bool {
@@ -459,12 +553,38 @@ func Load() *Config {
 			Password: getEnv("DB_PASSWORD", "automax123"),
 			DBName:   getEnv("DB_NAME", "automax"),
 			SSLMode:  getEnv("DB_SSLMODE", "disable"),
+
+			MaxOpenConns:       getEnvAsInt("DB_MAX_OPEN_CONNS", 25),
+			MaxIdleConns:       getEnvAsInt("DB_MAX_IDLE_CONNS", 5),
+			ConnMaxLifetimeMin: getEnvAsInt("DB_CONN_MAX_LIFETIME_MIN", 30),
+			ConnMaxIdleTimeMin: getEnvAsInt("DB_CONN_MAX_IDLE_TIME_MIN", 5),
 		},
 		Redis: RedisConfig{
 			Host:     getEnv("REDIS_HOST", "localhost"),
 			Port:     getEnv("REDIS_PORT", "6379"),
 			Password: getEnv("REDIS_PASSWORD", ""),
 			DB:       getEnvAsInt("REDIS_DB", 0),
+		},
+		NATS: NATSConfig{
+			URL: getEnv("NATS_URL", "nats://localhost:4223"),
+		},
+		Registry: RegistryConfig{
+			BaseURL: getEnv("REGISTRY_BASE_URL", "http://localhost:8082"),
+		},
+		Zetron: ZetronConfig{
+			Enabled:         getEnvAsBool("ZETRON_ENABLED", false),
+			ACSAddr:         getEnv("ZETRON_ACS_ADDR", ""),
+			Encoding:        getEnv("ZETRON_ENCODING", "utf16le"),
+			Requester:       getEnv("ZETRON_REQUESTER", "automax"),
+			ConsoleUser:     getEnv("ZETRON_CONSOLE_USER", ""),
+			ConsolePassword: getEnv("ZETRON_CONSOLE_PASSWORD", ""),
+			ConsoleProfile:  getEnv("ZETRON_CONSOLE_PROFILE", ""),
+			AlarmMode:       getEnv("ZETRON_ALARM_MODE", "status"),
+			AlarmPriority:   getEnv("ZETRON_ALARM_PRIORITY", "normal"),
+			AlarmStatus:     getEnv("ZETRON_ALARM_STATUS", "40001"),
+			AlarmLine:       getEnv("ZETRON_ALARM_LINE", ""),
+			AlarmPage:       getEnv("ZETRON_ALARM_PAGE", "STATION_ALERT"),
+			TimeoutSeconds:  getEnvAsInt("ZETRON_TIMEOUT_SECONDS", 15),
 		},
 		MinIO: MinIOConfig{
 			Endpoint:        getEnv("MINIO_ENDPOINT", "localhost:9000"),
@@ -503,6 +623,7 @@ func Load() *Config {
 			OTPMaxAttempts:     getEnvAsInt("AD_BASEER_OTP_MAX_ATTEMPTS", 3),
 			ActiveStatuses:     getEnvAsStringSlice("AD_BASEER_ACTIVE_STATUSES", []string{"1"}),
 			InsecureSkipVerify: getEnvAsBool("AD_BASEER_INSECURE_SKIP_VERIFY", false),
+			LogAPI:             getEnvAsBool("AD_BASEER_LOG_API", true),
 		},
 		Nafath: NafathConfig{
 			Enabled:            getEnvAsBool("NAFATH_ENABLED", false),
@@ -601,6 +722,12 @@ func Load() *Config {
 			StateCode:       getEnv("AUTO_ASSIGN_STATE_CODE", ""),
 			IntervalMinutes: getEnvAsInt("AUTO_ASSIGN_INTERVAL_MINUTES", 5),
 		},
+		IncidentDraft: IncidentDraftConfig{
+			TTLDays:              getEnvAsInt("INCIDENT_DRAFT_TTL_DAYS", 30),
+			ExpiryWarnDays:       getEnvAsInt("INCIDENT_DRAFT_EXPIRY_WARN_DAYS", 7),
+			AutoSaveSeconds:      getEnvAsInt("INCIDENT_DRAFT_AUTOSAVE_SECONDS", 60),
+			PruneIntervalMinutes: getEnvAsInt("INCIDENT_DRAFT_PRUNE_INTERVAL_MINUTES", 1440),
+		},
 		GoalManagement: GoalManagementConfig{
 			Enabled: getEnvAsBool("GOAL_MANAGEMENT", false),
 		},
@@ -641,6 +768,7 @@ func Load() *Config {
 		SyncDeptAttributesToUser:    getEnvAsBool("SYNC_DEPT_ATTRIBUTES_TO_USER", false),
 		MaxDescriptionLength:        getEnvAsInt("MAX_DESCRIPTION_LENGTH", 500),
 		ClientCode:                  getEnv("CLIENT_CODE", ""),
+		NotifyReporterStateCode:     getEnv("NOTIFY_REPORTER_STATE_CODE", ""),
 		CitizenAttachmentSizeLimit:  getEnv("CITIZEN_ATTACHMENT_SIZE_LIMIT", "5242880"),
 		InternalAttachmentSizeLimit: getEnv("INTERNAL_ATTACHMENT_SIZE_LIMIT", "10485760"),
 		ChatbotURL:                  getEnv("CHATBOT_URL", "https://chatbot.automax.example.com"),

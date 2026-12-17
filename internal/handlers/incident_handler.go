@@ -44,9 +44,11 @@ type IncidentHandler struct {
 	lookupRepo          repository.LookupRepository
 	validator           *validator.Validate
 	cfg                 *config.Config
+	dispatch            *DispatchProxy
 	configAttachments   *services.ConfigAttachmentService
 	actionLogSvc        services.ActionLogService
 	notificationService *services.NotificationService
+	draftService        services.IncidentDraftService
 }
 
 func NewIncidentHandler(service services.IncidentService, userService services.UserService, userRepo repository.UserRepository, incidentRepo repository.IncidentRepository, workflowRepo repository.WorkflowRepository, locationRepo repository.LocationRepository, classificationRepo repository.ClassificationRepository, storage *storage.MinIOStorage, presenceService services.PresenceService, cfg *config.Config) *IncidentHandler {
@@ -62,20 +64,18 @@ func NewIncidentHandler(service services.IncidentService, userService services.U
 		presenceService:    presenceService,
 		validator:          validator.New(),
 		cfg:                cfg,
+		dispatch:           NewDispatchProxy(cfg.Registry.BaseURL),
 	}
+}
+
+// SetDraftService lets POST /incidents publish a draft.
+func (h *IncidentHandler) SetDraftService(svc services.IncidentDraftService) {
+	h.draftService = svc
 }
 
 // SetNotificationService wires in the notification service used for template-based SMS.
 func (h *IncidentHandler) SetNotificationService(svc *services.NotificationService) {
 	h.notificationService = svc
-}
-
-// maskMobileForLog keeps only the last 3 digits so logs never carry a full phone number.
-func maskMobileForLog(m string) string {
-	if len(m) <= 3 {
-		return "***"
-	}
-	return strings.Repeat("*", len(m)-3) + m[len(m)-3:]
 }
 
 // SetIvrSmsLinkRepo wires in the IvrSmsLinkRepository for SMS link lifecycle management.
@@ -175,6 +175,18 @@ func (h *IncidentHandler) CreateIncident(c *fiber.Ctx) error {
 		validationErrors["alternate_mobile"] = i18n.T(c.UserContext(), "alternate_mobile_same_as_primary")
 	}
 
+	// Nazaha fields are checked for Nazaha and dropped for other clients.
+	if h.cfg.IsNazaha() {
+		if validationErrors == nil {
+			validationErrors = map[string]string{}
+		}
+		if err := h.prepareNazahaCreate(c.UserContext(), &req, validationErrors); err != nil {
+			return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+		}
+	} else {
+		req.ClearNazahaFields()
+	}
+
 	if strings.EqualFold(strings.TrimSpace(h.cfg.ClientCode), constants.CLIENT_CODE.EPM940) {
 		if utf8.RuneCountInString(req.Description) > h.cfg.MaxDescriptionLength {
 			if validationErrors == nil {
@@ -205,11 +217,26 @@ func (h *IncidentHandler) CreateIncident(c *fiber.Ctx) error {
 
 	userID := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
 
+	if req.DraftID != "" && h.draftService != nil {
+		// Publishing a draft: the normal create, plus the draft is removed in the same transaction.
+		draftID, _ := uuid.Parse(req.DraftID) // format checked by validation above
+		draft, derr := h.draftService.Get(c.UserContext(), draftID, userID)
+		if derr != nil {
+			if errors.Is(derr, services.ErrDraftNotFound) {
+				return ErrorResponseWithKey(c, fiber.StatusNotFound, "incident_draft_not_found", req.Source)
+			}
+			return utils.InternalErrorResponse(c, derr, i18n.T(c.UserContext(), "internal_server_error"))
+		}
+		req.DraftNumber = draft.DraftNumber
+	}
 	incident, err := h.service.CreateIncident(c.UserContext(), &req, userID)
 	if err != nil {
 		fmt.Println("error:", err)
 
 		switch {
+		case errors.Is(err, services.ErrDraftNotFound):
+			return ErrorResponseWithKey(c, fiber.StatusNotFound, "incident_draft_not_found", req.Source)
+
 		case errors.Is(err, services.ErrDuplicateIncident):
 			return ErrorResponseWithKey(c, fiber.StatusConflict, "duplicate_incident", req.Source)
 
@@ -223,6 +250,10 @@ func (h *IncidentHandler) CreateIncident(c *fiber.Ctx) error {
 			errors.Is(err, services.ErrClassificationNotFound),
 			errors.Is(err, services.ErrLocationNotSelectable),
 			errors.Is(err, services.ErrClassificationNotSelectable):
+			return ErrorResponseWithKey(c, fiber.StatusBadRequest, err.Error(), req.Source)
+
+		// Nazaha: report a workflow without states as a bad request.
+		case h.cfg.IsNazaha() && errors.Is(err, services.ErrEmptyWorkflow):
 			return ErrorResponseWithKey(c, fiber.StatusBadRequest, err.Error(), req.Source)
 
 		// Per-workflow required-field failures discovered after the workflow
@@ -698,7 +729,7 @@ func (h *IncidentHandler) scopeIncidentFilterToUser(c *fiber.Ctx, filter *models
 
 	isUnscoped := user != nil && (user.IsSuperAdmin || (!restrictAdminRole && user.HasRole("admin")))
 
-	if filter.ReporterPhoneSearch != "" && user != nil && !user.IsSuperAdmin && !user.HasPermission("incidents:filter_reporter_phone") {
+	if (filter.ReporterPhoneSearch != "" || filter.CallerNumberSearch != "") && user != nil && !user.IsSuperAdmin && !user.HasPermission("incidents:filter_reporter_phone") {
 		return true, utils.ErrorResponse(c, fiber.StatusForbidden, i18n.T(c.UserContext(), "insufficient_permissions_reporter_phone"))
 	}
 
@@ -844,6 +875,26 @@ func (h *IncidentHandler) listIncidentsCore(c *fiber.Ctx, filter *models.Inciden
 
 	if handled, err := h.scopeIncidentFilterToUser(c, filter); handled {
 		return err
+	}
+
+	if filter.UnitID != "" {
+		ids, err := h.dispatch.FetchUnitIncidentIDs(c.UserContext(), filter.UnitID)
+		if err != nil {
+			log.Printf("dispatch unit incidents lookup failed: %v", err)
+			return ErrorResponseWithKey(c, fiber.StatusBadGateway, "internal_server_error")
+		}
+		if len(ids) == 0 {
+			// An empty IN filter would be skipped and return everything.
+			return c.JSON(fiber.Map{
+				"success":     true,
+				"data":        []models.IncidentResponse{},
+				"page":        filter.Page,
+				"limit":       filter.Limit,
+				"total_items": 0,
+				"total_pages": 0,
+			})
+		}
+		filter.IncidentIDs = ids
 	}
 
 	incidents, total, err := h.service.ListIncidents(c.UserContext(), filter)
@@ -1106,6 +1157,19 @@ func (h *IncidentHandler) UpdateIncident(c *fiber.Ctx) error {
 			"errors":  validationErrors,
 		})
 	}
+	// Nazaha: check the Nazaha fields of the edit.
+	if h.cfg.IsNazaha() {
+		status, fieldErrors, err := h.checkNazahaEdit(c, id, &req)
+		if err != nil {
+			return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+		}
+		if status == fiber.StatusForbidden {
+			return utils.ErrorResponse(c, fiber.StatusForbidden, i18n.T(c.UserContext(), "insufficient_permissions"))
+		}
+		if len(fieldErrors) != 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "errors": fieldErrors})
+		}
+	}
 	clientCode := strings.TrimSpace(h.cfg.ClientCode)
 	if strings.EqualFold(req.Source, constants.INCIDENT_SOURCE.IVR) && strings.EqualFold(clientCode, constants.CLIENT_CODE.EPM940) {
 		if req.Source == "" || req.Source != constants.INCIDENT_SOURCE.IVR {
@@ -1133,6 +1197,10 @@ func (h *IncidentHandler) UpdateIncident(c *fiber.Ctx) error {
 		}
 		if errors.Is(err, services.ErrAssigneeLocked) {
 			return assigneeLockedResponse(c, err)
+		}
+		var fieldErrors services.IncidentFieldErrors
+		if errors.As(err, &fieldErrors) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "errors": fieldErrors})
 		}
 		// Hierarchy rejections are the caller's mistake, not a server fault. Each
 		// sentinel's message is its i18n key.
@@ -1284,12 +1352,30 @@ func (h *IncidentHandler) ExecuteTransition(c *fiber.Ctx) error {
 		})
 	}
 
+	// Assigning a unit writes to Registry, which the dispatch routes guard
+	// with dispatch:update; incidents:transition alone must not allow it.
+	// Checked before the transition so a refused request changes nothing.
+	req.UnitID = strings.TrimSpace(req.UnitID)
+	if req.UnitID != "" {
+		user, ok := c.Locals(constants.ContextKeys.User).(*models.User)
+		if !ok || user == nil || !user.HasPermission("dispatch:update") {
+			return utils.ErrorResponse(c, fiber.StatusForbidden, "dispatch:update permission is required to assign a unit")
+		}
+	}
+
 	userID := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
 	roleIDs := h.getUserRoleIDs(c)
 
 	incident, err := h.service.ExecuteTransition(c.UserContext(), id, &req, userID, roleIDs)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+	}
+
+	if req.UnitID != "" {
+		// The transition is already committed, so a Registry failure is only logged.
+		if err := h.dispatch.SetResourceIncident(c.UserContext(), req.UnitID, &id); err != nil {
+			log.Printf("dispatch: set unit %s incident %s failed: %v", req.UnitID, id, err)
+		}
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "transition_executed"), incident)
@@ -2533,9 +2619,9 @@ func (h *IncidentHandler) RequestCitizenInfo(c *fiber.Ctx) error {
 	status := "sent"
 	if smsErr != nil {
 		status = "failed"
-		log.Printf("REQUEST-INFO-SMS: Failed for incident %s to %s: %v", incident.IncidentNumber, maskMobileForLog(mobile), smsErr)
+		log.Printf("REQUEST-INFO-SMS: Failed for incident %s to %s: %v", incident.IncidentNumber, utils.MaskContact(mobile), smsErr)
 	} else {
-		log.Printf("REQUEST-INFO-SMS: Sent via template to %s for incident %s", maskMobileForLog(mobile), incident.IncidentNumber)
+		log.Printf("REQUEST-INFO-SMS: Sent via template to %s for incident %s", utils.MaskContact(mobile), incident.IncidentNumber)
 	}
 
 	// Track IVR SMS link: deactivate old links, create new record.

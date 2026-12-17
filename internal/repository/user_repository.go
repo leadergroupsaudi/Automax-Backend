@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/automax/backend/internal/config"
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/pkg/constants"
 	"github.com/automax/backend/pkg/utils"
@@ -26,7 +27,7 @@ type UserRepository interface {
 	Update(ctx context.Context, user *models.User) error
 	UpdateLastLogin(ctx context.Context, id uuid.UUID) error
 	Delete(ctx context.Context, id uuid.UUID) error
-	List(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, strictDepartment ...bool) ([]models.User, int64, error)
+	List(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, isActive *bool, strictDepartment ...bool) ([]models.User, int64, error)
 	ListByDepartment(ctx context.Context, departmentID uuid.UUID, page, limit int) ([]models.User, int64, error)
 	ExistsByEmail(ctx context.Context, email string) (bool, error)
 	ExistsByUsername(ctx context.Context, username string) (bool, error)
@@ -62,17 +63,19 @@ type UserRepository interface {
 	IsUserOnline(ctx context.Context, userID uuid.UUID) (bool, error)
 	ExistsByPhone(ctx context.Context, phone string, excludeUserID uuid.UUID) (bool, error)
 	ExistsByNationalID(ctx context.Context, nationalID string) (bool, error)
+	FindByNationalID(ctx context.Context, nationalID string) (*models.User, error)
 	FindByNationalIDForLogin(ctx context.Context, nationalID string) (*models.User, error)
 	ExistsByPhoneAndName(ctx context.Context, phone string, name ...string) (bool, error)
 	CountAssignedIncidents(ctx context.Context, userID uuid.UUID) (int64, error)
 }
 
 type userRepository struct {
-	db *gorm.DB
+	db  *gorm.DB
+	cfg *config.Config
 }
 
-func NewUserRepository(db *gorm.DB) UserRepository {
-	return &userRepository{db: db}
+func NewUserRepository(db *gorm.DB, cfg *config.Config) UserRepository {
+	return &userRepository{db: db, cfg: cfg}
 }
 
 func (r *userRepository) Create(ctx context.Context, user *models.User) error {
@@ -267,7 +270,7 @@ func (r *userRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return r.db.WithContext(ctx).Delete(&models.User{}, "id = ?", id).Error
 }
 
-func (r *userRepository) List(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, strictDepartment ...bool) ([]models.User, int64, error) {
+func (r *userRepository) List(ctx context.Context, page, limit int, search, phone, extension, callStatus string, roleIDs, departmentIDs, locationIDs, classificationIDs []uuid.UUID, withIncident, withIVR bool, isActive *bool, strictDepartment ...bool) ([]models.User, int64, error) {
 	var users []models.User
 	var total int64
 
@@ -275,8 +278,20 @@ func (r *userRepository) List(ctx context.Context, page, limit int, search, phon
 	hasFilters := len(roleIDs) > 0 || len(departmentIDs) > 0 || len(locationIDs) > 0 || len(classificationIDs) > 0
 	isStrict := len(strictDepartment) > 0 && strictDepartment[0]
 
-	// Build base query with search + join filters
-	base := r.db.WithContext(ctx).Model(&models.User{})
+	// Build base query with search + join filters.
+	// A deleted account is kept with is_active=false, so it stays out of the
+	// admin user list, the driver role list, and the unit driver dropdown.
+	base := r.db.WithContext(ctx).Model(&models.User{}).Where("users.is_active = ?", true)
+	if withIVR && r.cfg != nil && r.cfg.IsNazaha() {
+		// Nazaha Contacts module: citizens only (citizen role and no other), no internal users.
+		// Citizens have no department/location/classification, so the access scope is skipped.
+		citizen := strings.ToLower(constants.ROLES.CITIZEN)
+		base = base.Where("users.is_super_admin = ?", false).
+			Where("EXISTS (SELECT 1 FROM user_roles cur JOIN roles cr ON cr.id = cur.role_id WHERE cur.user_id = users.id AND cr.is_active AND LOWER(cr.code) = ?)", citizen).
+			Where("NOT EXISTS (SELECT 1 FROM user_roles cur JOIN roles cr ON cr.id = cur.role_id WHERE cur.user_id = users.id AND cr.is_active AND LOWER(cr.code) <> ?)", citizen)
+		departmentIDs, locationIDs, classificationIDs = nil, nil, nil
+		hasFilters = len(roleIDs) > 0
+	}
 	if !withIVR {
 		// CreateIncident (incident_service.go) auto-registers a citizen user for
 		// unauthenticated channels, generating email as "<sourceSlug>_<phone>_<epoch>@domain"
@@ -987,6 +1002,15 @@ func (r *userRepository) ExistsByNationalID(ctx context.Context, nationalID stri
 	var count int64
 	err := r.db.WithContext(ctx).Model(&models.User{}).Where("national_id = ?", nationalID).Count(&count).Error
 	return count > 0, err
+}
+
+// FindByNationalID returns the user with this national ID, or gorm.ErrRecordNotFound.
+func (r *userRepository) FindByNationalID(ctx context.Context, nationalID string) (*models.User, error) {
+	var user models.User
+	if err := r.db.WithContext(ctx).First(&user, "national_id = ?", nationalID).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
 }
 
 // CountAssignedIncidents returns how many live (non-deleted) incidents the user is

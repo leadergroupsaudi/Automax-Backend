@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/automax/backend/internal/config"
+	pkgUtils "github.com/automax/backend/pkg/utils"
 	"github.com/google/uuid"
 )
 
@@ -77,7 +78,7 @@ func (c *momraClient) SendSMSByTemplateIDDetailed(ctx context.Context, mobile st
 		return nil, err
 	}
 
-	maskedMobile := maskMobile(mobile)
+	maskedMobile := pkgUtils.MaskContact(mobile)
 	tag := smsLogTag(ctx)
 	// Same body as sent to Amana, only the mobile number is masked.
 	logPayload, _ := json.Marshal(map[string]any{"MobileNumber": maskedMobile, "TemplateID": templateID, "Variables": variables})
@@ -94,7 +95,7 @@ func (c *momraClient) SendSMSByTemplateIDDetailed(ctx context.Context, mobile st
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
-		log.Printf("[SMS] provider=amana stage=request %s POST %s to=%s template_id=%d variables=%d attempt=%d", tag, amanaSMSSendPath, maskedMobile, templateID, len(variables), attempt+1)
+		log.Printf("[SMS] provider=amana stage=request %s POST %s to=%s template_id=%d variables=%d attempt=%d body=%s", tag, req.URL.String(), maskedMobile, templateID, len(variables), attempt+1, logPayload)
 		start := time.Now()
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
@@ -104,7 +105,7 @@ func (c *momraClient) SendSMSByTemplateIDDetailed(ctx context.Context, mobile st
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		res := &AmanaSMSResult{StatusCode: resp.StatusCode, Response: c.safeExcerpt(body)}
-		log.Printf("[SMS] provider=amana stage=response %s status=%d in %s to=%s template_id=%d", tag, resp.StatusCode, time.Since(start), maskedMobile, templateID)
+		log.Printf("[SMS] provider=amana stage=response %s status=%d in %s to=%s template_id=%d body=%s", tag, resp.StatusCode, time.Since(start), maskedMobile, templateID, c.redact(strings.Join(strings.Fields(string(body)), " ")))
 
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			log.Printf("[SMS] provider=amana stage=response %s 401 unauthorized — dropping cached token and retrying once", tag)
@@ -210,19 +211,67 @@ func ExtractPlaceholders(body string) []string {
 	return out
 }
 
-// maskMobile keeps only the last 3 digits so logs never carry a full phone number.
-func maskMobile(m string) string {
-	if len(m) <= 3 {
-		return "***"
-	}
-	return strings.Repeat("*", len(m)-3) + m[len(m)-3:]
-}
-
-// maskPhones applies maskMobile to each number for safe logging.
+// maskPhones masks each number for safe logging.
 func maskPhones(phones []string) []string {
 	out := make([]string, len(phones))
 	for i, p := range phones {
-		out[i] = maskMobile(p)
+		out[i] = pkgUtils.MaskContact(p)
 	}
 	return out
+}
+
+// ApplyVariableDefaults adds the template's configured values (a JSON object) to the variables the
+// code supplied. A configured value is one of:
+//   - a fixed text:          {"days_remaining":"2"}
+//   - another system value:  {"ref_no":"{{incident_number}}"}  (maps a new name to a value the code already sends)
+//
+// A value from code always wins; the configured value is used only when the code did not supply that
+// variable, or supplied it empty. Returns a new map; the caller's map is untouched.
+func ApplyVariableDefaults(variables map[string]string, defaultsJSON string) map[string]string {
+	if strings.TrimSpace(defaultsJSON) == "" {
+		return variables
+	}
+	var defaults map[string]string
+	if err := json.Unmarshal([]byte(defaultsJSON), &defaults); err != nil || len(defaults) == 0 {
+		return variables
+	}
+	merged := make(map[string]string, len(variables)+len(defaults))
+	for k, v := range variables {
+		merged[k] = v
+	}
+	for name, value := range defaults {
+		if ref, ok := variableReference(value); ok {
+			value = lookupFold(variables, ref) // only values the code supplied; "" if there is none
+		}
+		key := name
+		for k := range merged { // names are not case-sensitive
+			if strings.EqualFold(k, name) {
+				key = k
+				break
+			}
+		}
+		if strings.TrimSpace(merged[key]) == "" && value != "" { // missing or empty: use the configured value
+			merged[key] = value
+		}
+	}
+	return merged
+}
+
+// variableReference reports whether value is "{{name}}" and returns name.
+func variableReference(value string) (string, bool) {
+	v := strings.TrimSpace(value)
+	if strings.HasPrefix(v, "{{") && strings.HasSuffix(v, "}}") {
+		return strings.TrimPrefix(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(v, "{{"), "}}")), "."), true
+	}
+	return "", false
+}
+
+// lookupFold finds a variable by name, ignoring letter case.
+func lookupFold(vars map[string]string, name string) string {
+	for k, v := range vars {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return ""
 }

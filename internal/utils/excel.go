@@ -2,6 +2,8 @@ package utils
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -34,6 +36,26 @@ type WorkbookConfig struct {
 	ActiveSheet  string
 	Instructions *InstructionConfig
 	Sheets       []SheetConfig
+	// Lists, when set, adds a read-only sheet (ListsSheet, default "Lists")
+	// as the last sheet, with one column per list. Each list becomes a
+	// workbook name that a DropdownConfig.Source can point to.
+	ListsSheet string
+	Lists      []ListConfig
+}
+
+// ListConfig is one dropdown source on the Lists sheet: the fixed Values
+// first, then Formulas (each returns a value or ""; non-empty results must
+// come first, e.g. a compacted copy of a column the user fills in). The
+// workbook name Name covers only the non-empty cells.
+type ListConfig struct {
+	Name     string
+	Title    LocalizedText
+	Values   []string
+	Formulas []string
+	// Lookup lists are columns of a lookup table read with INDEX/MATCH
+	// (several lists side by side, row for row). Their name covers every
+	// written row, blanks included, so the columns stay aligned.
+	Lookup bool
 }
 
 type SheetConfig struct {
@@ -43,6 +65,20 @@ type SheetConfig struct {
 	DataRows         int // number of data rows; validations cover rows 2 through DataRows+1
 	FreezeHeader     bool
 	AutoFilter       bool
+	// ConditionalFills colour data cells by a per-row rule, e.g. grey out
+	// the cells a row does not use.
+	ConditionalFills []ConditionalFill
+}
+
+// ConditionalFill colours the data cells of the columns Keys when Formula is
+// true. Formula is an Excel formula without the leading "=", written for row
+// 2 with relative row references (e.g. `$K2="Target Range"`); "{col:key}" is
+// replaced by the letter of the column with that key.
+type ConditionalFill struct {
+	Keys      []string
+	Formula   string
+	Fill      string // background, hex RGB
+	FontColor string // optional, hex RGB
 }
 
 type ColumnConfig struct {
@@ -51,11 +87,43 @@ type ColumnConfig struct {
 	Width    float64
 	Required bool // required: header gets a red (*) marker
 	Dropdown *DropdownConfig
+	// HeaderColor is the header fill (hex RGB, e.g. "1F6F78"); empty uses
+	// the default dark blue.
+	HeaderColor string
+	// Hint is shown as an input message when a cell in the column is
+	// selected (columns without a dropdown).
+	Hint LocalizedText
+	// Formula, when set, is written into the column's data cells (rows 2 to
+	// FormulaRows+1, default all data rows); "{row}" is replaced by the row
+	// number. Used to fill a cell automatically from another one on the
+	// row; the user can still type over it.
+	Formula     string
+	FormulaRows int
+	// AllowIf, for a column without a dropdown, refuses a typed value on
+	// rows where this formula is false (same form as ConditionalFill.Formula:
+	// row 2, relative row references, "{col:key}" for column letters).
+	// AllowIfError is the message shown. Excel checks typed values only,
+	// not pasted ones, so the importer must still enforce the rule.
+	AllowIf      string
+	AllowIfError LocalizedText
+	// Hidden hides the column (e.g. a helper column of formulas that other
+	// columns' dropdowns read).
+	Hidden bool
+	// Text formats the column's data cells as Text, so Excel keeps a typed
+	// value such as "2026-01" instead of turning it into a date.
+	Text bool
 }
 
 type DropdownConfig struct {
-	Values      []string
-	ValuesAR    []string
+	Values   []string
+	ValuesAR []string
+	// Source is a workbook name from WorkbookConfig.Lists, or a formula
+	// returning a range (row 2, relative row references, "{col:key}" for
+	// column letters; at most 255 characters); it replaces Values/ValuesAR.
+	Source string
+	// AllowOther shows a warning instead of refusing a value that is not
+	// in the list.
+	AllowOther  bool
 	PromptTitle LocalizedText
 	Prompt      LocalizedText
 	ErrorTitle  LocalizedText
@@ -146,6 +214,12 @@ func GenerateExcelTemplate(cfg WorkbookConfig) ([]byte, error) {
 		}
 		if err := writeSheet(f, styles, cfg.Language, sheet); err != nil {
 			return nil, fmt.Errorf("writing sheet %q: %w", sheet.Name, err)
+		}
+	}
+
+	if len(cfg.Lists) > 0 {
+		if err := writeLists(f, styles, cfg); err != nil {
+			return nil, err
 		}
 	}
 
@@ -253,7 +327,13 @@ func writeSheet(f *excelize.File, styles excelStyles, lang Language, cfg SheetCo
 		if err := f.SetCellValue(cfg.Name, cell, label); err != nil {
 			return err
 		}
-		if err := f.SetCellStyle(cfg.Name, cell, cell, styles.header); err != nil {
+		headerStyle := styles.header
+		if col.HeaderColor != "" {
+			if headerStyle, err = headerStyleWithColor(f, col.HeaderColor); err != nil {
+				return err
+			}
+		}
+		if err := f.SetCellStyle(cfg.Name, cell, cell, headerStyle); err != nil {
 			return err
 		}
 		if col.Required && label != "" {
@@ -276,6 +356,11 @@ func writeSheet(f *excelize.File, styles excelStyles, lang Language, cfg SheetCo
 		}
 		if err := f.SetColWidth(cfg.Name, name, name, width); err != nil {
 			return err
+		}
+		if col.Hidden {
+			if err := f.SetColVisible(cfg.Name, name, false); err != nil {
+				return err
+			}
 		}
 	}
 	if len(cfg.Columns) > 0 {
@@ -302,23 +387,96 @@ func writeSheet(f *excelize.File, styles excelStyles, lang Language, cfg SheetCo
 		rows = 4999
 	}
 	for i, col := range cfg.Columns {
-		if col.Dropdown == nil {
-			continue
-		}
-		values := col.Dropdown.Values
-		if lang == LanguageArabic && len(col.Dropdown.ValuesAR) > 0 {
-			values = col.Dropdown.ValuesAR
-		}
-		if len(values) == 0 {
+		if !col.Text {
 			continue
 		}
 		name, err := excelize.ColumnNumberToName(i + 1)
 		if err != nil {
 			return err
 		}
+		textStyle, err := f.NewStyle(&excelize.Style{NumFmt: 49}) // "@"
+		if err != nil {
+			return err
+		}
+		if err := f.SetCellStyle(cfg.Name, name+"2", fmt.Sprintf("%s%d", name, rows+1), textStyle); err != nil {
+			return err
+		}
+	}
+	for i, col := range cfg.Columns {
+		if col.Formula == "" {
+			continue
+		}
+		name, err := excelize.ColumnNumberToName(i + 1)
+		if err != nil {
+			return err
+		}
+		n := col.FormulaRows
+		if n <= 0 || n > rows {
+			n = rows
+		}
+		for r := 2; r <= n+1; r++ {
+			if err := f.SetCellFormula(cfg.Name, fmt.Sprintf("%s%d", name, r), strings.ReplaceAll(col.Formula, "{row}", strconv.Itoa(r))); err != nil {
+				return err
+			}
+		}
+	}
+	for i, col := range cfg.Columns {
+		name, err := excelize.ColumnNumberToName(i + 1)
+		if err != nil {
+			return err
+		}
+		if col.Dropdown == nil {
+			if col.AllowIf != "" {
+				// One validation per cell: the rule plus the column's hint.
+				formula, err := resolveColumnRefs(cfg, col.AllowIf)
+				if err != nil {
+					return err
+				}
+				if len([]rune(formula)) > 255 { // Excel's limit for a validation formula
+					return fmt.Errorf("typing rule for %s: formula is %d characters, Excel allows 255", col.Key, len([]rune(formula)))
+				}
+				dv := excelize.NewDataValidation(true)
+				dv.Sqref = fmt.Sprintf("%s2:%s%d", name, name, rows+1)
+				dv.Type = "custom"
+				dv.Formula1 = xmlTextEscaper.Replace(formula) // written into the XML as-is
+				if hint := col.Hint.For(lang); hint != "" {
+					dv.SetInput(col.Name.For(lang), hint)
+				}
+				dv.SetError(excelize.DataValidationErrorStyleStop, col.Name.For(lang), col.AllowIfError.For(lang))
+				if err := f.AddDataValidation(cfg.Name, dv); err != nil {
+					return err
+				}
+				continue
+			}
+			if hint := col.Hint.For(lang); hint != "" {
+				dv := excelize.NewDataValidation(true)
+				dv.Sqref = fmt.Sprintf("%s2:%s%d", name, name, rows+1)
+				dv.SetInput(col.Name.For(lang), hint)
+				if err := f.AddDataValidation(cfg.Name, dv); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		values := col.Dropdown.Values
+		if lang == LanguageArabic && len(col.Dropdown.ValuesAR) > 0 {
+			values = col.Dropdown.ValuesAR
+		}
+		if len(values) == 0 && col.Dropdown.Source == "" {
+			continue
+		}
 		dv := excelize.NewDataValidation(true)
 		dv.Sqref = fmt.Sprintf("%s2:%s%d", name, name, rows+1)
-		if err := dv.SetDropList(values); err != nil {
+		if col.Dropdown.Source != "" {
+			source, err := resolveColumnRefs(cfg, col.Dropdown.Source)
+			if err != nil {
+				return err
+			}
+			if len([]rune(source)) > 255 { // Excel's limit for a validation formula
+				return fmt.Errorf("dropdown for %s: source formula is %d characters, Excel allows 255", col.Key, len([]rune(source)))
+			}
+			dv.SetSqrefDropList(xmlTextEscaper.Replace(source)) // written into the XML as-is
+		} else if err := dv.SetDropList(values); err != nil {
 			return fmt.Errorf("dropdown for %s: %w", col.Key, err)
 		}
 		promptTitle := col.Dropdown.PromptTitle.For(lang)
@@ -347,13 +505,93 @@ func writeSheet(f *excelize.File, styles excelStyles, lang Language, cfg SheetCo
 				errorText = "اختر أحد الخيارات: " + strings.Join(values, ", ")
 			}
 		}
-		dv.SetError(excelize.DataValidationErrorStyleStop, errorTitle, errorText)
+		errorStyle := excelize.DataValidationErrorStyleStop
+		if col.Dropdown.AllowOther {
+			errorStyle = excelize.DataValidationErrorStyleWarning
+		}
+		dv.SetError(errorStyle, errorTitle, errorText)
 		if err := f.AddDataValidation(cfg.Name, dv); err != nil {
 			return err
 		}
 	}
+	return writeConditionalFills(f, cfg, rows)
+}
+
+// writeConditionalFills adds the sheet's ConditionalFills as formula-based
+// conditional formatting over rows 2 to rows+1.
+func writeConditionalFills(f *excelize.File, cfg SheetConfig, rows int) error {
+	if len(cfg.ConditionalFills) == 0 {
+		return nil
+	}
+	letter, err := columnLetters(cfg)
+	if err != nil {
+		return err
+	}
+	for _, cf := range cfg.ConditionalFills {
+		formula, err := resolveColumnRefs(cfg, cf.Formula)
+		if err != nil {
+			return err
+		}
+		style := &excelize.Style{Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{cf.Fill}}}
+		if cf.FontColor != "" {
+			style.Font = &excelize.Font{Color: cf.FontColor}
+		}
+		id, err := f.NewConditionalStyle(style)
+		if err != nil {
+			return err
+		}
+		for _, key := range cf.Keys {
+			l, ok := letter[key]
+			if !ok {
+				return fmt.Errorf("conditional fill on sheet %s: unknown column %q", cfg.Name, key)
+			}
+			if err := f.SetConditionalFormat(cfg.Name, fmt.Sprintf("%s2:%s%d", l, l, rows+1),
+				[]excelize.ConditionalFormatOptions{{Type: "formula", Criteria: formula, Format: &id}}); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
+
+// columnLetters maps the sheet's column keys to their letters.
+func columnLetters(cfg SheetConfig) (map[string]string, error) {
+	letter := make(map[string]string, len(cfg.Columns))
+	for i, col := range cfg.Columns {
+		name, err := excelize.ColumnNumberToName(i + 1)
+		if err != nil {
+			return nil, err
+		}
+		letter[col.Key] = name
+	}
+	return letter, nil
+}
+
+var columnRefRe = regexp.MustCompile(`\{col:([A-Za-z0-9_]+)\}`)
+
+// resolveColumnRefs replaces "{col:key}" in a formula with the column letter.
+func resolveColumnRefs(cfg SheetConfig, formula string) (string, error) {
+	letter, err := columnLetters(cfg)
+	if err != nil {
+		return "", err
+	}
+	var missing string
+	out := columnRefRe.ReplaceAllStringFunc(formula, func(m string) string {
+		key := columnRefRe.FindStringSubmatch(m)[1]
+		if l, ok := letter[key]; ok {
+			return l
+		}
+		missing = key
+		return m
+	})
+	if missing != "" {
+		return "", fmt.Errorf("sheet %s: formula refers to unknown column %q", cfg.Name, missing)
+	}
+	return out, nil
+}
+
+// xmlTextEscaper escapes a formula that excelize writes into the XML as-is.
+var xmlTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func writeNumberedSections(f *excelize.File, styles excelStyles, lang Language, cfg SheetConfig) error {
 	if err := f.SetColWidth(cfg.Name, "A", "A", 6); err != nil {
@@ -486,4 +724,79 @@ func setCell(f *excelize.File, sheet string, col, row int, value interface{}, st
 		return err
 	}
 	return f.SetCellStyle(sheet, cell, cell, style)
+}
+
+func headerStyleWithColor(f *excelize.File, color string) (int, error) {
+	return f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Color: "FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{color}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+		Border: []excelize.Border{
+			{Type: "left", Color: "B4C6E7", Style: 1},
+			{Type: "right", Color: "B4C6E7", Style: 1},
+			{Type: "top", Color: "B4C6E7", Style: 1},
+			{Type: "bottom", Color: "B4C6E7", Style: 1},
+		},
+	})
+}
+
+// writeLists adds the read-only Lists sheet: one column per list, fixed
+// values then formulas, and a workbook name per list that covers only its
+// non-empty cells (so dropdowns show no trailing blanks).
+func writeLists(f *excelize.File, styles excelStyles, cfg WorkbookConfig) error {
+	sheet := cfg.ListsSheet
+	if sheet == "" {
+		sheet = "Lists"
+	}
+	if _, err := f.NewSheet(sheet); err != nil {
+		return fmt.Errorf("creating sheet %q: %w", sheet, err)
+	}
+	for i, list := range cfg.Lists {
+		col, err := excelize.ColumnNumberToName(i + 1)
+		if err != nil {
+			return err
+		}
+		if err := setCell(f, sheet, i+1, 1, list.Title.For(cfg.Language), styles.header); err != nil {
+			return err
+		}
+		if err := f.SetColWidth(sheet, col, col, 34); err != nil {
+			return err
+		}
+		row := 2
+		for _, v := range list.Values {
+			if err := f.SetCellStr(sheet, fmt.Sprintf("%s%d", col, row), v); err != nil {
+				return err
+			}
+			row++
+		}
+		for _, formula := range list.Formulas {
+			if err := f.SetCellFormula(sheet, fmt.Sprintf("%s%d", col, row), formula); err != nil {
+				return err
+			}
+			row++
+		}
+		last := row - 1
+		if last < 2 {
+			last = 2
+		}
+		// COUNTIF "?*" counts text of at least one character, so formula
+		// results of "" are left out.
+		ref := fmt.Sprintf("OFFSET('%[1]s'!$%[2]s$2,0,0,MAX(1,COUNTIF('%[1]s'!$%[2]s$2:$%[2]s$%[3]d,\"?*\")),1)", sheet, col, last)
+		if list.Lookup {
+			ref = fmt.Sprintf("'%[1]s'!$%[2]s$2:$%[2]s$%[3]d", sheet, col, last)
+		}
+		if err := f.SetDefinedName(&excelize.DefinedName{Name: list.Name, RefersTo: ref}); err != nil {
+			return fmt.Errorf("defining list %q: %w", list.Name, err)
+		}
+	}
+	if err := f.SetPanes(sheet, &excelize.Panes{Freeze: true, YSplit: 1, TopLeftCell: "A2", ActivePane: "bottomLeft"}); err != nil {
+		return err
+	}
+	if err := f.ProtectSheet(sheet, &excelize.SheetProtectionOptions{SelectLockedCells: true, SelectUnlockedCells: true}); err != nil {
+		return err
+	}
+	// Formulas are written without cached results; have Excel compute them
+	// when the file is opened.
+	full := true
+	return f.SetCalcProps(&excelize.CalcPropsOptions{FullCalcOnLoad: &full})
 }

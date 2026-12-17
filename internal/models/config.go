@@ -310,6 +310,7 @@ func AbsolutizeAttachmentValue(value datatypes.JSON, baseURL string) datatypes.J
 // ConfigSettingsAttachmentsModule is the config module whose public entries are returned
 // inside the settings response (settings_attachments).
 const ConfigSettingsAttachmentsModule = "settings-attachments"
+const ConfigSettingsModule = "settings"
 
 // ConfigBriefResponse is the minimal view of a config: name, value and timestamps. It is the internal
 // shape ConfigService.ListPublicByModule returns; the settings response reduces it to name -> URL.

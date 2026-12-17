@@ -43,6 +43,41 @@ var errorLogRules = []errorLogRule{
 		action:  IncidentActionName,
 		related: IncidentRelated,
 	},
+	// Incident drafts: save failed.
+	{
+		methods: []string{fiber.MethodPost, fiber.MethodPut},
+		path:    regexp.MustCompile(`^/api/v1/incident-drafts(/[0-9a-fA-F-]{36})?/?$`),
+		module:  models.ErrorModuleIncident,
+		action: func(c *fiber.Ctx) string {
+			if c.Method() == fiber.MethodPost {
+				return "Save draft"
+			}
+			return "Update draft"
+		},
+		related: DraftRelated,
+	},
+	// Draft attachments: upload failed.
+	{
+		method: fiber.MethodPost,
+		path:   regexp.MustCompile(`^/api/v1/incident-drafts/[^/]+/attachments/?$`),
+		module: models.ErrorModuleAttachment,
+		action: func(c *fiber.Ctx) string { return "Upload draft attachment" },
+		related: func(c *fiber.Ctx) (string, string, string) {
+			t, id, _ := DraftRelated(c)
+			return t, id, UploadedFileName(c)
+		},
+		extra:  AttachmentDetails,
+		log4xx: []int{413, 415},
+	},
+	// Refresh session: an invalid or expired token / session (401) is an error here.
+	{
+		method:      fiber.MethodPost,
+		path:        regexp.MustCompile(`^/api/v1/auth/refresh/?$`),
+		module:      models.ErrorModuleAuth,
+		action:      AuthActionName,
+		critical5xx: true,
+		log4xx:      []int{401},
+	},
 	// Login / access: unexpected system errors only (wrong password is a 401 and is not logged).
 	{
 		method:      fiber.MethodPost,
@@ -89,6 +124,17 @@ var errorLogRules = []errorLogRule{
 var attachmentPathRe = regexp.MustCompile(`/(?:incidents|complaints|queries)/([^/]+)/attachments/?$`)
 
 var incidentIDPathRe = regexp.MustCompile(`^/api/v1/(?:incidents|complaints|queries)/([0-9a-fA-F-]{36})`)
+
+var draftIDPathRe = regexp.MustCompile(`^/api/v1/incident-drafts/([0-9a-fA-F-]{36})`)
+
+// DraftRelated returns the draft the request was about (empty for the first save).
+func DraftRelated(c *fiber.Ctx) (string, string, string) {
+	id := ""
+	if m := draftIDPathRe.FindStringSubmatch(c.Path()); m != nil {
+		id = m[1]
+	}
+	return "incident_draft", id, ""
+}
 
 // IncidentRelated returns the incident the request was about (empty for "create").
 func IncidentRelated(c *fiber.Ctx) (string, string, string) {
@@ -266,6 +312,9 @@ func RecordRequestError(c *fiber.Ctx, status int, message, cause string) {
 	if rule == nil {
 		return
 	}
+	if skip, _ := c.Locals(utils.LocalSkipErrorLog).(bool); skip {
+		return
+	}
 	if status < 500 && !ContainsInt(rule.log4xx, status) {
 		return
 	}
@@ -330,6 +379,8 @@ func MatchErrorLogRule(c *fiber.Ctx) *errorLogRule {
 func ErrorTypeFromStatus(status int, message, cause string) string {
 	text := strings.ToLower(message + " " + cause)
 	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return models.ErrorTypeAuth
 	case status == http.StatusRequestEntityTooLarge || strings.Contains(text, "too large"):
 		return models.ErrorTypeFileTooLarge
 	case status == http.StatusUnsupportedMediaType || strings.Contains(text, "file type") || strings.Contains(text, "format") || strings.Contains(text, "column"):

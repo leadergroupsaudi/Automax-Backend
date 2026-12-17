@@ -207,7 +207,7 @@ func eoComNewFixture(t *testing.T, withDocumenta bool) *eoComFixture {
 	}
 	f.records = NewEORecordServiceWithSLA(f.repo, f.types, repository.NewEOSequenceRepository(db), f.wfRepo,
 		repository.NewEscalationPolicyRepository(db), opts...)
-	exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(db), repository.NewDepartmentRepository(db), nil)
+	exec := NewEOActionExecutor(f.records, f.repo, f.types, repository.NewUserRepository(db, nil), repository.NewDepartmentRepository(db), nil)
 	f.transits = NewEOTransitionServiceWithSLA(f.repo, f.types, f.wfRepo, exec, repository.NewEscalationPolicyRepository(db))
 	// THE LINE main.go CARRIES (cmd/server/main.go:552). Without it the
 	// Outgoing Reply's close_parent action has no transition service and step

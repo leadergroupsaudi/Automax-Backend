@@ -18,6 +18,8 @@ import (
 	"github.com/automax/backend/internal/licensing"
 	"github.com/automax/backend/internal/licensing/devseed"
 	"github.com/automax/backend/internal/middleware"
+	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/natsclient"
 	"github.com/automax/backend/internal/repository"
 	"github.com/automax/backend/internal/services"
 	"github.com/automax/backend/internal/storage"
@@ -37,6 +39,8 @@ func main() {
 	godotenv.Load() // must be before config.Load() so .env values are in the environment
 	cfg := config.Load()
 	handlers.SetClientCode(cfg.ClientCode)
+	// Nazaha: hide an uncooperative reporter's details in incident responses.
+	models.SetHideUncooperativeReporter(cfg.IsNazaha())
 
 	log.Printf("GOAL_MANAGEMENT enabled: %v", cfg.GoalManagement.Enabled)
 	validation.InitValidatorRegistry()
@@ -87,6 +91,9 @@ func main() {
 		log.Fatalf("Failed to connect to MinIO: %v", err)
 	}
 
+	natsClient := natsclient.Connect(cfg.NATS.URL)
+	defer natsClient.Close()
+
 	jwtManager := utils.NewJWTManager(cfg.JWT.Secret, cfg.JWT.ExpireHour, cfg.JWT.RefreshExpireHour, cfg.JWT.RememberExpireHour)
 	middleware.ErrorLogTokenReader = func(token string) (uuid.UUID, string, bool) {
 		claims, err := jwtManager.ValidateToken(token)
@@ -99,7 +106,7 @@ func main() {
 	sessionStore := database.NewSessionStore(redisClient)
 
 	// Initialize repositories
-	userRepo := repository.NewUserRepository(db)
+	userRepo := repository.NewUserRepository(db, cfg)
 	categoryRepo := repository.NewCategoryRepository(db)
 	classificationRepo := repository.NewClassificationRepository(db)
 	locationRepo := repository.NewLocationRepository(db)
@@ -131,6 +138,7 @@ func main() {
 	publicFeedbackRepo := repository.NewIncidentPublicFeedbackRepository(db)
 	ivrSmsLinkRepo := repository.NewIvrSmsLinkRepository(db)
 	commentTemplateRepo := repository.NewCommentTemplateRepository(db)
+	incidentDraftRepo := repository.NewIncidentDraftRepository(db)
 
 	// Initialize WebSocket hub and start it
 	wsHub := services.NewWSHub()
@@ -143,6 +151,7 @@ func main() {
 	actionLogService := services.NewActionLogService(actionLogRepo)
 	notificationService := services.NewNotificationService(notificationTemplateRepo, notificationLogRepo, userRepo, minioStorage, cfg)
 	userService := services.NewUserService(userRepo, departmentRepo, jwtManager, sessionStore, minioStorage, cfg, actionLogService, nil, redisClient, db)
+	services.SetDriverSync(userService, services.NewRegistryDriverSync(cfg.Registry.BaseURL))
 	userService.SetNotificationService(notificationService) // password-reset OTP SMS
 	extensionAssignmentRepo := repository.NewExtensionAssignmentRepository(db)
 	extensionService := services.NewExtensionService(db, extensionAssignmentRepo, userRepo, roleRepo, actionLogService, notificationService, wsHub, sessionStore, cfg)
@@ -164,6 +173,17 @@ func main() {
 			log.Fatalf("Failed to initialize AD-Baseer client: %v", err)
 		}
 		log.Printf("AD-Baseer login enabled (mode %s, %s)", cfg.ADBaseer.Mode, cfg.ADBaseer.BaseURL)
+	}
+
+	// Zetron fire-station alarm (POST /api/v1/dispatch/fire-station-alerts also
+	// alerts the stations through the Zetron Acom console when enabled).
+	var zetronAlarm services.ZetronStationAlarm
+	if cfg.Zetron.Enabled {
+		zetronAlarm, err = services.NewZetronStationAlarm(cfg.Zetron)
+		if err != nil {
+			log.Fatalf("Failed to initialize Zetron station alarm: %v", err)
+		}
+		defer zetronAlarm.Close()
 	}
 
 	// Nafath login (National ID + approval in the Nafath app). When enabled,
@@ -205,6 +225,7 @@ func main() {
 	finalCloseWhatsAppFeedbackSessionService := services.NewFinalCloseWhatsAppFeedbackSessionService(cfg.FinalCloseWhatsAppFeedback.SessionBaseURL)
 	publicFeedbackService := services.NewIncidentPublicFeedbackService(publicFeedbackRepo, incidentRepo, notificationService, incidentService, workflowRepo, classificationRepo, finalCloseWhatsAppFeedbackSessionService)
 	commentTemplateService := services.NewCommentTemplateService(commentTemplateRepo)
+	incidentDraftService := services.NewIncidentDraftService(incidentDraftRepo, minioStorage, redisClient, cfg.IncidentDraft, configService)
 
 	// Goal management services
 	var documentaClient storage.DocumentaClient
@@ -260,6 +281,7 @@ func main() {
 	incidentService.SetFCMService(fcmService)
 	incidentService.SetIvrSmsLinkRepo(ivrSmsLinkRepo)
 	incidentService.SetConfig(cfg)
+	incidentService.SetNATSClient(natsClient)
 	smsFeedbackPendingRepo := repository.NewSmsFeedbackPendingRepository(db)
 	incidentService.SetActionExecutor(services.NewActionExecutor(incidentRepo, userRepo, notificationService, smsFeedbackPendingRepo))
 	incidentService.SetPublicFeedbackRepo(publicFeedbackRepo)
@@ -314,6 +336,10 @@ func main() {
 	aiQualityMonitor.Start(ctx)
 	defer aiQualityMonitor.Stop()
 
+	incidentDraftMonitor := services.NewIncidentDraftMonitor(incidentDraftService, cfg.IncidentDraft)
+	incidentDraftMonitor.Start(ctx)
+	defer incidentDraftMonitor.Stop()
+
 	clientCode := strings.TrimSpace(cfg.ClientCode)
 	if strings.EqualFold(clientCode, constants.CLIENT_CODE.EPM940) {
 		// Initialize and start Auto-Assign Monitor
@@ -362,6 +388,8 @@ func main() {
 	configHandler := handlers.NewConfigHandler(configService, actionLogService, configAttachmentService)
 	incidentHandler.SetConfigAttachmentService(configAttachmentService)
 	incidentHandler.SetActionLogService(actionLogService)
+	incidentHandler.SetDraftService(incidentDraftService)
+	incidentService.SetDraftRepository(incidentDraftRepo)
 	settingsService.SetConfigService(configService)
 	settingsHandler := handlers.NewSettingsHandler(settingsService)
 	jwksHandler := handlers.NewJWKSHandler(ssoJWTManager)
@@ -380,6 +408,7 @@ func main() {
 	escalationPolicyHandler := handlers.NewEscalationPolicyHandler(escalationPolicyService, userRepo, departmentRepo, actionLogService)
 	feedbackTemplateHandler := handlers.NewFeedbackTemplateHandler(feedbackTemplateService)
 	commentTemplateHandler := handlers.NewCommentTemplateHandler(commentTemplateService)
+	incidentDraftHandler := handlers.NewIncidentDraftHandler(incidentDraftService, cfg, actionLogService)
 	rejectionLogHandler := handlers.NewRejectionLogHandler(rejectionLogRepo)
 	nasaqClient := services.NewNasaqClient(cfg.Nasaq)
 	nasaqVerificationHandler := handlers.NewNasaqVerificationHandler(incidentRepo, nasaqVerificationRepo, nasaqClient)
@@ -420,7 +449,7 @@ func main() {
 	kpiPerformanceHandler := handlers.NewKpiPerformanceHandler(db, kpiWorkflowService, actionLogService)
 
 	// KPI Engagement handler (metrics, evidence, collaborators, check-ins, comments, activity)
-	kpiEngagementHandler := handlers.NewKpiEngagementHandler(db, actionLogService, minioStorage, kpiDocumentaClient, cfg.KpiDocumenta)
+	kpiEngagementHandler := handlers.NewKpiEngagementHandler(db, actionLogService, minioStorage, kpiDocumentaClient, cfg.KpiDocumenta, kpiWorkflowService, cfg.JWT.Secret)
 
 	// KPI Evidence Folder Configuration handler (resolve/browse/create Documenta folders by taxonomy)
 	kpiDocumentaHandler := handlers.NewKpiDocumentaHandler(kpiDocumentaClient, cfg.KpiDocumenta)
@@ -655,6 +684,12 @@ func main() {
 	// Auth routes
 	auth := v1.Group("/auth")
 	auth.Post("/register", userHandler.Register)
+	passCodeHandler := handlers.NewPassCodeHandler(services.NewPassCodeService(db, userRepo, jwtManager, sessionStore), redisClient)
+	auth.Post("/login/passcode", passCodeHandler.Login)
+	dispatchProxy := handlers.NewDispatchProxy(cfg.Registry.BaseURL)
+	dispatchProxy.SetUsers(userRepo)
+	dispatchProxy.SetInAppNotifier(handlers.NewInAppNotifier(notificationService, userRepo))
+	auth.Get("/unit/:unitId/user", handlers.NewUnitUserHandler(dispatchProxy, userRepo).GetByUnitID)
 	auth.Post("/sso/register", ssoHandler.SSORegister)
 	auth.Post("/login", loginRateLimitMiddleware, userHandler.Login)
 	auth.Post("/sso/login", nafathLoginHandler.BlockWhenEnabled(), ssoHandler.SSOLogin)
@@ -693,11 +728,33 @@ func main() {
 	users.Put("/me/password", authMiddleware.Authenticate(), userHandler.ChangePassword)
 	users.Delete("/me", authMiddleware.Authenticate(), userHandler.DeleteAccount)
 	users.Put("/:userExtID/status", userHandler.UpdateUserCallStatus)
+	users.Put("/:userID/passcode", authMiddleware.Authenticate(), authMiddleware.RequirePermission("users:update"), passCodeHandler.Set)
+	users.Delete("/:userID/passcode", authMiddleware.Authenticate(), authMiddleware.RequirePermission("users:update"), passCodeHandler.Remove)
 	users.Put("/:userID/password", authMiddleware.Authenticate(), authMiddleware.RequirePermission("users:reset_password"), userHandler.AdminResetPassword)
+
+	// Incident drafts: owner-only, so a creator permission is enough. Own group, not under
+	// /incidents, to keep drafts away from incident list/stat routes.
+	incidentDrafts := v1.Group("/incident-drafts", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureIncidents)))
+	incidentDrafts.Post("/", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.Create)
+	incidentDrafts.Get("/", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.List)
+	incidentDrafts.Get("/count", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.Count)
+	incidentDrafts.Get("/settings", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.Settings)
+	incidentDrafts.Get("/:id", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.GetByID)
+	incidentDrafts.Put("/:id", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.Update)
+	incidentDrafts.Delete("/:id", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.Delete)
+	incidentDrafts.Post("/:id/attachments", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.UploadAttachment)
+	incidentDrafts.Get("/:id/attachments", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.ListAttachments)
+	incidentDrafts.Get("/:id/attachments/:attachment_id", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.DownloadAttachment)
+	incidentDrafts.Delete("/:id/attachments/:attachment_id", authMiddleware.RequirePermission("incidents:create"), incidentDraftHandler.DeleteAttachment)
 
 	// Incident routes (authenticated users)
 	incidents := v1.Group("/incidents", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureIncidents)))
 	incidents.Post("/", authMiddleware.RequirePermission("incidents:create"), incidentHandler.CreateIncident)
+	// Nazaha-only routes (before "/:id" so "previous-reports" isn't read as an ID)
+	if cfg.IsNazaha() {
+		incidents.Get("/previous-reports", authMiddleware.RequirePermission("incidents:create"), incidentHandler.ListCallerPreviousReports)
+		incidents.Get("/:id/reporter", authMiddleware.RequirePermission(models.PermissionRevealReporter), incidentHandler.RevealReporter)
+	}
 	incidents.Get("/", authMiddleware.RequirePermission("incidents:view"), incidentHandler.ListIncidents)
 	incidents.Post("/search", authMiddleware.RequirePermission("incidents:view"), incidentHandler.SearchIncidents)
 	incidents.Post("/search/markers", authMiddleware.RequirePermission("incidents:view"), incidentHandler.SearchIncidentMarkers)
@@ -767,6 +824,16 @@ func main() {
 	incidents.Post("/merge/bulk-unmerge", authMiddleware.RequirePermission("incidents:merge"), incidentMergeHandler.BulkUnmergeIncidents)
 	incidents.Get("/merge/:id/merged", authMiddleware.RequirePermission("incidents:view"), incidentMergeHandler.GetMergedIncidents)
 	incidents.Get("/merge/can-merge", authMiddleware.RequirePermission("incidents:view"), incidentMergeHandler.CanMerge)
+
+	// Dispatch Management. Registry stores units, unit types, and fire stations.
+	// These routes check the Automax login and forward the call.
+	dispatchAPI := v1.Group("/dispatch", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureDispatch)))
+	dispatchAPI.Post("/fcm/push", authMiddleware.RequirePermission("dispatch:create"), dispatchProxy.ForwardDrivers(fcmService, incidentRepo))
+	dispatchAPI.Post("/fire-station-alerts", authMiddleware.RequirePermission("dispatch:create"), dispatchProxy.ForwardFireStationAlerts(zetronAlarm, incidentRepo))
+	dispatchAPI.Get("/*", authMiddleware.RequirePermission("dispatch:view"), dispatchProxy.Forward)
+	dispatchAPI.Post("/*", authMiddleware.RequirePermission("dispatch:create"), dispatchProxy.Forward)
+	dispatchAPI.Put("/*", authMiddleware.RequirePermission("dispatch:update"), dispatchProxy.Forward)
+	dispatchAPI.Delete("/*", authMiddleware.RequirePermission("dispatch:delete"), dispatchProxy.Forward)
 
 	// Attachment download route (unified for incidents and notifications)
 	attachments := v1.Group("/attachments", authMiddleware.Authenticate())
@@ -880,6 +947,7 @@ func main() {
 	usersGroup.Get("/", authMiddleware.RequirePermission("users:view"), userHandler.ListUsers)
 	usersGroup.Post("/", authMiddleware.RequirePermission("users:create"), userHandler.AdminCreateUser)
 	usersGroup.Post("/match", authMiddleware.RequirePermission("users:view"), userHandler.MatchUsers)
+	usersGroup.Post("/search", authMiddleware.RequirePermission("users:view"), userHandler.SearchUsers)
 	usersGroup.Get("/manager-scope", authMiddleware.RequirePermission("users:view"), userHandler.GetManagerScope)
 	usersGroup.Get("/export", authMiddleware.RequirePermission("users:view"), userHandler.Export)
 	usersGroup.Post("/import", authMiddleware.RequirePermission("users:create"), userHandler.Import)

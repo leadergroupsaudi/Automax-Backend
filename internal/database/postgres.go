@@ -5,6 +5,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/automax/backend/internal/config"
 	"github.com/automax/backend/internal/database/migrations"
@@ -31,6 +32,29 @@ func Connect(cfg *config.DatabaseConfig) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get sql.DB for pool config: %w", err)
+	}
+	maxOpen, maxIdle := cfg.MaxOpenConns, cfg.MaxIdleConns
+	if maxOpen > 0 && maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	if maxOpen > 0 {
+		sqlDB.SetMaxOpenConns(maxOpen)
+	}
+	if maxIdle >= 0 {
+		sqlDB.SetMaxIdleConns(maxIdle)
+	}
+	if cfg.ConnMaxLifetimeMin > 0 {
+		sqlDB.SetConnMaxLifetime(time.Duration(cfg.ConnMaxLifetimeMin) * time.Minute)
+	}
+	if cfg.ConnMaxIdleTimeMin > 0 {
+		sqlDB.SetConnMaxIdleTime(time.Duration(cfg.ConnMaxIdleTimeMin) * time.Minute)
+	}
+	log.Printf("Database pool: max_open=%d max_idle=%d max_lifetime=%dm max_idle_time=%dm",
+		maxOpen, maxIdle, cfg.ConnMaxLifetimeMin, cfg.ConnMaxIdleTimeMin)
 
 	DB = db
 	log.Println("Database connected successfully")
@@ -65,6 +89,7 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	migrationDB.Config.DisableForeignKeyConstraintWhenMigrating = true
 
 	err := migrationDB.AutoMigrate(
+		&models.UserPassCode{},
 		&models.Permission{},
 		&models.Role{},
 		&models.Category{},
@@ -98,9 +123,12 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		&models.TransitionAction{},
 		&models.TransitionFieldChange{},
 		&models.CommentTemplate{},
+		&models.IncidentDraft{},
+		&models.IncidentDraftAttachment{},
 		&models.FeedbackTemplate{},
 		// Incident models
 		&models.Incident{},
+		&models.IncidentPreviousReport{},
 		&models.IncidentComment{},
 		&models.IncidentAttachment{},
 		&models.IncidentFeedback{},
@@ -161,6 +189,11 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	)
 	if err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
+	}
+
+	// Passcodes now live in user_pass_code; drop the column an earlier build added to users.
+	if err := migrationDB.Exec("ALTER TABLE users DROP COLUMN IF EXISTS passcode").Error; err != nil {
+		log.Printf("Failed to drop users.passcode: %v", err)
 	}
 
 	if cfg.GoalManagement.Enabled {
@@ -261,6 +294,11 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		if err := migrations.MigrateKpiEntryMultiOrgScope(migrationDB); err != nil {
 			log.Printf("Warning: KPI entry multi-org-scope migration failed: %v", err)
 		}
+		// Must run after the v3 index above: case-insensitive period codes,
+		// uniqueness for KPI-level targets, one approved version per key.
+		if err := migrations.MigrateKpiTargetUniqueIndexV4(migrationDB); err != nil {
+			log.Printf("Warning: KPI target unique index v4 migration failed: %v", err)
+		}
 
 		// Strategic/Operational/Award KPIs now share one create form: Objective
 		// is the one universal required taxonomy field, and Award Criteria/
@@ -285,6 +323,22 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 
 		// Enforce unique data source names (excluding soft-deleted records).
 		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_kpi_data_sources_name_en ON kpi_data_sources(name_en) WHERE deleted_at IS NULL`)
+
+		// Award criteria are unique by number (idx_award_criterions_criterion_no)
+		// and by name; sub-criteria by Sub No. and by name within their
+		// criterion (excluding soft-deleted records). The indexes also stop
+		// two simultaneous requests (a double-click) from both inserting.
+		// Existing duplicates are not changed: the index is then not created
+		// and a warning is logged (the form and imports still refuse new ones).
+		for _, ix := range []struct{ name, sql string }{
+			{"uq_award_criterions_name_en", `CREATE UNIQUE INDEX IF NOT EXISTS uq_award_criterions_name_en ON award_criterions (LOWER(TRIM(name_en))) WHERE deleted_at IS NULL`},
+			{"uq_award_sub_criterions_sub_no", `CREATE UNIQUE INDEX IF NOT EXISTS uq_award_sub_criterions_sub_no ON award_sub_criterions (award_criterion_id, LOWER(TRIM(sub_no))) WHERE deleted_at IS NULL`},
+			{"uq_award_sub_criterions_name_en", `CREATE UNIQUE INDEX IF NOT EXISTS uq_award_sub_criterions_name_en ON award_sub_criterions (award_criterion_id, LOWER(TRIM(name_en))) WHERE deleted_at IS NULL`},
+		} {
+			if err := db.Exec(ix.sql).Error; err != nil {
+				log.Printf("Warning: %s not created (duplicate award criteria / sub-criteria exist — clean them up, then restart): %v", ix.name, err)
+			}
+		}
 	}
 
 	// Drop problematic foreign key constraints on incidents table
@@ -340,6 +394,7 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS module_type VARCHAR(50)")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS action_type VARCHAR(50)")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS variables TEXT")
+	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS variable_defaults TEXT")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS provider_template_id VARCHAR(100)")
 	db.Exec("ALTER TABLE notification_templates ADD COLUMN IF NOT EXISTS transition_id UUID REFERENCES workflow_transitions(id) ON DELETE SET NULL")
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_notification_templates_module_type ON notification_templates(module_type)")
@@ -368,6 +423,8 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	db.Exec("ALTER TABLE notification_templates DROP COLUMN IF EXISTS description")
 	// Enforce uniqueness of (code, channel) for non-deleted templates so duplicate codes
 	// are rejected at the DB level in addition to the service-level check.
+	// Draft numbers (DRF-xxxxx) come from this sequence; it is race-free, unlike MAX()+1.
+	db.Exec(`CREATE SEQUENCE IF NOT EXISTS incident_draft_seq START 1`)
 	db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_notification_templates_code_channel ON notification_templates(code, channel) WHERE deleted_at IS NULL`)
 
 	// Workflow code column was previously VARCHAR(50) which is too short for some existing workflows. Increase to 100 chars. Note: MySQL syntax is ALTER TABLE workflows MODIFY code VARCHAR(100) NOT NULL but Postgres is ALTER TABLE workflows ALTER COLUMN code TYPE VARCHAR(100). GORM's AutoMigrate doesn't handle this edge case, so we run raw SQL. Idempotent: safe to run repeatedly.
@@ -399,6 +456,11 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 	// Migrate closed incident edit tracking
 	if err := migrations.MigrateClosedIncidentEditTracking(db); err != nil {
 		log.Printf("Warning: closed incident edit tracking migration failed: %v", err)
+	}
+
+	// Sub-workflow columns: target_workflow_id, is_return_transition, workflow_stack.
+	if err := migrations.MigrateWorkflowSubworkflowSchema(db); err != nil {
+		log.Printf("Warning: workflow sub-workflow schema migration failed: %v", err)
 	}
 
 	// Migrate caller identity text and cooperation status incident fields
@@ -501,8 +563,7 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		return fmt.Errorf("permissions partial unique indexes: %w", err)
 	}
 
-	// Default SMS templates replacing formerly hardcoded SMS text (idempotent, never overwrites edits).
-	// can remove after successfull templates migartion.
+	// Executive Office SMS templates (idempotent, never overwrites edits).
 	if err := migrations.SeedDefaultSMSTemplates(db); err != nil {
 		log.Printf("Warning: default SMS template seed failed: %v", err)
 	}
@@ -795,6 +856,28 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		{Name: "Design Workflows", Code: "workflows:design", Module: "workflows", Action: "design", ActionAr: "تصميم", Description: "Access workflow designer"},
 
 		// Incident permissions
+		{Name: "View Dispatch", Code: "dispatch:view", Module: "dispatch", Action: "view", ActionAr: "عرض", Description: "View units, unit types, and fire stations"},
+		{Name: "Create Dispatch", Code: "dispatch:create", Module: "dispatch", Action: "create", ActionAr: "إنشاء", Description: "Create units, unit types, and fire stations"},
+		{Name: "Update Dispatch", Code: "dispatch:update", Module: "dispatch", Action: "update", ActionAr: "تحديث", Description: "Update units, unit types, and fire stations"},
+		{Name: "Delete Dispatch", Code: "dispatch:delete", Module: "dispatch", Action: "delete", ActionAr: "حذف", Description: "Delete units, unit types, and fire stations"},
+		{Name: "Dispatch Dashboard", Code: "dashboard:dispatch", Module: "dashboard", Action: "dispatch", ActionAr: "التوزيع", Description: "Access the Dispatch Management card on the dashboard"},
+
+		// Dispatcher and unit management
+		{Name: "View Dispatcher", Code: "dispatcher:view", Module: "dispatcher", Action: "view", ActionAr: "عرض", Description: "View the dispatcher screen"},
+		{Name: "Dispatcher Dashboard", Code: "dashboard:dispatcher", Module: "dashboard", Action: "dispatcher", ActionAr: "المُرسِل", Description: "Access the Dispatcher card on the dashboard"},
+		{Name: "View Units", Code: "units:view", Module: "units", Action: "view", ActionAr: "عرض", Description: "View units"},
+		{Name: "Create Units", Code: "units:create", Module: "units", Action: "create", ActionAr: "إنشاء", Description: "Create units"},
+		{Name: "Update Units", Code: "units:update", Module: "units", Action: "update", ActionAr: "تحديث", Description: "Update units"},
+		{Name: "Delete Units", Code: "units:delete", Module: "units", Action: "delete", ActionAr: "حذف", Description: "Delete units"},
+		{Name: "View Unit Types", Code: "unit-types:view", Module: "unit-types", Action: "view", ActionAr: "عرض", Description: "View unit types"},
+		{Name: "Create Unit Types", Code: "unit-types:create", Module: "unit-types", Action: "create", ActionAr: "إنشاء", Description: "Create unit types"},
+		{Name: "Update Unit Types", Code: "unit-types:update", Module: "unit-types", Action: "update", ActionAr: "تحديث", Description: "Update unit types"},
+		{Name: "Delete Unit Types", Code: "unit-types:delete", Module: "unit-types", Action: "delete", ActionAr: "حذف", Description: "Delete unit types"},
+		{Name: "View Fire Stations", Code: "fire-stations:view", Module: "fire-stations", Action: "view", ActionAr: "عرض", Description: "View fire stations"},
+		{Name: "Create Fire Stations", Code: "fire-stations:create", Module: "fire-stations", Action: "create", ActionAr: "إنشاء", Description: "Create fire stations"},
+		{Name: "Update Fire Stations", Code: "fire-stations:update", Module: "fire-stations", Action: "update", ActionAr: "تحديث", Description: "Update fire stations"},
+		{Name: "Delete Fire Stations", Code: "fire-stations:delete", Module: "fire-stations", Action: "delete", ActionAr: "حذف", Description: "Delete fire stations"},
+
 		{Name: "View Incidents", Code: "incidents:view", Module: "incidents", Action: "view", ActionAr: "عرض", Description: "View incidents"},
 		{Name: "Create Incidents", Code: "incidents:create", Module: "incidents", Action: "create", ActionAr: "إنشاء", Description: "Create new incidents"},
 		{Name: "Update Incidents", Code: "incidents:update", Module: "incidents", Action: "update", ActionAr: "تحديث", Description: "Update incident fields"},
@@ -960,9 +1043,12 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 			// KPI / Goal Management permissions
 			models.Permission{Name: "Manage Goal Hierarchy", Code: "goals:manage", Module: "goals", Action: "manage", ActionAr: "إدارة", Description: "Create/update/delete goal hierarchy master data"},
 			models.Permission{Name: "View KPI Dictionary", Code: "kpi:view", Module: "kpi", Action: "view", ActionAr: "عرض", Description: "View KPI definitions"},
-			models.Permission{Name: "Create KPI Definitions", Code: "kpi:create", Module: "kpi", Action: "create", ActionAr: "إنشاء", Description: "Create new KPI definitions"},
-			models.Permission{Name: "Update KPI Definitions", Code: "kpi:update", Module: "kpi", Action: "update", ActionAr: "تحديث", Description: "Edit KPI metadata, formula, targets"},
-			models.Permission{Name: "Delete KPI Definitions", Code: "kpi:delete", Module: "kpi", Action: "delete", ActionAr: "حذف", Description: "Soft-delete KPI records"},
+			// Names must be unique (idx_permissions_name): "Create/Update/Delete
+			// KPI Definitions" already belong to the legacy kpi:definitions:*
+			// permissions, which made these three silently fail to seed.
+			models.Permission{Name: "Create KPIs", NameAr: "إنشاء مؤشرات الأداء", Code: "kpi:create", Module: "kpi", Action: "create", ActionAr: "إنشاء", Description: "Create KPIs, their metrics and bulk imports", DescriptionAr: "إنشاء مؤشرات الأداء ومقاييسها والاستيراد المجمع"},
+			models.Permission{Name: "Update KPIs", NameAr: "تحديث مؤشرات الأداء", Code: "kpi:update", Module: "kpi", Action: "update", ActionAr: "تحديث", Description: "Edit KPIs, metrics, entries, evidence and comments", DescriptionAr: "تعديل مؤشرات الأداء والمقاييس والمدخلات والأدلة والتعليقات"},
+			models.Permission{Name: "Delete KPIs", NameAr: "حذف مؤشرات الأداء", Code: "kpi:delete", Module: "kpi", Action: "delete", ActionAr: "حذف", Description: "Soft-delete KPI records", DescriptionAr: "حذف سجلات مؤشرات الأداء حذفًا مبدئيًا"},
 			models.Permission{Name: "Approve KPI Performance", Code: "kpi:approve", Module: "kpi", Action: "approve", ActionAr: "موافقة", Description: "Approve/reject KPI performance submissions from the approvals inbox"},
 			models.Permission{Name: "Assign KPI Collaborators", Code: "kpi:assign", Module: "kpi", Action: "assign", ActionAr: "تعيين", Description: "Add/remove collaborators on a KPI definition"},
 			models.Permission{Name: "View Performance Data", Code: "perf:view", Module: "perf", Action: "view", ActionAr: "عرض", Description: "View KPI performance data"},
@@ -982,6 +1068,11 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 			models.Permission{Name: "Manage Segment Data", Code: "segment:manage", Module: "segment", Action: "manage", ActionAr: "إدارة", Description: "Create/update KPI segmentation data"},
 			models.Permission{Name: "Manage Corrective Actions", Code: "corrective_action:manage", Module: "corrective_action", Action: "manage", ActionAr: "إدارة", Description: "Create and close KPI corrective actions"},
 		)
+	}
+
+	// Nazaha only: reveal the details of an uncooperative reporter.
+	if cfg.IsNazaha() {
+		permissions = append(permissions, models.Permission{Name: "Reveal Reporter Details", Code: models.PermissionRevealReporter, Module: "incidents", Action: "reveal_reporter", ActionAr: "إظهار بيانات المبلغ", Description: "View the hidden details of an uncooperative reporter (every view is logged)"})
 	}
 
 	for _, perm := range permissions {
@@ -1033,6 +1124,14 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		db.Model(&adminRole).Association("Permissions").Append(errorLogPerms)
 	}
 
+	// Nazaha: give the admin role the reveal-reporter permission.
+	if cfg.IsNazaha() {
+		var revealPerm models.Permission
+		if db.Where("code = ?", models.PermissionRevealReporter).First(&revealPerm).Error == nil {
+			db.Model(&adminRole).Association("Permissions").Append(&revealPerm)
+		}
+	}
+
 	// Ensure the admin role has the Escalation Log permissions on existing databases.
 	var escalationLogPerms []models.Permission
 	db.Where("module = ?", "escalation-logs").Find(&escalationLogPerms)
@@ -1074,6 +1173,21 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		var viewPerms []models.Permission
 		db.Where("action = ? AND module <> ?", "view", "error-logs").Find(&viewPerms) // Error Log is admin/support only
 		db.Model(&userRole).Association("Permissions").Append(viewPerms)
+	}
+
+	// Driver role: created for dispatch drivers registered through /dispatch/auth/register.
+	var driverRole models.Role
+	if err := db.Where("code = ?", "driver").First(&driverRole).Error; err == gorm.ErrRecordNotFound {
+		driverRole = models.Role{
+			Name:        "Driver",
+			Code:        "driver",
+			Description: "Dispatch driver (passcode login)",
+			IsSystem:    true,
+			IsActive:    true,
+		}
+		if err := db.Create(&driverRole).Error; err != nil {
+			log.Printf("Failed to seed driver role: %v", err)
+		}
 	}
 
 	// Manager role with broader permissions
@@ -1273,6 +1387,10 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		db.Model(&l1ReviewerRole).Association("Permissions").Append(l1ReviewerPerms)
 	}
 
+	if cfg.GoalManagement.Enabled {
+		grantKpiCrudPermissions(db)
+	}
+
 	// Grant extension-management permissions to the agent role (if it exists).
 	// Admin already receives all permissions above; super admins bypass permission
 	// checks entirely. We append (not replace) so any other agent permissions stay intact.
@@ -1297,6 +1415,33 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		}
 	}
 
+	// Existing administrator roles were seeded before dispatch permissions existed.
+	// Append the new codes so an administrator can open Dispatch Management
+	// without rebuilding the role.
+	var dispatchAdmin models.Role
+	if err := db.Where("code = ?", "admin").Preload("Permissions").First(&dispatchAdmin).Error; err == nil {
+		existing := make(map[uuid.UUID]bool, len(dispatchAdmin.Permissions))
+		for _, p := range dispatchAdmin.Permissions {
+			existing[p.ID] = true
+		}
+		var dispatchPerms []models.Permission
+		db.Where("code IN ?", []string{
+			"dispatch:view", "dispatch:create", "dispatch:update", "dispatch:delete", "dashboard:dispatch",
+			"dispatcher:view", "dashboard:dispatcher", "units:view", "units:create", "units:update", "units:delete", "unit-types:view", "unit-types:create", "unit-types:update", "unit-types:delete", "fire-stations:view", "fire-stations:create", "fire-stations:update", "fire-stations:delete",
+		}).Find(&dispatchPerms)
+		var toAdd []models.Permission
+		for _, p := range dispatchPerms {
+			if !existing[p.ID] {
+				toAdd = append(toAdd, p)
+			}
+		}
+		if len(toAdd) > 0 {
+			if err := db.Model(&dispatchAdmin).Association("Permissions").Append(toAdd); err != nil {
+				log.Printf("Failed to grant dispatch permissions to admin role: %v", err)
+			}
+		}
+	}
+
 	// Create default super admin user
 	var adminUser models.User
 	result = db.Where("email = ?", "admin@automax.com").First(&adminUser)
@@ -1317,6 +1462,7 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 
 	// Seed default lookup categories
 	seedLookupCategories(db, cfg)
+	seedNazahaLookups(db, cfg)
 
 	if cfg.GoalManagement.Enabled {
 		// Seed default evidence approval workflow
@@ -1350,6 +1496,47 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	}
 	log.Println("Database seeding completed")
 	return nil
+}
+
+// kpiCrudGrants lists, per role code, which of kpi:create/update/delete the
+// role receives on every startup. Admin gets everything; the KPI Owner
+// creates, edits and deletes the KPIs it owns (per-KPI collaborator access
+// still applies on top); the L1 Reviewer needs kpi:update for the KPI
+// Workflow transition route.
+var kpiCrudGrants = map[string][]string{
+	"admin":       {"kpi:create", "kpi:update", "kpi:delete"},
+	"kpi_owner":   {"kpi:create", "kpi:update", "kpi:delete"},
+	"l1_reviewer": {"kpi:update"},
+}
+
+// grantKpiCrudPermissions makes kpi:create/update/delete usable on databases
+// seeded before they could be created (their names collided with the legacy
+// kpi:definitions:* permissions, so they never existed and no role held
+// them). Idempotent: only missing role_permissions rows are inserted. Besides
+// the fixed grants above, any role that holds a legacy
+// kpi:definitions:create/update/delete permission receives the matching new
+// one, so roles an administrator already configured keep working.
+func grantKpiCrudPermissions(db *gorm.DB) {
+	for roleCode, permCodes := range kpiCrudGrants {
+		if err := db.Exec(`
+			INSERT INTO role_permissions (role_id, permission_id)
+			SELECT r.id, p.id FROM roles r, permissions p
+			WHERE r.code = ? AND r.deleted_at IS NULL AND p.code IN ? AND p.deleted_at IS NULL
+			ON CONFLICT DO NOTHING`, roleCode, permCodes).Error; err != nil {
+			log.Printf("Failed to grant %v to role %s: %v", permCodes, roleCode, err)
+		}
+	}
+	for _, action := range []string{"create", "update", "delete"} {
+		if err := db.Exec(`
+			INSERT INTO role_permissions (role_id, permission_id)
+			SELECT DISTINCT rp.role_id, p.id
+			FROM role_permissions rp
+			JOIN permissions legacy ON legacy.id = rp.permission_id AND legacy.code = ? AND legacy.deleted_at IS NULL
+			JOIN permissions p ON p.code = ? AND p.deleted_at IS NULL
+			ON CONFLICT DO NOTHING`, "kpi:definitions:"+action, "kpi:"+action).Error; err != nil {
+			log.Printf("Failed to mirror kpi:definitions:%s onto kpi:%s: %v", action, action, err)
+		}
+	}
 }
 
 // unseedGoalManagement hard-deletes all goal-related rows from the DB.
@@ -1550,6 +1737,76 @@ func seedLookupCategories(db *gorm.DB, cfg *config.Config) {
 				}
 			}
 		}
+	}
+}
+
+// nazahaNationalities are the starting values of the Nationality list.
+var nazahaNationalities = []struct{ Code, Name, NameAr string }{
+	{"SA", "Saudi Arabia", "السعودية"}, {"AE", "United Arab Emirates", "الإمارات"},
+	{"KW", "Kuwait", "الكويت"}, {"QA", "Qatar", "قطر"}, {"BH", "Bahrain", "البحرين"},
+	{"OM", "Oman", "عُمان"}, {"EG", "Egypt", "مصر"}, {"JO", "Jordan", "الأردن"},
+	{"LB", "Lebanon", "لبنان"}, {"SY", "Syria", "سوريا"}, {"IQ", "Iraq", "العراق"},
+	{"YE", "Yemen", "اليمن"}, {"PS", "Palestine", "فلسطين"}, {"SD", "Sudan", "السودان"},
+	{"TR", "Turkey", "تركيا"}, {"IN", "India", "الهند"}, {"PK", "Pakistan", "باكستان"},
+	{"BD", "Bangladesh", "بنغلاديش"}, {"PH", "Philippines", "الفلبين"}, {"ID", "Indonesia", "إندونيسيا"},
+}
+
+// seedNazahaLookups creates the Authority (empty) and Nationality lists when missing.
+func seedNazahaLookups(db *gorm.DB, cfg *config.Config) {
+	if !cfg.IsNazaha() {
+		return
+	}
+	seedNazahaNationalities(db)
+	seedNazahaAuthorities(db)
+}
+
+// seedNazahaAuthorities creates the empty Authority list when missing.
+func seedNazahaAuthorities(db *gorm.DB) {
+	var category models.LookupCategory
+	if err := db.Where("code = ?", models.AuthorityCategoryCode).First(&category).Error; err != gorm.ErrRecordNotFound {
+		return
+	}
+	category = models.LookupCategory{
+		Code:        models.AuthorityCategoryCode,
+		Name:        "Authority",
+		NameAr:      "الجهة",
+		Description: "Authorities an incident can be referred to",
+		IsSystem:    true,
+		IsActive:    true,
+	}
+	if err := db.Create(&category).Error; err != nil {
+		log.Printf("Failed to create the authority lookup category: %v", err)
+	}
+}
+
+func seedNazahaNationalities(db *gorm.DB) {
+	var category models.LookupCategory
+	if err := db.Where("code = ?", models.NationalityCategoryCode).First(&category).Error; err != gorm.ErrRecordNotFound {
+		return
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		category = models.LookupCategory{
+			Code:        models.NationalityCategoryCode,
+			Name:        "Nationality",
+			NameAr:      "الجنسية",
+			Description: "Reporter nationalities",
+			IsSystem:    true,
+			IsActive:    true,
+		}
+		if err := tx.Create(&category).Error; err != nil {
+			return err
+		}
+		values := make([]models.LookupValue, 0, len(nazahaNationalities))
+		for i, n := range nazahaNationalities {
+			values = append(values, models.LookupValue{
+				CategoryID: category.ID, Code: n.Code, Name: n.Name, NameAr: n.NameAr,
+				SortOrder: i + 1, IsActive: true,
+			})
+		}
+		return tx.Create(&values).Error
+	})
+	if err != nil {
+		log.Printf("Failed to create nationality lookup category: %v", err)
 	}
 }
 

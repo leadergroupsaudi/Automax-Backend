@@ -30,6 +30,7 @@ func (s *settingsService) toResponse(ctx context.Context, settings *models.Setti
 	resp.SettingsAttachments = map[string]any{}
 	if s.configs != nil {
 		resp.SettingsAttachments = models.SettingsAttachmentsMap(s.configs.ListPublicByModule(ctx, models.ConfigSettingsAttachmentsModule))
+		resp.Modules = models.SettingsModuleMap(s.configs.ListPublicByModule(ctx, models.ConfigSettingsModule))
 	}
 	return resp
 }

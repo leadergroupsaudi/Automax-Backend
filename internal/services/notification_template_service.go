@@ -48,6 +48,10 @@ func (s *notificationTemplateService) Create(ctx context.Context, req *models.No
 		return nil, err
 	}
 
+	if err := validateVariableDefaults(req.VariableDefaults); err != nil {
+		return nil, err
+	}
+
 	exists, err := s.repo.ExistsByCodeAndChannel(ctx, req.Code, req.Channel, nil)
 	if err != nil {
 		return nil, err
@@ -67,6 +71,7 @@ func (s *notificationTemplateService) Create(ctx context.Context, req *models.No
 		SubjectAR:          req.SubjectAR,
 		BodyAR:             req.BodyAR,
 		Variables:          FillTemplateVariables(req.Variables, req.BodyEN, req.BodyAR),
+		VariableDefaults:   req.VariableDefaults,
 		ProviderTemplateID: req.ProviderTemplateID,
 		TransitionID:       req.TransitionID,
 		IsActive:           req.IsActive,
@@ -128,10 +133,19 @@ func (s *notificationTemplateService) Update(ctx context.Context, id uuid.UUID, 
 	if req.Variables != nil {
 		tpl.Variables = *req.Variables
 	} else if tpl.BodyEN != oldBodyEN || tpl.BodyAR != oldBodyAR {
-		// Only a body edit re-syncs the list; saving other fields (name, active, ...) leaves it as is.
-		tpl.Variables = SyncTemplateVariables(tpl.Variables, tpl.BodyEN, tpl.BodyAR)
+		// Only a message edit touches the list (saving the name, active flag, Amana id ... leaves it as is).
+		// The stored order is kept because it is the order the values are sent to Amana; placeholders that
+		// were added are appended in message order and ones no longer in the message are dropped.
+		// A message with no placeholders keeps the stored list.
+		tpl.Variables = mergeTemplateVariables(tpl.Variables, tpl.BodyEN, tpl.BodyAR)
 	}
 	tpl.Variables = FillTemplateVariables(tpl.Variables, tpl.BodyEN, tpl.BodyAR)
+	if req.VariableDefaults != nil {
+		if err := validateVariableDefaults(*req.VariableDefaults); err != nil {
+			return nil, err
+		}
+		tpl.VariableDefaults = *req.VariableDefaults
+	}
 	if req.ProviderTemplateID != nil {
 		tpl.ProviderTemplateID = *req.ProviderTemplateID
 	}
@@ -277,42 +291,60 @@ func FillTemplateVariables(current, bodyEN, bodyAR string) string {
 	return string(encoded)
 }
 
-// SyncTemplateVariables makes the variables column mirror the placeholders of the bodies.
-// Entries used by neither body are dropped, placeholders missing from the list are appended, and the
-// remaining entries keep their order (Amana positions). When both bodies have no placeholders the
-// stored value is left alone. Returns the stored value unchanged when nothing differs.
-func SyncTemplateVariables(current, bodyEN, bodyAR string) string {
-	used := append(ExtractPlaceholders(bodyEN), ExtractPlaceholders(bodyAR)...)
-	if len(used) == 0 {
+// mergeTemplateVariables updates a stored variable list after a message edit without reordering it:
+// names still used by the message keep their stored position, new placeholders are appended in
+// message order, and names no longer used are removed. An empty or unreadable stored list, or a
+// message with no placeholders, falls back to FillTemplateVariables behaviour.
+// The stored list is read with ParseTemplateVariables, the same reader the SMS send uses, so every supported
+// format (JSON array, or comma / semicolon / newline separated) keeps its order.
+func mergeTemplateVariables(current, bodyEN, bodyAR string) string {
+	stored := ParseTemplateVariables(current)
+	if len(stored) == 0 {
+		return FillTemplateVariables("", bodyEN, bodyAR)
+	}
+	var fromBody []string
+	if rebuilt := FillTemplateVariables("", bodyEN, bodyAR); rebuilt != "" {
+		_ = json.Unmarshal([]byte(rebuilt), &fromBody)
+	}
+	if len(fromBody) == 0 {
 		return current
 	}
-	inBody := map[string]bool{}
-	for _, n := range used {
+	inBody := make(map[string]bool, len(fromBody))
+	for _, n := range fromBody {
 		inBody[strings.ToLower(n)] = true
 	}
-	names := ParseTemplateVariables(current)
-	kept := make([]string, 0, len(names))
-	seen := map[string]bool{}
-	for _, n := range names {
-		if inBody[strings.ToLower(n)] && !seen[strings.ToLower(n)] {
-			seen[strings.ToLower(n)] = true
-			kept = append(kept, n)
+	merged := make([]string, 0, len(fromBody))
+	have := map[string]bool{}
+	for _, n := range stored {
+		if k := strings.ToLower(n); inBody[k] && !have[k] {
+			have[k] = true
+			merged = append(merged, n)
 		}
 	}
-	for _, n := range used {
-		if !seen[strings.ToLower(n)] {
-			seen[strings.ToLower(n)] = true
-			kept = append(kept, n)
+	for _, n := range fromBody {
+		if k := strings.ToLower(n); !have[k] {
+			have[k] = true
+			merged = append(merged, n)
 		}
 	}
-	if strings.Join(kept, "\x00") == strings.Join(names, "\x00") {
-		return current
-	}
-	encoded, err := json.Marshal(kept)
+	encoded, err := json.Marshal(merged)
 	if err != nil {
 		return current
 	}
 	return string(encoded)
+}
+
+// validateVariableDefaults checks that the defaults are empty or a JSON object of text values,
+// e.g. {"days_remaining":"2","ref_no":"{{incident_number}}"}. A bad value would otherwise be ignored silently at send time.
+func validateVariableDefaults(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed == nil {
+		return errors.New(`variable_defaults must be a JSON object of text values, e.g. {"days_remaining":"2"}`)
+	}
+	return nil
 }
 
 // validateProviderTemplateID checks that an SMS template's provider (Amana) template id, when set, is a

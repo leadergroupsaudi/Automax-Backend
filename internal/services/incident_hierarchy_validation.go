@@ -58,7 +58,8 @@ func validateHierarchyNode(
 }
 
 // validateSelectableLocation resolves raw and rejects it unless it is an existing
-// location with no active sub-locations.
+// location with no active sub-locations. Nazaha files incidents on a processing
+// branch, so there any existing location is accepted.
 func (s *incidentService) validateSelectableLocation(ctx context.Context, raw string) (uuid.UUID, error) {
 	return validateHierarchyNode(raw,
 		func(id uuid.UUID) (bool, error) {
@@ -72,6 +73,9 @@ func (s *incidentService) validateSelectableLocation(ctx context.Context, raw st
 			return loc != nil, nil
 		},
 		func(id uuid.UUID) (bool, error) {
+			if s.cfg.IsNazaha() {
+				return false, nil
+			}
 			return s.locationRepo.HasActiveChildren(ctx, id)
 		},
 		ErrLocationNotFound, ErrLocationNotSelectable,
