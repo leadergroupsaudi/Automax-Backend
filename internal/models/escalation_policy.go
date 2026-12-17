@@ -62,14 +62,15 @@ type EscalationPolicy struct {
 	Name        string    `gorm:"size:200;not null;uniqueIndex" json:"name"`
 	Description string    `gorm:"size:1000" json:"description"`
 	IsActive    bool      `gorm:"default:true" json:"is_active"`
-	// DepartmentID makes this the department's policy for late EO records: steps 1, 2 and 3
-	// say who gets escalation levels 1, 2 and 3. Empty for incident policies.
-	DepartmentID *uuid.UUID             `gorm:"type:uuid;index" json:"department_id,omitempty"`
-	Department   *Department            `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
-	Steps        []EscalationPolicyStep `gorm:"foreignKey:PolicyID;constraint:OnDelete:CASCADE" json:"steps,omitempty"`
-	CreatedAt    time.Time              `json:"created_at"`
-	UpdatedAt    time.Time              `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt         `gorm:"index" json:"-"`
+	// DepartmentIDs makes this the policy for those departments' late EO records: steps 1, 2
+	// and 3 say who gets escalation levels 1, 2 and 3. Empty for incident policies.
+	DepartmentIDs TextArray `gorm:"type:text[]" json:"department_ids"`
+	// Departments are the departments of DepartmentIDs, filled by the repository for their names.
+	Departments []Department           `gorm:"-" json:"departments,omitempty"`
+	Steps       []EscalationPolicyStep `gorm:"foreignKey:PolicyID;constraint:OnDelete:CASCADE" json:"steps,omitempty"`
+	CreatedAt   time.Time              `json:"created_at"`
+	UpdatedAt   time.Time              `json:"updated_at"`
+	DeletedAt   gorm.DeletedAt         `gorm:"index" json:"-"`
 }
 
 func (e *EscalationPolicy) BeforeCreate(_ *gorm.DB) error {
@@ -113,6 +114,8 @@ type EscalationPolicyStepTarget struct {
 	Department   *Department `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
 	RoleID       *uuid.UUID  `gorm:"type:uuid;index" json:"role_id,omitempty"`
 	Role         *Role       `gorm:"foreignKey:RoleID" json:"role,omitempty"`
+	// PolicyDepartments sends to the role in every department of the policy, instead of DepartmentID.
+	PolicyDepartments bool `gorm:"not null;default:false" json:"policy_departments"`
 	// ExcludedUserIDs stores UUID strings of users to remove from the resolved set
 	ExcludedUserIDs TextArray `gorm:"type:text[]" json:"excluded_user_ids"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -128,9 +131,10 @@ func (e *EscalationPolicyStepTarget) BeforeCreate(_ *gorm.DB) error {
 // ─── Request types ───────────────────────────────────────────────────────────
 
 type EscalationPolicyStepTargetRequest struct {
-	DepartmentID    *string  `json:"department_id" validate:"omitempty,uuid"`
-	RoleID          *string  `json:"role_id" validate:"omitempty,uuid"`
-	ExcludedUserIDs []string `json:"excluded_user_ids" validate:"omitempty,dive,uuid"`
+	DepartmentID      *string  `json:"department_id" validate:"omitempty,uuid"`
+	RoleID            *string  `json:"role_id" validate:"omitempty,uuid"`
+	PolicyDepartments bool     `json:"policy_departments"`
+	ExcludedUserIDs   []string `json:"excluded_user_ids" validate:"omitempty,dive,uuid"`
 }
 
 type EscalationPolicyStepRequest struct {
@@ -143,30 +147,31 @@ type EscalationPolicyStepRequest struct {
 }
 
 type CreateEscalationPolicyRequest struct {
-	Name         string                        `json:"name" validate:"required,min=1,max=200"`
-	Description  string                        `json:"description" validate:"max=1000"`
-	IsActive     *bool                         `json:"is_active"`
-	DepartmentID *string                       `json:"department_id" validate:"omitzero,uuid"` // "" = none
-	Steps        []EscalationPolicyStepRequest `json:"steps"`
+	Name          string                        `json:"name" validate:"required,min=1,max=200"`
+	Description   string                        `json:"description" validate:"max=1000"`
+	IsActive      *bool                         `json:"is_active"`
+	DepartmentIDs []string                      `json:"department_ids" validate:"omitempty,dive,uuid"`
+	Steps         []EscalationPolicyStepRequest `json:"steps"`
 }
 
 type UpdateEscalationPolicyRequest struct {
-	Name         *string                       `json:"name" validate:"omitempty,min=1,max=200"`
-	Description  *string                       `json:"description" validate:"omitempty,max=1000"`
-	IsActive     *bool                         `json:"is_active"`
-	DepartmentID *string                       `json:"department_id" validate:"omitzero,uuid"` // nil = no change, "" = none
-	Steps        []EscalationPolicyStepRequest `json:"steps"`                                  // nil = no change; non-nil = full replacement
+	Name          *string                       `json:"name" validate:"omitempty,min=1,max=200"`
+	Description   *string                       `json:"description" validate:"omitempty,max=1000"`
+	IsActive      *bool                         `json:"is_active"`
+	DepartmentIDs []string                      `json:"department_ids" validate:"omitempty,dive,uuid"` // nil = no change, [] = none
+	Steps         []EscalationPolicyStepRequest `json:"steps"`                                         // nil = no change; non-nil = full replacement
 }
 
 // ─── Response types ──────────────────────────────────────────────────────────
 
 type EscalationPolicyStepTargetResponse struct {
-	ID              uuid.UUID           `json:"id"`
-	DepartmentID    *uuid.UUID          `json:"department_id,omitempty"`
-	Department      *DepartmentResponse `json:"department,omitempty"`
-	RoleID          *uuid.UUID          `json:"role_id,omitempty"`
-	Role            *RoleResponse       `json:"role,omitempty"`
-	ExcludedUserIDs []string            `json:"excluded_user_ids"`
+	ID                uuid.UUID           `json:"id"`
+	DepartmentID      *uuid.UUID          `json:"department_id,omitempty"`
+	Department        *DepartmentResponse `json:"department,omitempty"`
+	RoleID            *uuid.UUID          `json:"role_id,omitempty"`
+	Role              *RoleResponse       `json:"role,omitempty"`
+	PolicyDepartments bool                `json:"policy_departments"`
+	ExcludedUserIDs   []string            `json:"excluded_user_ids"`
 }
 
 type EscalationPolicyStepResponse struct {
@@ -180,31 +185,31 @@ type EscalationPolicyStepResponse struct {
 }
 
 type EscalationPolicyResponse struct {
-	ID           uuid.UUID                      `json:"id"`
-	Name         string                         `json:"name"`
-	Description  string                         `json:"description"`
-	IsActive     bool                           `json:"is_active"`
-	DepartmentID *uuid.UUID                     `json:"department_id,omitempty"`
-	Department   *DepartmentResponse            `json:"department,omitempty"`
-	Steps        []EscalationPolicyStepResponse `json:"steps"`
-	CreatedAt    time.Time                      `json:"created_at"`
-	UpdatedAt    time.Time                      `json:"updated_at"`
+	ID            uuid.UUID                      `json:"id"`
+	Name          string                         `json:"name"`
+	Description   string                         `json:"description"`
+	IsActive      bool                           `json:"is_active"`
+	DepartmentIDs []string                       `json:"department_ids"`
+	Departments   []DepartmentResponse           `json:"departments"`
+	Steps         []EscalationPolicyStepResponse `json:"steps"`
+	CreatedAt     time.Time                      `json:"created_at"`
+	UpdatedAt     time.Time                      `json:"updated_at"`
 }
 
 func ToEscalationPolicyResponse(p *EscalationPolicy) EscalationPolicyResponse {
 	resp := EscalationPolicyResponse{
-		ID:           p.ID,
-		Name:         p.Name,
-		Description:  p.Description,
-		IsActive:     p.IsActive,
-		DepartmentID: p.DepartmentID,
-		Steps:        []EscalationPolicyStepResponse{},
-		CreatedAt:    p.CreatedAt,
-		UpdatedAt:    p.UpdatedAt,
+		ID:            p.ID,
+		Name:          p.Name,
+		Description:   p.Description,
+		IsActive:      p.IsActive,
+		DepartmentIDs: append([]string{}, p.DepartmentIDs...),
+		Departments:   []DepartmentResponse{},
+		Steps:         []EscalationPolicyStepResponse{},
+		CreatedAt:     p.CreatedAt,
+		UpdatedAt:     p.UpdatedAt,
 	}
-	if p.Department != nil {
-		d := ToDepartmentResponse(p.Department)
-		resp.Department = &d
+	for i := range p.Departments {
+		resp.Departments = append(resp.Departments, ToDepartmentResponse(&p.Departments[i]))
 	}
 	for _, step := range p.Steps {
 		sr := EscalationPolicyStepResponse{
@@ -218,10 +223,11 @@ func ToEscalationPolicyResponse(p *EscalationPolicy) EscalationPolicyResponse {
 		}
 		for _, t := range step.Targets {
 			tr := EscalationPolicyStepTargetResponse{
-				ID:              t.ID,
-				DepartmentID:    t.DepartmentID,
-				RoleID:          t.RoleID,
-				ExcludedUserIDs: t.ExcludedUserIDs,
+				ID:                t.ID,
+				DepartmentID:      t.DepartmentID,
+				RoleID:            t.RoleID,
+				PolicyDepartments: t.PolicyDepartments,
+				ExcludedUserIDs:   t.ExcludedUserIDs,
 			}
 			if tr.ExcludedUserIDs == nil {
 				tr.ExcludedUserIDs = []string{}

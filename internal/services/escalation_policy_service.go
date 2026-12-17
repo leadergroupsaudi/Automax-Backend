@@ -35,16 +35,10 @@ func (s *EscalationPolicyService) Create(ctx context.Context, req *models.Create
 	}
 
 	policy := &models.EscalationPolicy{
-		Name:        req.Name,
-		Description: req.Description,
-		IsActive:    isActive,
-	}
-	if req.DepartmentID != nil && *req.DepartmentID != "" {
-		id, err := uuid.Parse(*req.DepartmentID)
-		if err != nil {
-			return nil, err
-		}
-		policy.DepartmentID = &id
+		Name:          req.Name,
+		Description:   req.Description,
+		IsActive:      isActive,
+		DepartmentIDs: uniqueIDs(req.DepartmentIDs),
 	}
 	if err := s.checkDepartmentFree(ctx, policy); err != nil {
 		return nil, err
@@ -87,18 +81,9 @@ func (s *EscalationPolicyService) Update(ctx context.Context, id uuid.UUID, req 
 	if req.IsActive != nil {
 		policy.IsActive = *req.IsActive
 	}
-	if req.DepartmentID != nil {
-		policy.DepartmentID = nil
-		if *req.DepartmentID != "" {
-			deptID, err := uuid.Parse(*req.DepartmentID)
-			if err != nil {
-				return nil, err
-			}
-			policy.DepartmentID = &deptID
-		}
+	if req.DepartmentIDs != nil {
+		policy.DepartmentIDs = uniqueIDs(req.DepartmentIDs)
 	}
-	// the loaded department would otherwise be saved back over the new department id
-	policy.Department = nil
 	if err := s.checkDepartmentFree(ctx, policy); err != nil {
 		return nil, err
 	}
@@ -187,6 +172,10 @@ func (s *EscalationPolicyService) ResolveStepTargetUsers(ctx context.Context, ta
 	var result []models.User
 
 	for _, t := range targets {
+		// only DepartmentStepUsers knows the policy's departments, and it splits these per department
+		if t.PolicyDepartments {
+			continue
+		}
 		users, err := s.ResolveUsers(ctx, t.DepartmentID, t.RoleID, []string(t.ExcludedUserIDs))
 		if err != nil {
 			return nil, err
@@ -241,14 +230,20 @@ func (s *EscalationPolicyService) DepartmentStepUsers(ctx context.Context, depar
 		if st.StepOrder != step {
 			continue
 		}
-		users, err := s.ResolveStepTargetUsers(ctx, st.Targets)
+		users, err := s.ResolveStepTargetUsers(ctx, policyDepartmentTargets(policy, st.Targets))
 		if err != nil {
 			return nil, "", err
 		}
 		names := make([]string, 0, len(st.Targets))
 		for _, t := range st.Targets {
 			var parts []string
-			if t.Department != nil {
+			if t.PolicyDepartments {
+				deptNames := make([]string, 0, len(policy.Departments))
+				for _, d := range policy.Departments {
+					deptNames = append(deptNames, d.Name)
+				}
+				parts = append(parts, strings.Join(deptNames, " + "))
+			} else if t.Department != nil {
 				parts = append(parts, t.Department.Name)
 			}
 			if t.Role != nil {
@@ -265,19 +260,58 @@ func (s *EscalationPolicyService) DepartmentStepUsers(ctx context.Context, depar
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-// checkDepartmentFree stops a second active policy for the same department.
+// checkDepartmentFree stops a department from being in two active policies.
 func (s *EscalationPolicyService) checkDepartmentFree(ctx context.Context, policy *models.EscalationPolicy) error {
-	if policy.DepartmentID == nil || !policy.IsActive {
+	if !policy.IsActive {
 		return nil
 	}
-	other, err := s.repo.FindActiveByDepartment(ctx, *policy.DepartmentID)
-	if err != nil {
-		return err
-	}
-	if other != nil && other.ID != policy.ID {
-		return ErrEscalationPolicyDepartmentTaken
+	for _, d := range policy.DepartmentIDs {
+		id, err := uuid.Parse(d)
+		if err != nil {
+			return err
+		}
+		other, err := s.repo.FindActiveByDepartment(ctx, id)
+		if err != nil {
+			return err
+		}
+		if other != nil && other.ID != policy.ID {
+			return ErrEscalationPolicyDepartmentTaken
+		}
 	}
 	return nil
+}
+
+// uniqueIDs drops department ids picked twice, keeping the order they were picked in.
+func uniqueIDs(ids []string) models.TextArray {
+	out := models.TextArray{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// policyDepartmentTargets turns a target for all the policy's departments into one target per
+// department, with the same role.
+func policyDepartmentTargets(policy *models.EscalationPolicy, targets []models.EscalationPolicyStepTarget) []models.EscalationPolicyStepTarget {
+	out := make([]models.EscalationPolicyStepTarget, 0, len(targets))
+	for _, t := range targets {
+		if !t.PolicyDepartments {
+			out = append(out, t)
+			continue
+		}
+		for _, d := range policy.DepartmentIDs {
+			id, err := uuid.Parse(d)
+			if err != nil {
+				continue
+			}
+			out = append(out, models.EscalationPolicyStepTarget{DepartmentID: &id, RoleID: t.RoleID, ExcludedUserIDs: t.ExcludedUserIDs})
+		}
+	}
+	return out
 }
 
 // buildSteps converts the API request steps into model structs.
@@ -293,12 +327,13 @@ func buildSteps(reqs []models.EscalationPolicyStepRequest) ([]models.EscalationP
 		}
 		for _, tr := range sr.Targets {
 			target := models.EscalationPolicyStepTarget{
-				ExcludedUserIDs: tr.ExcludedUserIDs,
+				PolicyDepartments: tr.PolicyDepartments,
+				ExcludedUserIDs:   tr.ExcludedUserIDs,
 			}
 			if target.ExcludedUserIDs == nil {
 				target.ExcludedUserIDs = []string{}
 			}
-			if tr.DepartmentID != nil {
+			if tr.DepartmentID != nil && !tr.PolicyDepartments {
 				deptID, err := uuid.Parse(*tr.DepartmentID)
 				if err != nil {
 					return nil, fmt.Errorf("invalid department_id: %w", err)
