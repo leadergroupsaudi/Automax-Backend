@@ -21,6 +21,7 @@ const (
 	eoScheduleTaskKey       = "eo_task"
 	eoScheduleMilestonesKey = "milestones"
 	eoSchedulePlanDueKey    = "plan_submission_date"
+	eoScheduleStartKey      = "origin_date"
 	eoScheduleSearchDepth   = 4
 )
 
@@ -33,6 +34,15 @@ var eoScheduleChildDueKeys = map[string][]string{
 	eoScheduleTaskKey:    {"due_date"},
 	"eo_obstacle":        {"due_date"},
 	"eo_support_request": {"due_date", "needed_by"},
+}
+
+var eoScheduleWindowKeys = map[string][]string{
+	eoScheduleAssignmentKey:   {"start_date", "due_date"},
+	eoSchedulePlanKey:         {"plan_start", eoSchedulePlanDueKey},
+	"eo_execution_plan_stage": {"due_date"},
+	eoScheduleTaskKey:         {"start_date", "due_date"},
+	"eo_obstacle":             {"due_date"},
+	"eo_support_request":      {"due_date", "needed_by"},
 }
 
 var eoScheduleParentKeys = []string{eoScheduleTaskKey, eoScheduleAssignmentKey, eoScheduleDirectiveKey}
@@ -48,6 +58,91 @@ func eoScheduleCheck(ctx context.Context, deps DependencyLoader, typeKey string,
 	if rec == nil || deps == nil {
 		return nil, nil
 	}
+	errs, err := eoScheduleDueCheck(ctx, deps, typeKey, rec, before)
+	if err != nil {
+		return nil, err
+	}
+	window, err := eoScheduleWindowCheck(ctx, deps, typeKey, rec, before)
+	if err != nil {
+		return nil, err
+	}
+	for key, msg := range window {
+		if _, taken := errs[key]; taken {
+			continue
+		}
+		if errs == nil {
+			errs = map[string]string{}
+		}
+		errs[key] = msg
+	}
+	if len(errs) == 0 {
+		return nil, nil
+	}
+	return errs, nil
+}
+
+func eoScheduleWindowCheck(ctx context.Context, deps DependencyLoader, typeKey string, rec *models.EORecord, before map[string]any) (map[string]string, error) {
+	keys, ok := eoScheduleWindowKeys[typeKey]
+	if !ok || rec.ParentRecordID == nil {
+		return nil, nil
+	}
+	values := eoFlattenStored(rec)
+	days := map[string]*time.Time{}
+	for _, key := range keys {
+		day := eoParseDay(values[key])
+		if day == nil || (before != nil && eoSameDay(eoParseDay(before[key]), day)) {
+			continue
+		}
+		days[key] = day
+	}
+	var stages []eoMilestone
+	if typeKey == eoSchedulePlanKey && (before == nil || eoComparable(before[eoScheduleMilestonesKey]) != eoComparable(values[eoScheduleMilestonesKey])) {
+		stages, _ = eoParseMilestones(values[eoScheduleMilestonesKey])
+	}
+	if len(days) == 0 && len(stages) == 0 {
+		return nil, nil
+	}
+	dir, err := deps.Ancestor(ctx, rec, eoScheduleDirectiveKey)
+	if err != nil {
+		return nil, fmt.Errorf("date window check: %w", err)
+	}
+	if dir == nil {
+		return nil, nil
+	}
+	start := eoParseDay(eoFlattenStored(dir)[eoScheduleStartKey])
+	var end *time.Time
+	if dir.DueDate != nil {
+		end = eoParseDay(dir.DueDate.Format("2006-01-02"))
+	}
+	errs := map[string]string{}
+	for key, day := range days {
+		switch {
+		case start != nil && day.Before(*start):
+			errs[key] = i18n.Tf(ctx, "eo_date_before_directive_start", eoDay(start))
+		case end != nil && day.After(*end):
+			errs[key] = i18n.Tf(ctx, "eo_date_after_directive_due", eoDay(end))
+		}
+	}
+	for _, stage := range stages {
+		if stage.Target == nil {
+			continue
+		}
+		if start != nil && stage.Target.Before(*start) {
+			errs[eoScheduleMilestonesKey] = i18n.Tf(ctx, "eo_stage_before_directive_start", stage.Name, eoDay(start))
+			break
+		}
+		if end != nil && stage.Target.After(*end) {
+			errs[eoScheduleMilestonesKey] = i18n.Tf(ctx, "eo_stage_after_directive_due", stage.Name, eoDay(end))
+			break
+		}
+	}
+	if len(errs) == 0 {
+		return nil, nil
+	}
+	return errs, nil
+}
+
+func eoScheduleDueCheck(ctx context.Context, deps DependencyLoader, typeKey string, rec *models.EORecord, before map[string]any) (map[string]string, error) {
 	if keys, ok := eoScheduleChildDueKeys[typeKey]; ok {
 		return eoScheduleChildCheck(ctx, deps, keys, rec, before)
 	}

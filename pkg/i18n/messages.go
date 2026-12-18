@@ -1341,6 +1341,8 @@ var messages = map[string][2]string{
 	"eo_plan_gate_pending_start":       {"Plan %s has not been approved yet. Work can start once it is approved.", "الخطة %s لم تُعتمد بعد. يمكن بدء العمل بعد اعتمادها."},
 	"eo_plan_gate_missing_assign":      {"%s needs a decision plan. Prepare it and have it approved before sending assignments.", "يحتاج %s إلى خطة قرار. أعدّها واحصل على اعتمادها قبل إرسال التكليفات."},
 	"eo_plan_gate_missing_start":       {"%s needs a decision plan. Prepare it and have it approved before work can start.", "يحتاج %s إلى خطة قرار. أعدّها واحصل على اعتمادها قبل بدء العمل."},
+	"eo_date_before_directive_start":   {"This date cannot be earlier than the decision or directive date (%s).", "لا يمكن أن يكون هذا التاريخ قبل تاريخ القرار أو التوجيه (%s)."},
+	"eo_stage_before_directive_start":  {"The target date of stage \"%s\" cannot be earlier than the decision or directive date (%s).", "لا يمكن أن يكون التاريخ المستهدف للمرحلة \"%s\" قبل تاريخ القرار أو التوجيه (%s)."},
 	"eo_date_after_directive_due":      {"This date cannot be later than the directive's due date (%s).", "لا يمكن أن يكون هذا التاريخ بعد تاريخ استحقاق التوجيه (%s)."},
 	"eo_date_after_parent_due":         {"This date cannot be later than the due date of %s (%s).", "لا يمكن أن يكون هذا التاريخ بعد تاريخ استحقاق %s (%s)."},
 	"eo_stage_after_directive_due":     {"The target date of stage \"%s\" cannot be later than the directive's due date (%s).", "لا يمكن أن يكون التاريخ المستهدف للمرحلة \"%s\" بعد تاريخ استحقاق التوجيه (%s)."},

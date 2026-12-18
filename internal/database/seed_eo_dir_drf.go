@@ -78,6 +78,7 @@ const (
 	eoDirDrfClosureRejectKeepStep = "dir_drf_closure_reject_keeps_assignments"
 	eoDirDrfAssignmentNoReopen    = "dir_drf_assignment_reopen_retired"
 	eoDirDrfTaskClosesAtFullStep  = "dir_drf_task_closes_at_full"
+	eoDirDrfTranslationListStep   = "dir_drf_translation_list"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -155,6 +156,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPeopleOnCreateStep, eoDDPeopleOnCreate, "the owner, Delegated To and the point of contact are chosen when a decision or directive is created, and its primary assignment takes the owner and the point of contact"},
 	{eoDirDrfChildOwnerStep, eoDDChildOwner, "only the owner of an assignment adds tasks to it; other departments cannot report its obstacles or ask for support on its tasks"},
 	{eoDirDrfPlanOwnerStep, eoDDPlanOwner, "only the owner of an assignment edits it, also not the Executive Office; only the owner of a plan edits, submits and resubmits it"},
+	{eoDirDrfTranslationListStep, eoDDTranslationList, "field labels follow the Directive - Decision Translation List"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -3982,4 +3984,46 @@ func eoDDPlanOwner(tx *gorm.DB) error {
 	}
 	_, _, err := eoAddCapability(tx, eoExecutionPlanTypeKey, "owner_only", eoDDPlanOwnerOnlyConfig)
 	return err
+}
+
+type eoDDLabel struct {
+	typeKeys []string
+	key      string
+	label    string
+	labelAr  string
+	onlyAr   string
+}
+
+func eoDDTranslationList(tx *gorm.DB) error {
+	family := []string{eoDirectiveTypeKey, eoAssignmentTypeKey, eoExecutionPlanTypeKey, eoStageTypeKey, eoTaskTypeKey, eoObstacleTypeKey, eoSupportRequestTypeKey}
+	for _, l := range []eoDDLabel{
+		{typeKeys: []string{"eo_base"}, key: "reference", label: "Reference Number", labelAr: "الرقم المرجعي"},
+		{typeKeys: []string{"eo_base"}, key: "state_id", label: "Current Status", labelAr: "الحالة الحالية"},
+		{typeKeys: []string{eoDirectiveTypeKey}, key: "previous_record", label: "Link to Previous Decision/Directive", labelAr: "الارتباط بقرار/توجيه سابق"},
+		{typeKeys: []string{eoDirectiveTypeKey}, key: "description", label: "Decision/Directive Description", labelAr: "وصف القرار/التوجيه"},
+		{typeKeys: family, key: "directive_origin", label: "Decision/Directive Source", labelAr: "مصدر القرار/التوجيه"},
+		{typeKeys: []string{eoDirectiveTypeKey}, key: "origin_date", label: "Decision Date", labelAr: "تاريخ القرار"},
+		{typeKeys: family, key: "sensitivity", label: "Confidentiality Level", labelAr: "درجة السرية", onlyAr: "مستوى السرية"},
+		{typeKeys: []string{eoDirectiveTypeKey}, key: "point_of_contact", label: "Point of Contact", labelAr: "ضابط الاتصال"},
+		{typeKeys: []string{eoAssignmentTypeKey}, key: "assignment_owner", label: "Point of Contact", labelAr: "ضابط الاتصال"},
+		{typeKeys: []string{eoObstacleTypeKey}, key: "delay_reason", label: "Reason for Delay / Setback", labelAr: "سبب التأخير / التعثر"},
+		{typeKeys: []string{eoObstacleTypeKey}, key: "blocker_evidence", label: "Blocker Attachments / Evidence", labelAr: "مرفقات / أدلة المعوق"},
+		{typeKeys: []string{eoObstacleTypeKey}, key: "obstacle_notes", label: "Additional Notes", labelAr: "أي ملاحظات"},
+		{typeKeys: []string{eoExecutionPlanTypeKey}, key: "milestones", label: "Key Milestones", labelAr: "المراحل الرئيسية"},
+	} {
+		for _, typeKey := range l.typeKeys {
+			rt, err := eoDDTypeByKey(tx, typeKey)
+			if err != nil {
+				return err
+			}
+			q := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", rt.ID, l.key)
+			if l.onlyAr != "" {
+				q = q.Where("label_ar = ?", l.onlyAr)
+			}
+			if err := q.Updates(map[string]any{"label": l.label, "label_ar": l.labelAr, "ar_untranslated": false}).Error; err != nil {
+				return fmt.Errorf("relabel %q on %q: %w", l.key, typeKey, err)
+			}
+		}
+	}
+	return nil
 }

@@ -167,7 +167,7 @@ info:
     - `org_unit_manager` defaults to the head (manager) of `owning_body_id` and may be changed to another
       user of that unit or one of its sub-units (`400`, `org_unit_manager` error otherwise). Changing
       `owning_body_id` without sending a new `org_unit_manager` resets it to the new unit's head.
-      It is labelled "Decision/Directive Owner". `origin_date` is labelled "Decision/Directive Date".
+      It is labelled "Decision/Directive Owner". `origin_date` is labelled "Decision Date".
     - `point_of_contact` on the decision is an optional user of `owning_body_id` (`400`, `point_of_contact`
       error otherwise). When the record is created, its Primary assignment takes `supporting_user` from
       `org_unit_manager` and `assignment_owner` from `point_of_contact`. Later edits on the decision are not copied.
@@ -176,6 +176,10 @@ info:
       when the date is set or changed. A plan's stage target dates cannot be later than the decision's due date
       (`400`, `milestones` error). When the due date of a decision or an assignment is brought forward, later
       due dates of its assignments and open tasks are moved to it.
+    - Date window: under a decision or directive, these dates cannot be earlier than its `origin_date` or later than
+      its `due_date` (`400` on that field): assignment `start_date` and `due_date`; plan `plan_start` and
+      `plan_submission_date` and its stage target dates (`milestones` error); stage `due_date`; task `start_date` and
+      `due_date`; obstacle `due_date`; support request `due_date` and `needed_by`. Only dates that are set or changed are checked.
     - Live updates: after every successful write under `/eo-records`, clients connected to
       `/ws/broadcast` receive `{"type":"eo_changed"}`. It carries no record data; clients reload what they show.
     - Creating a decision with `owning_body_id` also creates its Primary assignment for that body
