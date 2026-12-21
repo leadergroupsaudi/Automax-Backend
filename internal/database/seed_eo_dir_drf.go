@@ -80,6 +80,7 @@ const (
 	eoDirDrfTaskClosesAtFullStep  = "dir_drf_task_closes_at_full"
 	eoDirDrfTranslationListStep   = "dir_drf_translation_list"
 	eoDirDrfCloseWithOpenAsgStep  = "dir_drf_closure_with_open_assignments"
+	eoDirDrfObstacleArabicStep    = "dir_drf_obstacle_arabic_name"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -159,6 +160,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanOwnerStep, eoDDPlanOwner, "only the owner of an assignment edits it, also not the Executive Office; only the owner of a plan edits, submits and resubmits it"},
 	{eoDirDrfTranslationListStep, eoDDTranslationList, "field labels follow the Directive - Decision Translation List"},
 	{eoDirDrfCloseWithOpenAsgStep, eoDDCloseWithOpenAssignments, "closure of a decision or directive can be requested while an assignment is still open"},
+	{eoDirDrfObstacleArabicStep, eoDDObstacleArabicName, "the Obstacle register is named المعوقات / التأخير in Arabic"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -4035,4 +4037,15 @@ func eoDDCloseWithOpenAssignments(tx *gorm.DB) error {
 		delete(conf, "assignment_done_states")
 		return nil
 	})
+}
+
+func eoDDObstacleArabicName(tx *gorm.DB) error {
+	ty, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EORecordType{}).Where("id = ?", ty.ID).Update("name_ar", "المعوقات / التأخير").Error; err != nil {
+		return fmt.Errorf("rename %q in Arabic: %w", eoObstacleTypeKey, err)
+	}
+	return nil
 }
