@@ -514,10 +514,10 @@ func (s *eoRecordService) createPrimaryAssignment(ctx context.Context, caps []EO
 	if strings.TrimSpace(rec.SubjectEn) != "" {
 		values["subject_en"] = rec.SubjectEn
 	}
-	if conf.StartKey != "" {
-		values[conf.StartKey] = time.Now().In(eoDateRuleLocation).Format("2006-01-02")
-	}
 	stored := eoFlattenStored(rec)
+	if conf.StartKey != "" {
+		values[conf.StartKey] = eoPrimaryStart(stored, rec.DueDate)
+	}
 	for key, from := range conf.CarryKeys {
 		if user := eoIDString(stored[from]); user != "" {
 			values[key] = user
@@ -529,4 +529,15 @@ func (s *eoRecordService) createPrimaryAssignment(ctx context.Context, caps []EO
 	}, actor); err != nil {
 		log.Printf("eo: record %s: the primary assignment was not created: %v", rec.Reference, err)
 	}
+}
+
+func eoPrimaryStart(stored map[string]any, due *time.Time) string {
+	day := time.Now().In(eoDateRuleLocation).Format("2006-01-02")
+	if origin := eoDateKey(stored[eoScheduleStartKey]); origin != "" && day < origin {
+		day = origin
+	}
+	if end := eoDateKey(due); end != "" && day > end {
+		day = end
+	}
+	return day
 }
