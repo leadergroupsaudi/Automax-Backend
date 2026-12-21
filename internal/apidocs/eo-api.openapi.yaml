@@ -205,8 +205,8 @@ info:
       `actual_completion_date` is filled in by the engine for a decision with a plan (the date the last
       task closed, else today) before the required fields are checked, and any value sent for it is
       ignored; `GET /eo-records/{id}/transitions` lists it in that step's `auto_field_keys`. It is
-      required for a directive (`400`, `actual_completion_date` error). It is refused (`400`, `status` error) while the record has no task, while any
-      assignment is not `completed`, or while any counted task is below 100% Actual %. On success every Executive Office
+      required for a directive (`400`, `actual_completion_date` error). It is refused (`400`, `status` error) while the record has no task, or while any
+      counted task is below 100% Actual %. An assignment that is not `completed` does not block it. On success every Executive Office
       user gets an in-app notification and the step is in the history.
       `GET /eo-records/{id}/transitions` lists `request_closure` only once at least one assignment has
       a counted task and every counted task of it is at 100% Actual %.
@@ -275,8 +275,8 @@ info:
       while an obstacle is open. It closes the assignment
       (`closed_at` is set); no Executive Office step follows: the assignment's `reject`
       ("Reopen") is switched off, so it is never listed and cannot be run.
-    - `request_closure` is refused (`400`, `status` error naming them) while any assignment is not
-      `completed`. The decision never moves there by itself. The closure outcome (`implementation_outcome`, `actual_completion_date`,
+    - `request_closure` is allowed while an assignment is not `completed`; such assignments stay open after
+      the decision closes. The decision never moves there by itself. The closure outcome (`implementation_outcome`, `actual_completion_date`,
       `final_deliverables`) is required at `closed`: it may be sent with `request_closure` and must be
       present, on the record or as `values` of the `close` step, before the decision closes.
       `completion_evidence` (Documenta file ids uploaded to the decision) is required at `closed` the
@@ -1377,7 +1377,7 @@ components:
         blocked: { type: boolean, description: True when open child records block this step. }
         blocking_references: { type: array, items: { type: string }, description: References of the blocking records the user can see. }
         blocking_hidden_count: { type: integer, description: Blocking records the user cannot see. }
-        blocked_reason: { type: string, description: 'Why the step is blocked, in the language of the request. Sent for `request_closure` while an assignment is not Completed or a task is below 100%. Names no records; absent for other blocked steps.' }
+        blocked_reason: { type: string, description: 'Why the step is blocked, in the language of the request. Sent for `request_closure` while a task is below 100%. Names no records; absent for other blocked steps.' }
         comment_min_length:
           type: integer
           description: Fewest characters the comment must have (counted after trimming), e.g. 20 for a plan's `reject` or an obstacle's `record_action`. Absent when there is no minimum.

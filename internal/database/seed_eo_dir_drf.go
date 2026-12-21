@@ -79,6 +79,7 @@ const (
 	eoDirDrfAssignmentNoReopen    = "dir_drf_assignment_reopen_retired"
 	eoDirDrfTaskClosesAtFullStep  = "dir_drf_task_closes_at_full"
 	eoDirDrfTranslationListStep   = "dir_drf_translation_list"
+	eoDirDrfCloseWithOpenAsgStep  = "dir_drf_closure_with_open_assignments"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -157,6 +158,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfChildOwnerStep, eoDDChildOwner, "only the owner of an assignment adds tasks to it; other departments cannot report its obstacles or ask for support on its tasks"},
 	{eoDirDrfPlanOwnerStep, eoDDPlanOwner, "only the owner of an assignment edits it, also not the Executive Office; only the owner of a plan edits, submits and resubmits it"},
 	{eoDirDrfTranslationListStep, eoDDTranslationList, "field labels follow the Directive - Decision Translation List"},
+	{eoDirDrfCloseWithOpenAsgStep, eoDDCloseWithOpenAssignments, "closure of a decision or directive can be requested while an assignment is still open"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -4026,4 +4028,11 @@ func eoDDTranslationList(tx *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+func eoDDCloseWithOpenAssignments(tx *gorm.DB) error {
+	return eoDDExtendCapabilityConfig(tx, eoDirectiveTypeKey, "closure_request", func(conf map[string]any) error {
+		delete(conf, "assignment_done_states")
+		return nil
+	})
 }
