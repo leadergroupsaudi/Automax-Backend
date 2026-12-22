@@ -36,14 +36,16 @@ func (x *EORecordComment) BeforeCreate(tx *gorm.DB) error {
 }
 
 type EORecordCommentEntry struct {
-	ID         uuid.UUID  `json:"id"`
-	RecordID   uuid.UUID  `json:"record_id"`
-	RevisionID *uuid.UUID `json:"revision_id"`
-	Kind       string     `json:"kind"`
-	Body       string     `json:"body"`
-	AuthorID   *uuid.UUID `json:"author_id"`
-	AuthorName string     `json:"author_name"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID              uuid.UUID  `json:"id"`
+	RecordID        uuid.UUID  `json:"record_id"`
+	RecordTypeID    uuid.UUID  `json:"record_type_id"`
+	RecordReference string     `json:"record_reference,omitempty"`
+	RevisionID      *uuid.UUID `json:"revision_id"`
+	Kind            string     `json:"kind"`
+	Body            string     `json:"body"`
+	AuthorID        *uuid.UUID `json:"author_id"`
+	AuthorName      string     `json:"author_name"`
+	CreatedAt       time.Time  `json:"created_at"`
 }
 
 type EORecordCommentRequest struct {

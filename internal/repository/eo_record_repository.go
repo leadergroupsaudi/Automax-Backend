@@ -104,6 +104,7 @@ type EORecordRepository interface {
 	History(ctx context.Context, recordID, recordTypeID uuid.UUID, page, limit int) ([]models.EORecordHistoryEntry, int64, error)
 	Revisions(ctx context.Context, recordID, recordTypeID uuid.UUID, fields []models.EOFieldDef, page, limit int) ([]models.EORecordRevision, int64, error)
 	Comments(ctx context.Context, recordID, recordTypeID uuid.UUID) ([]models.EORecordCommentEntry, error)
+	CommentsOf(ctx context.Context, recordIDs []uuid.UUID) ([]models.EORecordCommentEntry, error)
 	CreateComment(ctx context.Context, c *models.EORecordComment) error
 	HistoryBelongsTo(ctx context.Context, historyID, recordID, recordTypeID uuid.UUID) (bool, error)
 	// EnteredStateIDs is every state the record has ever entered, from
