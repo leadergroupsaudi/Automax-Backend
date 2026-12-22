@@ -280,6 +280,8 @@ func (s *reportTemplateService) GenerateReport(ctx context.Context, req *models.
 		data, _, err = s.reportRepo.ExecuteLocationQuery(ctx, req.Filters, sorting, 1, limit)
 	case "classifications":
 		data, _, err = s.reportRepo.ExecuteClassificationQuery(ctx, req.Filters, sorting, 1, limit)
+	case "eo_records":
+		data, _, err = s.reportRepo.ExecuteEORecordQuery(ctx, req.Filters, sorting, 1, limit)
 	default:
 		return nil, "", "", errors.New("unsupported data source")
 	}
@@ -342,6 +344,8 @@ func (s *reportTemplateService) PreviewTemplate(ctx context.Context, template *m
 		data, _, err = s.reportRepo.ExecuteLocationQuery(ctx, nil, nil, 1, limit)
 	case "classifications":
 		data, _, err = s.reportRepo.ExecuteClassificationQuery(ctx, nil, nil, 1, limit)
+	case "eo_records":
+		data, _, err = s.reportRepo.ExecuteEORecordQuery(ctx, nil, nil, 1, limit)
 	default:
 		return nil, errors.New("unsupported data source")
 	}

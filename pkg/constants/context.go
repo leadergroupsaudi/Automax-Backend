@@ -12,6 +12,7 @@ var ContextKeys = struct {
 	REPORT_DATA_SOURCE    contextKey
 	REPORT_TIMEZONE       contextKey
 	REPORT_ACCESS_SCOPE   contextKey
+	REPORT_EO_SCOPE       contextKey
 	HOSTNAME              contextKey
 	PROTOCOL              contextKey
 	IP_ADDRESS            contextKey
@@ -39,6 +40,7 @@ var ContextKeys = struct {
 	REPORT_DATA_SOURCE: "ReportDataSource",
 	REPORT_TIMEZONE:      "ReportTimezone",
 	REPORT_ACCESS_SCOPE:  "ReportAccessScope",
+	REPORT_EO_SCOPE:      "ReportEOScope",
 	HOSTNAME:           "hostname",
 	PROTOCOL:           "protocol",
 	IP_ADDRESS:         "ip_address",

@@ -34,3 +34,9 @@ func WithReportTimezone(ctx context.Context, timezone string) context.Context {
 func WithReportAccessScope(ctx context.Context, scope *models.ReportAccessScope) context.Context {
 	return context.WithValue(ctx, constants.ContextKeys.REPORT_ACCESS_SCOPE, scope)
 }
+
+// WithReportEOScope carries which EO records the user may see, so the EO
+// report can follow the same rules as the EO record list.
+func WithReportEOScope(ctx context.Context, scope *models.EORecordFilter) context.Context {
+	return context.WithValue(ctx, constants.ContextKeys.REPORT_EO_SCOPE, scope)
+}

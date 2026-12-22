@@ -84,6 +84,7 @@ type ReportRepository interface {
 	ExecuteLocationQuery(ctx context.Context, filters []models.ReportFilterConfig, sorting *models.ReportSortConfig, page, limit int) ([]map[string]interface{}, int64, error)
 	ExecuteClassificationQuery(ctx context.Context, filters []models.ReportFilterConfig, sorting *models.ReportSortConfig, page, limit int) ([]map[string]interface{}, int64, error)
 	ExecuteActionLogQuery(ctx context.Context, filters []models.ReportFilterConfig, sorting *models.ReportSortConfig, page, limit int) ([]map[string]interface{}, int64, error)
+	ExecuteEORecordQuery(ctx context.Context, filters []models.ReportFilterConfig, sorting *models.ReportSortConfig, page, limit int) ([]map[string]interface{}, int64, error)
 	// Count-based group queries
 	ExecuteLocationCountQuery(ctx context.Context, filters []models.ReportFilterConfig, sorting *models.ReportSortConfig, page, limit int) ([]map[string]interface{}, int64, error)
 	ExecuteLocationCountByStatusQuery(ctx context.Context, filters []models.ReportFilterConfig, sorting *models.ReportSortConfig, page, limit int) ([]map[string]interface{}, int64, error)
@@ -407,6 +408,17 @@ var actionLogFilterFields = map[string]string{
 	"created_at":  "action_logs.created_at",
 }
 
+var eoRecordFilterFields = map[string]string{
+	"reference":   "eo_records.reference",
+	"subject":     "", // two columns, handled in ExecuteEORecordQuery
+	"record_type": "eo_records.record_type_id",
+	"state_name":  "workflow_states.name",
+	"priority":    "eo_records.priority",
+	"due_date":    "eo_records.due_date",
+	"created_at":  "eo_records.created_at",
+	"closed_at":   "eo_records.closed_at",
+}
+
 // mergeFilterFields merges one or more filter field maps into a new map.
 // Later maps override earlier ones on key collision.
 func mergeFilterFields(maps ...map[string]string) map[string]string {
@@ -564,6 +576,7 @@ var dataSourceFilterFields = map[string]map[string]string{
 	"classifications_by_status": classificationCountByStatusFilterFields,
 	"departments_by_count":      departmentCountFilterFields,
 	"departments_by_status":     departmentCountByStatusFilterFields,
+	"eo_records":                eoRecordFilterFields,
 }
 
 // hasFilter returns true if any filter in the slice targets the given field name.
@@ -3571,6 +3584,118 @@ func (r *reportRepository) ExecuteActionLogQuery(ctx context.Context, filters []
 			}
 		}
 
+		results = append(results, row)
+	}
+
+	return results, total, nil
+}
+
+func (r *reportRepository) ExecuteEORecordQuery(ctx context.Context, filters []models.ReportFilterConfig, sorting *models.ReportSortConfig, page, limit int) ([]map[string]interface{}, int64, error) {
+	var total int64
+	var results []map[string]interface{}
+
+	reqColumns, _ := ctx.Value(constants.ContextKeys.REPORT_COLUMNS).([]models.ColumnField)
+	lang, _ := ctx.Value(constants.ContextKeys.ACCEPT_LANGUAGE).(string)
+
+	// Same rules as the EO record list. An empty scope shows no records.
+	scope, _ := ctx.Value(constants.ContextKeys.REPORT_EO_SCOPE).(*models.EORecordFilter)
+	if scope == nil {
+		scope = &models.EORecordFilter{}
+	}
+	query, err := applyEORecordFilters(r.db.WithContext(ctx).Model(&models.EORecord{}), scope)
+	if err != nil {
+		return nil, 0, err
+	}
+	query = query.
+		Joins("INNER JOIN eo_record_types ON eo_records.record_type_id = eo_record_types.id").
+		Joins("LEFT JOIN workflow_states ON eo_records.state_id = workflow_states.id")
+
+	eoFilters := make([]models.ReportFilterConfig, 0, len(filters))
+	for _, f := range filters {
+		text, _ := f.Value.(string)
+		switch f.Field {
+		case "subject":
+			like := "%" + eoLikeEscaper.Replace(text) + "%"
+			query = query.Where("(eo_records.subject_en ILIKE ? OR eo_records.subject_ar ILIKE ?)", like, like)
+		case "due_date", "created_at", "closed_at":
+			// The report page sends a single day, so match the whole day.
+			if (f.Operator == "equals" || f.Operator == "on_date") && isDateOnly(text) {
+				f.Operator = "between"
+				f.Value = map[string]interface{}{"from": text, "to": text}
+			}
+		}
+		eoFilters = append(eoFilters, f)
+	}
+	query = r.applyFilters(context.WithValue(ctx, constants.ContextKeys.REPORT_DATA_SOURCE, "eo_records"), query, eoFilters)
+	query = query.Session(&gorm.Session{})
+
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	dataQuery := r.applySorting(query, sorting)
+	if sorting == nil {
+		dataQuery = dataQuery.Order("eo_records.created_at DESC")
+	}
+
+	subject := "COALESCE(NULLIF(eo_records.subject_en, ''), eo_records.subject_ar)"
+	typeName, stateName, optionLabel := "eo_record_types.name", "workflow_states.name", "opt->>'label'"
+	if lang == "ar" {
+		subject = "COALESCE(NULLIF(eo_records.subject_ar, ''), eo_records.subject_en)"
+		typeName = "COALESCE(NULLIF(eo_record_types.name_ar, ''), eo_record_types.name)"
+		stateName = "COALESCE(NULLIF(workflow_states.name_ar, ''), workflow_states.name)"
+		optionLabel = "COALESCE(NULLIF(opt->>'label_ar', ''), opt->>'label')"
+	}
+	// Records keep only the priority value, its label is in the field settings.
+	priority := "COALESCE((SELECT " + optionLabel + " FROM eo_field_defs, jsonb_path_query(eo_field_defs.config, '$.options[*]') opt " +
+		"WHERE eo_field_defs.key = 'priority' AND eo_field_defs.deleted_at IS NULL AND opt->>'value' = eo_records.priority LIMIT 1), eo_records.priority)"
+
+	offset := (page - 1) * limit
+	rows, err := dataQuery.
+		Select("eo_records.id, eo_records.reference, " +
+			subject + " as subject, " +
+			typeName + " as record_type, " +
+			stateName + " as state_name, " +
+			priority + " as priority, " +
+			"eo_records.due_date, eo_records.created_at, eo_records.closed_at").
+		Order("eo_records.id").
+		Offset(offset).
+		Limit(limit).
+		Rows()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	cols, _ := rows.Columns()
+	for rows.Next() {
+		columns := make([]interface{}, len(cols))
+		columnPointers := make([]interface{}, len(cols))
+		for i := range columns {
+			columnPointers[i] = &columns[i]
+		}
+		if err := rows.Scan(columnPointers...); err != nil {
+			continue
+		}
+
+		rawRow := make(map[string]interface{})
+		for i, colName := range cols {
+			val := columns[i]
+			if b, ok := val.([]byte); ok {
+				rawRow[colName] = string(b)
+			} else {
+				rawRow[colName] = val
+			}
+		}
+
+		if len(reqColumns) == 0 {
+			results = append(results, rawRow)
+			continue
+		}
+		row := make(map[string]interface{})
+		for _, col := range reqColumns {
+			row[col.Label] = rawRow[col.Field]
+		}
 		results = append(results, row)
 	}
 
