@@ -106,6 +106,7 @@ func NewReportService(
 		"classifications_by_status": reportRepo.ExecuteClassificationCountByStatusQuery,
 		"departments_by_count":      reportRepo.ExecuteDepartmentCountQuery,
 		"departments_by_status":     reportRepo.ExecuteDepartmentCountByStatusQuery,
+		"eo_records":                reportRepo.ExecuteEORecordQuery,
 	}
 	return s
 }
@@ -2130,6 +2131,20 @@ func (s *reportService) GetDataSources(ctx context.Context) []models.DataSourceI
 				{Field: "created_at", Label: "Log Created At", Type: "date", Filterable: true, Sortable: true},
 			},
 		},
+		{
+			Name:  "eo_records",
+			Label: "EO Records",
+			Fields: []models.DataSourceField{
+				{Field: "reference", Label: "Reference", Type: "string", Filterable: true, Sortable: true},
+				{Field: "subject", Label: "Subject", Type: "string", Filterable: true, Sortable: true},
+				{Field: "record_type", Label: "Record Type", Type: "uuid", Filterable: true, Sortable: true},
+				{Field: "state_name", Label: "Status", Type: "string", Filterable: true, Sortable: true},
+				{Field: "priority", Label: "Priority", Type: "string", Filterable: true, Sortable: true},
+				{Field: "due_date", Label: "Due Date", Type: "date", Filterable: true, Sortable: true},
+				{Field: "created_at", Label: "Created At", Type: "date", Filterable: true, Sortable: true},
+				{Field: "closed_at", Label: "Closed At", Type: "date", Filterable: true, Sortable: true},
+			},
+		},
 	}
 }
 
@@ -2254,6 +2269,10 @@ func resolveTitle(title, dataSource, lang string) string {
 		"rejection_logs": {
 			"ar": "تقرير سجلات الرفض",
 			"en": "Rejection_Logs_Report",
+		},
+		"eo_records": {
+			"ar": "تقرير سجلات المكتب التنفيذي",
+			"en": "EO_Records_Report",
 		},
 	}
 

@@ -61,6 +61,9 @@ var incidentDataSources = map[string]bool{
 // Returns the enriched filters and context. Super admins bypass all scoping
 // unless RESTRICT_ADMIN_SCOPE=true.
 func (h *ReportHandler) injectReportScope(c *fiber.Ctx, ctx context.Context, dataSource string, filters []models.ReportFilterConfig) ([]models.ReportFilterConfig, context.Context) {
+	if dataSource == "eo_records" {
+		return filters, withEOReportScope(c, ctx)
+	}
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("RESTRICT_REPORT_SCOPE")), "true") {
 		return filters, ctx
 	}
@@ -205,6 +208,18 @@ func (h *ReportHandler) injectReportScope(c *fiber.Ctx, ctx context.Context, dat
 	scope.RoleIDs = roleIDs
 
 	return filters, cstmContext.WithReportAccessScope(ctx, scope)
+}
+
+// withEOReportScope limits an EO report to the records the user can open.
+// Without a scope the EO query returns nothing.
+func withEOReportScope(c *fiber.Ctx, ctx context.Context) context.Context {
+	user, ok := c.Locals(constants.ContextKeys.User).(*models.User)
+	if !ok || user == nil || !user.HasPermission("eo:view") {
+		return ctx
+	}
+	scope := &models.EORecordFilter{}
+	eoScopeFilter(scope, user)
+	return cstmContext.WithReportEOScope(ctx, scope)
 }
 
 // Report CRUD

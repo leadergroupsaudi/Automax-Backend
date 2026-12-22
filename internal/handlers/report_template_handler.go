@@ -165,6 +165,7 @@ func (h *ReportTemplateHandler) GenerateReport(c *fiber.Ctx) error {
 	userID := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
 
 	ctx := cstmContext.WithReportTimezone(c.UserContext(), req.Timezone)
+	ctx = withEOReportScope(c, ctx)
 	data, filename, contentType, err := h.templateService.GenerateReport(ctx, &req, userID)
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
@@ -193,7 +194,7 @@ func (h *ReportTemplateHandler) PreviewTemplate(c *fiber.Ctx) error {
 		req.Limit = 10
 	}
 
-	data, err := h.templateService.PreviewTemplate(c.UserContext(), &req.Template, req.DataSource, req.Limit)
+	data, err := h.templateService.PreviewTemplate(withEOReportScope(c, c.UserContext()), &req.Template, req.DataSource, req.Limit)
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
 	}
