@@ -10,6 +10,7 @@ import (
 	"github.com/automax/backend/pkg/utils"
 	"github.com/automax/backend/pkg/validation"
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 )
 
 const eoCommentMaxLength = 5000
@@ -68,11 +69,71 @@ func (h *EORecordHandler) Comments(c *fiber.Ctx) error {
 		return err
 	}
 	ctx := c.UserContext()
-	rows, err := h.records.Comments(ctx, rec.ID, rec.RecordTypeID)
+	if c.Query("include") != "descendants" {
+		rows, err := h.records.Comments(ctx, rec.ID, rec.RecordTypeID)
+		if err != nil {
+			return utils.InternalErrorResponse(c, err, i18n.T(ctx, "internal_server_error"))
+		}
+		for i := range rows {
+			rows[i].RecordReference = rec.Reference
+		}
+		return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(ctx, "eo_comments_loaded"), rows)
+	}
+	tree, err := h.visibleTree(c, rec, user)
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(ctx, "internal_server_error"))
 	}
+	ids := make([]uuid.UUID, 0, len(tree))
+	for id := range tree {
+		ids = append(ids, id)
+	}
+	rows, err := h.records.CommentsOf(ctx, ids)
+	if err != nil {
+		return utils.InternalErrorResponse(c, err, i18n.T(ctx, "internal_server_error"))
+	}
+	for i := range rows {
+		if r := tree[rows[i].RecordID]; r != nil {
+			rows[i].RecordReference = r.Reference
+		}
+	}
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(ctx, "eo_comments_loaded"), rows)
+}
+
+const (
+	eoCommentTreeDepth   = 6
+	eoCommentTreeRecords = 500
+)
+
+func (h *EORecordHandler) visibleTree(c *fiber.Ctx, root *models.EORecord, user *models.User) (map[uuid.UUID]*models.EORecord, error) {
+	ctx := c.UserContext()
+	out := map[uuid.UUID]*models.EORecord{root.ID: root}
+	frontier := []uuid.UUID{root.ID}
+	for depth := 0; depth < eoCommentTreeDepth && len(frontier) > 0 && len(out) < eoCommentTreeRecords; depth++ {
+		var next []uuid.UUID
+		for _, id := range frontier {
+			kids, err := h.records.Children(ctx, id, nil)
+			if err != nil {
+				return nil, err
+			}
+			for i := range kids {
+				kid := kids[i]
+				if out[kid.ID] != nil || len(out) >= eoCommentTreeRecords {
+					continue
+				}
+				visible, err := eoVisibleScoped(c, h.records, &kid, user)
+				if err != nil {
+					return nil, err
+				}
+				if !visible {
+					continue
+				}
+				out[kid.ID] = &kid
+				next = append(next, kid.ID)
+			}
+		}
+		frontier = next
+	}
+	return out, nil
 }
 
 func (h *EORecordHandler) AddComment(c *fiber.Ctx) error {
@@ -122,13 +183,15 @@ func (h *EORecordHandler) AddComment(c *fiber.Ctx) error {
 		return utils.InternalErrorResponse(c, err, i18n.T(ctx, "internal_server_error"))
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, i18n.T(ctx, "eo_comment_created"), models.EORecordCommentEntry{
-		ID:         comment.ID,
-		RecordID:   comment.RecordID,
-		RevisionID: comment.HistoryID,
-		Kind:       comment.Kind,
-		Body:       comment.Body,
-		AuthorID:   comment.AuthorID,
-		AuthorName: models.PersonDisplayName(user.FirstName, user.MiddleName, user.LastName, user.Username),
-		CreatedAt:  comment.CreatedAt,
+		ID:              comment.ID,
+		RecordID:        comment.RecordID,
+		RecordTypeID:    comment.RecordTypeID,
+		RecordReference: rec.Reference,
+		RevisionID:      comment.HistoryID,
+		Kind:            comment.Kind,
+		Body:            comment.Body,
+		AuthorID:        comment.AuthorID,
+		AuthorName:      models.PersonDisplayName(user.FirstName, user.MiddleName, user.LastName, user.Username),
+		CreatedAt:       comment.CreatedAt,
 	})
 }

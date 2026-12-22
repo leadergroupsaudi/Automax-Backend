@@ -46,6 +46,20 @@ func (r *eoRecordRepository) Comments(ctx context.Context, recordID, recordTypeI
 	return r.commentEntries(ctx, rows)
 }
 
+func (r *eoRecordRepository) CommentsOf(ctx context.Context, recordIDs []uuid.UUID) ([]models.EORecordCommentEntry, error) {
+	if len(recordIDs) == 0 {
+		return []models.EORecordCommentEntry{}, nil
+	}
+	var rows []models.EORecordComment
+	if err := r.db.WithContext(ctx).
+		Where("record_id IN ?", recordIDs).
+		Order("created_at DESC, id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read comments of %d eo records: %w", len(recordIDs), err)
+	}
+	return r.commentEntries(ctx, rows)
+}
+
 func (r *eoRecordRepository) commentEntries(ctx context.Context, rows []models.EORecordComment) ([]models.EORecordCommentEntry, error) {
 	out := make([]models.EORecordCommentEntry, 0, len(rows))
 	if len(rows) == 0 {
@@ -65,13 +79,14 @@ func (r *eoRecordRepository) commentEntries(ctx context.Context, rows []models.E
 	}
 	for _, c := range rows {
 		e := models.EORecordCommentEntry{
-			ID:         c.ID,
-			RecordID:   c.RecordID,
-			RevisionID: c.HistoryID,
-			Kind:       c.Kind,
-			Body:       c.Body,
-			AuthorID:   c.AuthorID,
-			CreatedAt:  c.CreatedAt,
+			ID:           c.ID,
+			RecordID:     c.RecordID,
+			RecordTypeID: c.RecordTypeID,
+			RevisionID:   c.HistoryID,
+			Kind:         c.Kind,
+			Body:         c.Body,
+			AuthorID:     c.AuthorID,
+			CreatedAt:    c.CreatedAt,
 		}
 		if c.AuthorID != nil {
 			e.AuthorName = names[*c.AuthorID]

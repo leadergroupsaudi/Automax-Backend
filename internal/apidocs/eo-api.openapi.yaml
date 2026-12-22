@@ -655,8 +655,14 @@ paths:
     get:
       tags: [Revisions & comments]
       summary: All comments on a record
-      description: Newest first. Includes general comments and those linked to a revision (`revision_id`).
+      description: >-
+        Newest first. Includes general comments and those linked to a revision (`revision_id`).
+        With `include=descendants`, also the comments of every record under it (assignments, plans, tasks,
+        obstacles, support requests and deeper) that the caller may see; each entry names its record in
+        `record_id` and `record_reference`.
       x-permissions: ["eo:view", "eo:<type_key>:view"]
+      parameters:
+        - { name: include, in: query, required: false, schema: { type: string, enum: [descendants] }, description: "descendants: add the comments of the records under this one." }
       responses:
         "200":
           description: OK
@@ -1602,6 +1608,8 @@ components:
       properties:
         id: { type: string, format: uuid }
         record_id: { type: string, format: uuid }
+        record_type_id: { type: string, format: uuid }
+        record_reference: { type: string, description: "Reference of the record the comment belongs to." }
         revision_id: { type: string, format: uuid, nullable: true }
         kind: { type: string, enum: [comment, change_reason, transition], description: "comment: typed by a user. change_reason: saved from an edit's change reason. transition: saved from a step's comment." }
         body: { type: string }
