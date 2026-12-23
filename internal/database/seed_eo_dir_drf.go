@@ -81,6 +81,11 @@ const (
 	eoDirDrfTranslationListStep   = "dir_drf_translation_list"
 	eoDirDrfCloseWithOpenAsgStep  = "dir_drf_closure_with_open_assignments"
 	eoDirDrfObstacleArabicStep    = "dir_drf_obstacle_arabic_name"
+	eoDirDrfSourceSecretaryStep   = "dir_drf_source_he_the_secretary"
+	eoDirDrfDecisionPointsStep    = "dir_drf_decision_outputs_targets"
+	eoDirDrfObstacleNoActionStep  = "dir_drf_obstacle_no_action_taken"
+	eoDirDrfDraftNoReasonStep     = "dir_drf_draft_edits_need_no_reason"
+	eoDirDrfTaskStartOnlyStep     = "dir_drf_task_start_only"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -161,6 +166,11 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfTranslationListStep, eoDDTranslationList, "field labels follow the Directive - Decision Translation List"},
 	{eoDirDrfCloseWithOpenAsgStep, eoDDCloseWithOpenAssignments, "closure of a decision or directive can be requested while an assignment is still open"},
 	{eoDirDrfObstacleArabicStep, eoDDObstacleArabicName, "the Obstacle register is named المعوقات / التأخير in Arabic"},
+	{eoDirDrfSourceSecretaryStep, eoDDSourceSecretary, "the Secretary General source reads H.E. The Secretary / معالي الأمين"},
+	{eoDirDrfDecisionPointsStep, eoDDDecisionPoints, "a decision that needs a plan records its key deliverables and targets"},
+	{eoDirDrfObstacleNoActionStep, eoDDObstacleNoActionTaken, "recording an obstacle's corrective action no longer asks for Action Taken or a minimum length of Action Details"},
+	{eoDirDrfDraftNoReasonStep, eoDDDraftNoReason, "a decision or directive still in Draft is edited without a reason for the change"},
+	{eoDirDrfTaskStartOnlyStep, eoDDTaskStartOnly, "a task offers only Start the task; the non-cooperation steps are switched off"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -4046,6 +4056,133 @@ func eoDDObstacleArabicName(tx *gorm.DB) error {
 	}
 	if err := tx.Model(&models.EORecordType{}).Where("id = ?", ty.ID).Update("name_ar", "المعوقات / التأخير").Error; err != nil {
 		return fmt.Errorf("rename %q in Arabic: %w", eoObstacleTypeKey, err)
+	}
+	return nil
+}
+func eoDDSourceSecretary(tx *gorm.DB) error {
+	for _, typeKey := range []string{eoDirectiveTypeKey, eoAssignmentTypeKey, eoExecutionPlanTypeKey, eoTaskTypeKey} {
+		ty, err := eoDDTypeByKey(tx, typeKey)
+		if err != nil {
+			return err
+		}
+		var fields []models.EOFieldDef
+		if err := tx.Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", ty.ID, "directive_origin").Find(&fields).Error; err != nil {
+			return fmt.Errorf("read directive_origin of %q: %w", typeKey, err)
+		}
+		for _, field := range fields {
+			var conf map[string]any
+			if err := json.Unmarshal(field.Config, &conf); err != nil {
+				return fmt.Errorf("directive_origin config of %q does not decode: %w", typeKey, err)
+			}
+			options, _ := conf["options"].([]any)
+			changed := false
+			for _, o := range options {
+				opt, ok := o.(map[string]any)
+				if !ok || opt["value"] != "secretary_general" {
+					continue
+				}
+				opt["label"] = "H.E. The Secretary"
+				opt["label_ar"] = "معالي الأمين"
+				changed = true
+			}
+			if !changed {
+				continue
+			}
+			raw, err := json.Marshal(conf)
+			if err != nil {
+				return fmt.Errorf("encode directive_origin config of %q: %w", typeKey, err)
+			}
+			if err := tx.Model(&models.EOFieldDef{}).Where("id = ?", field.ID).Update("config", datatypes.JSON(raw)).Error; err != nil {
+				return fmt.Errorf("store directive_origin config of %q: %w", typeKey, err)
+			}
+		}
+	}
+	return nil
+}
+
+func eoDDDecisionPoints(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	var planRequired models.EOFieldDef
+	if err := tx.Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "plan_required").Limit(1).Find(&planRequired).Error; err != nil {
+		return fmt.Errorf("read field %q: %w", "plan_required", err)
+	}
+	if planRequired.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no %q field", eoDirectiveTypeKey, "plan_required")
+	}
+	points := []eoDDField{
+		{key: "key_deliverables", label: "Key Deliverables", labelAr: "المخرجات الرئيسية",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "targets", label: "Targets", labelAr: "المستهدفات",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+	}
+	if err := eoDDApplyFields(tx, dir.ID, points, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoDirectiveTypeKey, err)
+	}
+	after := int(planRequired.SortOrder)
+	for _, f := range points {
+		if err := eoDDInsertAfter(tx, dir.ID, after, f.key); err != nil {
+			return err
+		}
+		after++
+	}
+	keys := []string{"key_deliverables", "targets"}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key IN ?", dir.ID, keys).
+		Update("ar_untranslated", false).Error; err != nil {
+		return fmt.Errorf("mark %v translated: %w", keys, err)
+	}
+	return nil
+}
+
+func eoDDObstacleNoActionTaken(tx *gorm.DB) error {
+	obs, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	if obs.WorkflowID != nil {
+		if err := tx.Where("field_name = ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ?)",
+			"action_taken", *obs.WorkflowID).Delete(&models.TransitionFieldChange{}).Error; err != nil {
+			return fmt.Errorf("drop %q from the steps of %q: %w", "action_taken", eoObstacleTypeKey, err)
+		}
+	}
+	if err := tx.Where("record_type_id = ? AND key = ?", obs.ID, "action_taken").Delete(&models.EOFieldDef{}).Error; err != nil {
+		return fmt.Errorf("retire %s.%s: %w", eoObstacleTypeKey, "action_taken", err)
+	}
+	return eoDDExtendCapabilityConfig(tx, eoObstacleTypeKey, "obstacle_log", func(conf map[string]any) error {
+		conf["min_details"] = 0
+		return nil
+	})
+}
+
+func eoDDDraftNoReason(tx *gorm.DB) error {
+	return eoDDExtendCapabilityConfig(tx, eoDirectiveTypeKey, "reasoned_changes", func(conf map[string]any) error {
+		conf["waive_own_states"] = []string{"draft"}
+		return nil
+	})
+}
+
+var eoDDTaskNonCooperationSteps = []string{
+	"report_non_cooperation", "summon_parties", "record_meeting_outcome", "escalate_non_cooperation", "record_he_direction",
+}
+
+func eoDDTaskStartOnly(tx *gorm.DB) error {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).
+		Where("workflow_id = ? AND code IN ?", wf.ID, eoDDTaskNonCooperationSteps).
+		Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("switch off the non-cooperation steps of %q: %w", eoTaskTypeKey, err)
 	}
 	return nil
 }

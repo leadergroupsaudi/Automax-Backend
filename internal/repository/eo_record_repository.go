@@ -700,6 +700,9 @@ func applyEORecordFilters(q *gorm.DB, f *models.EORecordFilter) (*gorm.DB, error
 	if len(f.OwningBodyID) > 0 {
 		q = q.Where("eo_records.owning_body_id IN ?", f.OwningBodyID)
 	}
+	if len(f.DepartmentID) > 0 {
+		q = q.Where(eoTrackerBodySQL+" IN ?", f.DepartmentID)
+	}
 	if len(f.AssignedUser) > 0 {
 		q = q.Where("eo_records.assigned_user_id IN ?", f.AssignedUser)
 	}
