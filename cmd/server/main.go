@@ -153,16 +153,31 @@ func main() {
 		log.Printf("AD-Baseer login enabled (mode %s, %s)", cfg.ADBaseer.Mode, cfg.ADBaseer.BaseURL)
 	}
 
-	// Zetron fire-station alarm (POST /api/v1/dispatch/fire-station-alerts also
-	// alerts the stations through the Zetron Acom console when enabled).
+	// Zetron fire-station alarm. ZETRON_ENABLED is the product switch.
+	// Console host, port, and the other connection values are saved from
+	// Admin → Device settings, seeded once from the ZETRON_* environment.
+	zetronRepo := repository.NewZetronDeviceRepository(db)
+	zetronDevices := services.NewZetronDeviceService(zetronRepo, cfg.Zetron.Enabled, cfg.Zetron)
 	var zetronAlarm services.ZetronStationAlarm
+	var zetronManager *services.ZetronAlarmManager
 	if cfg.Zetron.Enabled {
-		zetronAlarm, err = services.NewZetronStationAlarm(cfg.Zetron)
-		if err != nil {
-			log.Fatalf("Failed to initialize Zetron station alarm: %v", err)
+		runtimeCfg, seedErr := zetronDevices.CurrentConfig(context.Background())
+		if seedErr != nil {
+			log.Printf("[ZETRON] could not load saved device settings, using environment: %v", seedErr)
+			runtimeCfg = cfg.Zetron
+			runtimeCfg.Enabled = true
 		}
-		defer zetronAlarm.Close()
+		zetronManager = services.NewZetronAlarmManager()
+		if err := zetronManager.Reload(runtimeCfg); err != nil {
+			log.Printf("[ZETRON] console settings are not usable yet: %v", err)
+		}
+		zetronDevices.UseReload(zetronManager.Reload)
+		zetronAlarm = zetronManager
+		defer zetronManager.Close()
+	} else if _, seedErr := zetronDevices.EnsureSeed(context.Background()); seedErr != nil {
+		log.Printf("[ZETRON] could not seed device settings: %v", seedErr)
 	}
+	zetronDeviceHandler := handlers.NewZetronDeviceHandler(zetronDevices)
 
 	// Nafath login (National ID + approval in the Nafath app). When enabled,
 	// the old National-ID-only /auth/sso/login is refused.
@@ -593,6 +608,7 @@ func main() {
 	dispatchProxy := handlers.NewDispatchProxy(cfg.Registry.BaseURL)
 	dispatchProxy.SetUsers(userRepo)
 	dispatchProxy.SetInAppNotifier(handlers.NewInAppNotifier(notificationService, userRepo))
+	dispatchProxy.UseZetronAudit(zetronDevices)
 	auth.Get("/unit/:unitId/user", handlers.NewUnitUserHandler(dispatchProxy, userRepo).GetByUnitID)
 	auth.Post("/sso/register", ssoHandler.SSORegister)
 	auth.Post("/login", loginRateLimitMiddleware, userHandler.Login)
@@ -734,6 +750,7 @@ func main() {
 	dispatchAPI := v1.Group("/dispatch", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureDispatch)))
 	dispatchAPI.Post("/fcm/push", authMiddleware.RequirePermission("dispatch:create"), dispatchProxy.ForwardDrivers(fcmService, incidentRepo))
 	dispatchAPI.Post("/fire-station-alerts", authMiddleware.RequirePermission("dispatch:create"), dispatchProxy.ForwardFireStationAlerts(zetronAlarm, incidentRepo))
+	dispatchAPI.Post("/incidents/:incident_id/fire-station-alerts", authMiddleware.RequirePermission("dispatch:create"), dispatchProxy.ForwardIncidentFireStationAlerts(zetronAlarm, incidentRepo))
 	dispatchAPI.Get("/*", authMiddleware.RequirePermission("dispatch:view"), dispatchProxy.Forward)
 	dispatchAPI.Post("/*", authMiddleware.RequirePermission("dispatch:create"), dispatchProxy.Forward)
 	dispatchAPI.Put("/*", authMiddleware.RequirePermission("dispatch:update"), dispatchProxy.Forward)
@@ -1172,6 +1189,9 @@ func main() {
 	v1.Get("/settings", settingsHandler.GetSettings)
 	// Admin settings endpoint (requires settings:update permission)
 	admin.Put("/settings", authMiddleware.RequirePermission("settings:update"), settingsHandler.UpdateSettings)
+	admin.Get("/device-settings/zetron", authMiddleware.RequirePermission("settings:update"), zetronDeviceHandler.Get)
+	admin.Put("/device-settings/zetron", authMiddleware.RequirePermission("settings:update"), zetronDeviceHandler.Update)
+	admin.Get("/device-settings/zetron/audit-logs", authMiddleware.RequirePermission("settings:update"), zetronDeviceHandler.ListLogs)
 
 	// License management routes
 	licenseGroup := admin.Group("/license")

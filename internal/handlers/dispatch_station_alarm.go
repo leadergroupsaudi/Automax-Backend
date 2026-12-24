@@ -128,15 +128,45 @@ func canViewIncidents(c *fiber.Ctx) bool {
 	return ok && user != nil && (user.IsSuperAdmin || user.HasPermission("incidents:view"))
 }
 
+// zetronAuditRecorder stores one audit row after a siren attempt.
+type zetronAuditRecorder interface {
+	RecordAlarm(ctx context.Context, incidentID, performedBy uuid.UUID, results []services.StationAlarmResult)
+}
+
+// UseZetronAudit records each siren attempt for the admin audit page.
+func (h *DispatchProxy) UseZetronAudit(audit zetronAuditRecorder) {
+	if h == nil {
+		return
+	}
+	h.zetronAudit = audit
+}
+
 // ForwardFireStationAlerts handles POST /dispatch/fire-station-alerts. It
 // forwards the call to Registry exactly as before and, when the Zetron alarm
 // is enabled, also alerts the stations through Zetron, whatever Registry
 // answered: a Registry outage must not stop the siren. The Zetron results
 // are added to Registry's JSON response under "zetron".
 func (h *DispatchProxy) ForwardFireStationAlerts(alarm services.ZetronStationAlarm, incidents repository.IncidentRepository) fiber.Handler {
+	return h.forwardStationAlarm(alarm, incidents, false)
+}
+
+// ForwardIncidentFireStationAlerts handles POST /dispatch/incidents/:incident_id/fire-station-alerts.
+// Assigning an incident to a fire station uses this path, and the siren runs
+// for the stations in that assignment when Zetron is enabled.
+func (h *DispatchProxy) ForwardIncidentFireStationAlerts(alarm services.ZetronStationAlarm, incidents repository.IncidentRepository) fiber.Handler {
+	return h.forwardStationAlarm(alarm, incidents, true)
+}
+
+func (h *DispatchProxy) forwardStationAlarm(alarm services.ZetronStationAlarm, incidents repository.IncidentRepository, incidentFromPath bool) fiber.Handler {
 	return func(c *fiber.Ctx) error {
+		tail := "fire-station-alerts"
+		pathIncident := ""
+		if incidentFromPath {
+			pathIncident = strings.TrimSpace(c.Params("incident_id"))
+			tail = "incidents/" + pathIncident + "/fire-station-alerts"
+		}
 		if alarm == nil {
-			return h.forwardTo(c, "fire-station-alerts")
+			return h.forwardTo(c, tail)
 		}
 		var req stationAlarmRequest
 		if err := json.Unmarshal(c.Body(), &req); err != nil {
@@ -150,8 +180,12 @@ func (h *DispatchProxy) ForwardFireStationAlerts(alarm services.ZetronStationAla
 			return utils.ErrorResponse(c, fiber.StatusBadRequest, fmt.Sprintf("at most %d fire stations per alarm", maxAlarmStations))
 		}
 		var incidentID uuid.UUID
-		if s := strings.TrimSpace(req.IncidentID); s != "" {
-			id, err := uuid.Parse(s)
+		incidentText := strings.TrimSpace(req.IncidentID)
+		if incidentText == "" {
+			incidentText = pathIncident
+		}
+		if incidentText != "" {
+			id, err := uuid.Parse(incidentText)
 			if err != nil {
 				return utils.ErrorResponse(c, fiber.StatusBadRequest, "invalid incident_id")
 			}
@@ -162,11 +196,19 @@ func (h *DispatchProxy) ForwardFireStationAlerts(alarm services.ZetronStationAla
 		}
 		performedBy, _ := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
 
-		forwardErr := h.forwardTo(c, "fire-station-alerts")
+		forwardErr := h.forwardTo(c, tail)
+		// A rejected assignment (already assigned, bad request) must not sound
+		// the siren again. A Registry outage still does, so the station is alerted.
+		if status := c.Response().StatusCode(); status == fiber.StatusBadRequest || status == fiber.StatusConflict || status == fiber.StatusNotFound {
+			return forwardErr
+		}
 
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.UserContext()), stationAlarmTimeout)
 		defer cancel()
 		report := h.alarmStations(ctx, alarm, incidents, req.All, ids, incidentID, performedBy)
+		if h.zetronAudit != nil {
+			h.zetronAudit.RecordAlarm(ctx, incidentID, performedBy, report.Results)
+		}
 		if forwardErr != nil {
 			log.Printf("[ZETRON] Registry forward failed (%v); Zetron sent=%d failed=%d", forwardErr, report.Sent, report.Failed)
 			return forwardErr

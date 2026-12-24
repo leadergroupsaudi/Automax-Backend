@@ -26,10 +26,11 @@ import (
 // Registry keeps the unit, unit type, and fire-station rows. This handler
 // does not forward the caller's Authorization header.
 type DispatchProxy struct {
-	base   string
-	client *http.Client
-	users  dispatchUserLookup
-	inApp  InAppNotifier // optional: also create in-app notifications for dispatched drivers
+	base        string
+	client      *http.Client
+	users       dispatchUserLookup
+	inApp       InAppNotifier // optional: also create in-app notifications for dispatched drivers
+	zetronAudit zetronAuditRecorder
 }
 
 // SetInAppNotifier enables in-app notifications alongside FCM pushes.

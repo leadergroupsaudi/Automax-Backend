@@ -148,6 +148,8 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		&models.Config{},
 		// Settings
 		&models.Settings{},
+		&models.ZetronDeviceSettings{},
+		&models.ZetronAlarmLog{},
 		// Escalation Policies
 		&models.EscalationPolicy{},
 		&models.EscalationPolicyStep{},
@@ -1155,24 +1157,24 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 			// A role already uses this name under another code. Do not insert a second one.
 			result = nil
 		} else {
-		var supervisorPerms []models.Permission
-		db.Where("code IN ?", []string{
-			"incidents:view", "incidents:view_all", "incidents:transition", "incidents:assign", "incidents:comment",
-			"requests:view", "requests:view_all", "requests:transition", "requests:assign", "requests:comment",
-			"complaints:view", "complaints:view_all", "complaints:transition", "complaints:assign", "complaints:comment",
-			"queries:view", "queries:view_all", "queries:transition", "queries:assign", "queries:comment",
-			"users:view",
-			"incidents:view_department_only", "users:view_department_only",
-		}).Find(&supervisorPerms)
-		supervisorRole = models.Role{
-			Name:        "Supervisor",
-			Code:        "supervisor",
-			Description: "Department supervisor with scoped access to tickets and personnel",
-			IsSystem:    true,
-			IsActive:    true,
-			Permissions: supervisorPerms,
-		}
-		db.Create(&supervisorRole)
+			var supervisorPerms []models.Permission
+			db.Where("code IN ?", []string{
+				"incidents:view", "incidents:view_all", "incidents:transition", "incidents:assign", "incidents:comment",
+				"requests:view", "requests:view_all", "requests:transition", "requests:assign", "requests:comment",
+				"complaints:view", "complaints:view_all", "complaints:transition", "complaints:assign", "complaints:comment",
+				"queries:view", "queries:view_all", "queries:transition", "queries:assign", "queries:comment",
+				"users:view",
+				"incidents:view_department_only", "users:view_department_only",
+			}).Find(&supervisorPerms)
+			supervisorRole = models.Role{
+				Name:        "Supervisor",
+				Code:        "supervisor",
+				Description: "Department supervisor with scoped access to tickets and personnel",
+				IsSystem:    true,
+				IsActive:    true,
+				Permissions: supervisorPerms,
+			}
+			db.Create(&supervisorRole)
 		}
 	} else if db.Model(&supervisorRole).Association("Permissions").Count() == 0 {
 		var supervisorPerms []models.Permission
