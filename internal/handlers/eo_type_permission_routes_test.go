@@ -71,6 +71,7 @@ func TestEORecordRoutesCarryThePerTypeGate(t *testing.T) {
 		{"Transition", "POST", "/eo-records/" + id + "/transition", []string{"eo:transition"}, models.EOTypePermissionUpdate},
 		{"Children", "GET", "/eo-records/" + id + "/children", []string{"eo:view"}, models.EOTypePermissionView},
 		{"History", "GET", "/eo-records/" + id + "/history", []string{"eo:view"}, models.EOTypePermissionView},
+		{"Escalations", "GET", "/eo-records/" + id + "/escalations", []string{"eo:view"}, models.EOTypePermissionView},
 		{"CreateLink", "POST", "/eo-records/" + id + "/links", []string{"eo:update"}, models.EOTypePermissionUpdate},
 	}
 

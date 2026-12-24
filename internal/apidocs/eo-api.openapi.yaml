@@ -736,6 +736,38 @@ paths:
                       data: { $ref: "#/components/schemas/Comment" }
         "400": { $ref: "#/components/responses/ValidationError" }
 
+  /eo-records/{id}/escalations:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Revisions & comments]
+      summary: Escalation log of a record
+      description: Newest first, one entry per person who got the late alert. Empty when the record was never escalated.
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Escalation" } }
+
+  /eo-records/{id}/escalations/export:
+    parameters:
+      - $ref: "#/components/parameters/RecordId"
+      - { name: timezone, in: query, schema: { type: string, example: Asia/Riyadh }, description: Time zone for the times in the file. }
+    get:
+      tags: [Revisions & comments]
+      summary: Escalation log of a record as an Excel file
+      x-permissions: ["eo:view", "eo:<type_key>:view", "escalation-logs:export"]
+      responses:
+        "200": { description: The file (attachment), content: { application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /eo-records/{id}/files:
     parameters: [ { $ref: "#/components/parameters/RecordId" } ]
     get:
@@ -1654,6 +1686,20 @@ components:
         author_id: { type: string, format: uuid, nullable: true }
         author_name: { type: string }
         created_at: { type: string, format: date-time }
+
+    Escalation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        escalated_at: { type: string, format: date-time }
+        due_date: { type: string, format: date, description: "The due date the record had passed." }
+        days_late: { type: integer }
+        from_level: { type: integer, nullable: true, description: "The level sent before this one for the same due date." }
+        to_level: { type: integer }
+        recipient_id: { type: string, format: uuid }
+        recipient_name: { type: string }
+        channel: { type: string, enum: [notification], description: "notification: in-app." }
+        status: { type: string, enum: [sent, failed] }
 
     DirectoryUser:
       type: object
