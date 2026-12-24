@@ -356,6 +356,7 @@ type EORecordFilter struct {
 	RecordTypeID []string    `query:"record_type_id" json:"record_type_id" validate:"omitempty,dive,uuid"`
 	StateID      []string    `query:"state_id" json:"state_id" validate:"omitempty,dive,uuid"`
 	OwningBodyID []string    `query:"owning_body_id" json:"owning_body_id" validate:"omitempty,dive,uuid"`
+	DepartmentID []string    `query:"department_id" json:"department_id" validate:"omitempty,dive,uuid"`
 	AssignedUser []string    `query:"assigned_user_id" json:"assigned_user_id" validate:"omitempty,dive,uuid"`
 	ParentID     *string     `query:"parent_record_id" json:"parent_record_id" validate:"omitempty,uuid"`
 	ParentIDs    []uuid.UUID `query:"-" json:"-"`
