@@ -89,6 +89,8 @@ const (
 	eoDirDrfTaskStartQuietStep    = "dir_drf_task_start_asks_nothing"
 	eoDirDrfNoMonitoringStep      = "dir_drf_plan_no_monitoring_indicators"
 	eoDirDrfPlanApproveQuietStep  = "dir_drf_plan_approve_asks_nothing"
+	eoDirDrfNoChangeReasonStep    = "dir_drf_edits_need_no_reason"
+	eoDirDrfObstacleNoNotesStep   = "dir_drf_obstacle_no_notes"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -177,6 +179,8 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfTaskStartQuietStep, eoDDTaskStartQuiet, "starting a task asks for no comment and no Assigned to; Assigned to is chosen when the task is created"},
 	{eoDirDrfNoMonitoringStep, eoDDPlanNoMonitoring, "a plan no longer has Monitoring Indicators"},
 	{eoDirDrfPlanApproveQuietStep, eoDDPlanApproveQuiet, "approving a plan asks for no notes; a plan no longer has Approving Entity"},
+	{eoDirDrfNoChangeReasonStep, eoDDNoChangeReason, "editing a decision, plan, assignment or task no longer asks for a reason for the change"},
+	{eoDirDrfObstacleNoNotesStep, eoDDObstacleNoNotes, "an obstacle no longer has Additional Notes"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -4258,4 +4262,27 @@ func eoDDPlanApproveQuiet(tx *gorm.DB) error {
 		conf["silent_transitions"] = []string{"approve"}
 		return nil
 	})
+}
+
+func eoDDNoChangeReason(tx *gorm.DB) error {
+	if err := tx.Model(&models.EORecordType{}).
+		Where("key IN ?", []string{eoDirectiveTypeKey, eoExecutionPlanTypeKey, eoAssignmentTypeKey, eoTaskTypeKey}).
+		Update("capabilities", gorm.Expr(
+			"(SELECT COALESCE(jsonb_agg(c), '[]'::jsonb) FROM jsonb_array_elements(capabilities) c WHERE c->>'key' <> ?)",
+			"reasoned_changes")).Error; err != nil {
+		return fmt.Errorf("switch off reasoned changes: %w", err)
+	}
+	return nil
+}
+
+func eoDDObstacleNoNotes(tx *gorm.DB) error {
+	obstacle, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Where("record_type_id = ? AND key = ?", obstacle.ID, "obstacle_notes").
+		Delete(&models.EOFieldDef{}).Error; err != nil {
+		return fmt.Errorf("drop Additional Notes from %q: %w", eoObstacleTypeKey, err)
+	}
+	return nil
 }

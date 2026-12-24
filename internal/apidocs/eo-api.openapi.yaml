@@ -219,22 +219,15 @@ info:
     - Late items (`late: true`: past `due_date` and not closed) are flagged for display only. Delay
       reasons and corrective actions are recorded on Obstacles (SRS v0.4 FR-19, FR-20); a late record's
       edits and steps are not blocked.
-    - Reasoned changes: moving a date (directive `due_date`; assignment `start_date`, `due_date`; task
-      `due_date`; plan `plan_start`, `plan_submission_date`), changing an owner (directive
-      `assigned_user_id`, `owning_body_id`; assignment `assignment_owner`, `assigned_body`; task `owner`,
-      `responsible_party`; plan `plan_owner`) or changing the scope (directive `description`; assignment
-      `scope`; task `task_text`; plan `plan_summary`, `key_deliverables`, `targets`) is refused (`400`,
-      `change_reason` error) unless the same request sends a new `change_reason`. Setting a value that was
-      empty is not a change. No reason is asked for a decision/directive or a plan edited while it is a `draft`, nor for a task
-      whose `parent_plan` is a `draft` plan. The reason is saved on the history row and as a
-      `change_reason` comment.
+    - Edits ask for no reason: a decision/directive, plan, assignment or task is changed without a
+      `change_reason`. One sent is still saved on the history row and as a `change_reason` comment.
     - A task's `start` is open to anyone who may update tasks (no fixed role).
     - Task steps: only `start` is offered on a task. The non-cooperation steps below (`report_non_cooperation`,
       `summon_parties`, `record_meeting_outcome`, `escalate_non_cooperation`, `record_he_direction`) are switched
       off and are no longer listed or run.
     - Task `start` asks for no comment (its entry in `GET /eo-records/{id}/transitions` has `no_comment: true`)
       and no fields. Assigned to (`owner`) is required when the task is created (`400`, `owner` error).
-    - An execution plan has no `monitoring_indicators` field.
+    - An execution plan has no `monitoring_indicators` field. An obstacle has no `obstacle_notes` field.
     - Non-cooperation (AC-19): a task's `report_non_cooperation` step (Open → Open, In progress → In progress)
       is run by the task owner only (`400`, `transition` error otherwise). It needs a `comment`, at least one
       file in `attachments` (filed on the task's `attachments` field) and the value `noncoop_request`: a
@@ -457,9 +450,6 @@ paths:
         Send `record_type_id` (must match the stored record) and the full set of writable `values`.
         Engine-owned keys (`reference`, `state_id`, `created_by_id`, timestamps) and auto/derived fields are refused.
         A change to `change_reason` is also saved as a `change_reason` comment linked to this revision.
-        Moving a
-        tracked date or changing an owner or the scope needs a new `change_reason` in the same request
-        (`400`, `change_reason` error); see "Reasoned changes" above.
         An `eo_task` with an owner is changed only by that owner once its plan is approved. An `eo_assignment` is changed
         only by its owner (`supporting_user`); one without an owner by its creator and the `assigned_body`. An
         `eo_execution_plan` is changed, submitted and resubmitted only by its `plan_owner`. The creator of an assignment
