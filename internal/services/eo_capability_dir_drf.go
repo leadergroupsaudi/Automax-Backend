@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/repository"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -663,4 +664,41 @@ func EORecordLateEscalated(rec *models.EORecord) bool {
 	}
 	level, _ := eoTrackerFloat(eoDecodeValues(rec.Values)[eoEscalatedLevelKey])
 	return level > 0
+}
+
+func EOMarkPlanNeeded(ctx context.Context, records repository.EORecordRepository, types repository.EORecordTypeRepository, rec *models.EORecord) error {
+	if rec == nil || rec.ParentRecordID == nil || eoIsNil(records) || eoIsNil(types) {
+		return nil
+	}
+	task, err := types.GetByKey(ctx, eoScheduleTaskKey)
+	if err != nil || task == nil {
+		return err
+	}
+	caps, err := CapabilitiesFor(task)
+	if err != nil {
+		return err
+	}
+	cfg, ok := eoCapabilityConfig(caps, EOTaskPlanKey)
+	if !ok {
+		return nil
+	}
+	conf, err := eoParseTaskPlan(cfg)
+	if err != nil || conf.PlanRequiredKey == "" {
+		return err
+	}
+	read := eoNewCapabilityReader(records, types)
+	asg, err := read.RecordType(ctx, conf.AssignmentTypeKey)
+	if err != nil || asg == nil || rec.RecordTypeID != asg.ID {
+		return err
+	}
+	decisionType, err := read.RecordType(ctx, conf.DecisionTypeKey)
+	if err != nil || decisionType == nil {
+		return err
+	}
+	decision, err := read.Record(ctx, *rec.ParentRecordID)
+	if err != nil || decision == nil || decision.RecordTypeID != decisionType.ID {
+		return err
+	}
+	rec.PlanNeeded = eoPlanNeeded(conf.PlanRequiredValues, eoFlattenStored(decision)[conf.PlanRequiredKey])
+	return nil
 }

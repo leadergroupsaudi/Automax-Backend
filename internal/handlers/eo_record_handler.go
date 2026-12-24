@@ -726,6 +726,9 @@ func (h *EORecordHandler) Get(c *fiber.Ctx) error {
 	if err := services.EOMarkCreateBlocked(c.UserContext(), h.records, h.types, user, rec); err != nil {
 		log.Printf("[EO] reading who may add records under %s: %v", rec.Reference, err)
 	}
+	if err := services.EOMarkPlanNeeded(c.UserContext(), h.records, h.types, rec); err != nil {
+		log.Printf("[EO] reading whether tasks under %s need plan fields: %v", rec.Reference, err)
+	}
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "eo_record_retrieved"), rec)
 }
 

@@ -84,6 +84,8 @@ type EORecord struct {
 
 	CreateBlocked []string `gorm:"-" json:"create_blocked,omitempty"`
 
+	PlanNeeded bool `gorm:"-" json:"plan_needed,omitempty"`
+
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
