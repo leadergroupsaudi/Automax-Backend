@@ -1295,6 +1295,7 @@ var messages = map[string][2]string{
 	"eo_names_loaded":                 {"Names retrieved", "تم جلب الأسماء"},
 	"eo_comments_loaded":              {"Comments retrieved", "تم جلب التعليقات"},
 	"eo_linked_loaded":                {"Linked records retrieved", "تم جلب السجلات المرتبطة"},
+	"eo_escalations_loaded":           {"Escalation log retrieved", "تم جلب سجل التصعيد"},
 	"eo_comment_created":              {"Comment added", "تمت إضافة التعليق"},
 	"eo_comment_body_required":        {"Comment text is required", "نص التعليق مطلوب"},
 	"eo_comment_too_long":             {"Comment is too long (maximum 5000 characters)", "التعليق طويل جداً (الحد الأقصى 5000 حرف)"},
