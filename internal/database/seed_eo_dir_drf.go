@@ -91,6 +91,7 @@ const (
 	eoDirDrfPlanApproveQuietStep  = "dir_drf_plan_approve_asks_nothing"
 	eoDirDrfNoChangeReasonStep    = "dir_drf_edits_need_no_reason"
 	eoDirDrfObstacleNoNotesStep   = "dir_drf_obstacle_no_notes"
+	eoDirDrfTaskPlannedOptStep    = "dir_drf_task_planned_optional"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -181,6 +182,7 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfPlanApproveQuietStep, eoDDPlanApproveQuiet, "approving a plan asks for no notes; a plan no longer has Approving Entity"},
 	{eoDirDrfNoChangeReasonStep, eoDDNoChangeReason, "editing a decision, plan, assignment or task no longer asks for a reason for the change"},
 	{eoDirDrfObstacleNoNotesStep, eoDDObstacleNoNotes, "an obstacle no longer has Additional Notes"},
+	{eoDirDrfTaskPlannedOptStep, eoDDTaskPlannedOptional, "Time Standard and Planned % are optional on a task of a decision with a plan"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -4285,4 +4287,11 @@ func eoDDObstacleNoNotes(tx *gorm.DB) error {
 		return fmt.Errorf("drop Additional Notes from %q: %w", eoObstacleTypeKey, err)
 	}
 	return nil
+}
+
+func eoDDTaskPlannedOptional(tx *gorm.DB) error {
+	return eoDDExtendCapabilityConfig(tx, eoTaskTypeKey, "task_plan", func(conf map[string]any) error {
+		conf["planned_required_keys"] = []string{}
+		return nil
+	})
 }

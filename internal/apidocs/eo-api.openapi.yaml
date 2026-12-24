@@ -91,7 +91,7 @@ info:
       plan's state, and one under an assignment follows the decision's latest plan.
       Task, Obstacle, Plan and Assignment take priority, classification and owning body from the decision.
     - Plan tasks (SRS 5.3): on a task under an assignment of a decision with `plan_required` = `plan`,
-      `time_standard_days` and `planned_percent` are required on create and cannot be cleared. `task_reference`
+      `time_standard_days` and `planned_percent` are optional. `task_reference`
       is filled by the server as `<assignment number>.<task number>` (e.g. `2.3`): the assignment's position
       among the decision's assignments by creation, then the task's sequence (`400`, error on that field). `owner` (Assigned To) is optional on create
       and required from `in_progress` on; it is asked on the `start` step. `responsible_party` (a unit) may
@@ -1344,7 +1344,7 @@ components:
         plan_needed:
           type: boolean
           readOnly: true
-          description: "Set on GET /eo-records/{id} for an assignment whose decision needs a plan, also when the caller may not read that decision. A task under it then needs `time_standard_days` and `planned_percent`. Absent means false."
+          description: "Set on GET /eo-records/{id} for an assignment whose decision needs a plan, also when the caller may not read that decision. The client then shows the plan fields (`time_standard_days`, `planned_percent`) on a task under it. Absent means false."
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RecordEnvelope:
