@@ -34,6 +34,7 @@ type eoPlanTasksConfig struct {
 	FrozenStates      []string          `json:"frozen_states"`
 	FrozenMessageKeys map[string]string `json:"frozen_message_keys"`
 	TaskRejectCode    string            `json:"task_reject_transition"`
+	SilentSteps       []string          `json:"silent_transitions"`
 }
 
 type eoPlanTasksCapability struct {

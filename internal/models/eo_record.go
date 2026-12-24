@@ -175,6 +175,12 @@ type EORecordLink struct {
 
 func (EORecordLink) TableName() string { return "eo_record_links" }
 
+type EOLinkedRecord struct {
+	LinkTypeKey string   `json:"link_type_key"`
+	Direction   string   `json:"direction"`
+	Record      EORecord `json:"record"`
+}
+
 func (x *EORecordLink) BeforeCreate(tx *gorm.DB) error {
 	if x.ID == uuid.Nil {
 		x.ID = uuid.New()

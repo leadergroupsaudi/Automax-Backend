@@ -86,6 +86,9 @@ const (
 	eoDirDrfObstacleNoActionStep  = "dir_drf_obstacle_no_action_taken"
 	eoDirDrfDraftNoReasonStep     = "dir_drf_draft_edits_need_no_reason"
 	eoDirDrfTaskStartOnlyStep     = "dir_drf_task_start_only"
+	eoDirDrfTaskStartQuietStep    = "dir_drf_task_start_asks_nothing"
+	eoDirDrfNoMonitoringStep      = "dir_drf_plan_no_monitoring_indicators"
+	eoDirDrfPlanApproveQuietStep  = "dir_drf_plan_approve_asks_nothing"
 	eoPreviousLinkKey             = "eo_directive_previous"
 )
 
@@ -171,6 +174,9 @@ var eoDirDrfSteps = []eoDirDrfStep{
 	{eoDirDrfObstacleNoActionStep, eoDDObstacleNoActionTaken, "recording an obstacle's corrective action no longer asks for Action Taken or a minimum length of Action Details"},
 	{eoDirDrfDraftNoReasonStep, eoDDDraftNoReason, "a decision or directive still in Draft is edited without a reason for the change"},
 	{eoDirDrfTaskStartOnlyStep, eoDDTaskStartOnly, "a task offers only Start the task; the non-cooperation steps are switched off"},
+	{eoDirDrfTaskStartQuietStep, eoDDTaskStartQuiet, "starting a task asks for no comment and no Assigned to; Assigned to is chosen when the task is created"},
+	{eoDirDrfNoMonitoringStep, eoDDPlanNoMonitoring, "a plan no longer has Monitoring Indicators"},
+	{eoDirDrfPlanApproveQuietStep, eoDDPlanApproveQuiet, "approving a plan asks for no notes; a plan no longer has Approving Entity"},
 }
 
 var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
@@ -4185,4 +4191,71 @@ func eoDDTaskStartOnly(tx *gorm.DB) error {
 		return fmt.Errorf("switch off the non-cooperation steps of %q: %w", eoTaskTypeKey, err)
 	}
 	return nil
+}
+
+func eoDDTaskStartQuiet(tx *gorm.DB) error {
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	if err := tx.Where("field_name = ? AND transition_id IN (?)", "owner",
+		tx.Model(&models.WorkflowTransition{}).Select("id").Where("workflow_id = ? AND code = ?", wf.ID, "start")).
+		Delete(&models.TransitionFieldChange{}).Error; err != nil {
+		return fmt.Errorf("drop Assigned to from the start step of %q: %w", eoTaskTypeKey, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).
+		Where("record_type_id = ? AND key = ?", task.ID, "owner").
+		Updates(map[string]any{"required_mode": models.EORequiredAlways, "required_at_state_ids": datatypes.JSON("[]")}).Error; err != nil {
+		return fmt.Errorf("require Assigned to on %q: %w", eoTaskTypeKey, err)
+	}
+	return eoDDExtendCapabilityConfig(tx, eoTaskTypeKey, "task_progress", func(conf map[string]any) error {
+		conf["silent_transitions"] = []string{"start"}
+		return nil
+	})
+}
+
+func eoDDPlanNoMonitoring(tx *gorm.DB) error {
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Where("record_type_id = ? AND key = ?", plan.ID, "monitoring_indicators").
+		Delete(&models.EOFieldDef{}).Error; err != nil {
+		return fmt.Errorf("drop Monitoring Indicators from %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	return nil
+}
+
+func eoDDPlanApproveQuiet(tx *gorm.DB) error {
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoExecutionPlanTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoExecutionPlanTypeKey)
+	}
+	if err := tx.Where("field_name = ? AND transition_id IN (?)", "approving_body",
+		tx.Model(&models.WorkflowTransition{}).Select("id").Where("workflow_id = ?", wf.ID)).
+		Delete(&models.TransitionFieldChange{}).Error; err != nil {
+		return fmt.Errorf("drop Approving Entity from the steps of %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if err := tx.Where("record_type_id = ? AND key = ?", plan.ID, "approving_body").
+		Delete(&models.EOFieldDef{}).Error; err != nil {
+		return fmt.Errorf("drop Approving Entity from %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	return eoDDExtendCapabilityConfig(tx, eoExecutionPlanTypeKey, "plan_tasks", func(conf map[string]any) error {
+		conf["silent_transitions"] = []string{"approve"}
+		return nil
+	})
 }

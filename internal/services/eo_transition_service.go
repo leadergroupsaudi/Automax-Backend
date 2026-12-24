@@ -294,6 +294,7 @@ func (s *eoTransitionService) AvailableTransitions(ctx context.Context, rec *mod
 			out0.BlockedReason = reason
 			out0.CommentMinLength, out0.CommentFieldKey = eoCommentRule(caps, tr.Code)
 			out0.AutoFieldKeys = eoClosureAutoKeys(caps, rec, tr.Code)
+			out0.NoComment = eoSilentTransition(caps, tr.Code)
 			out = append(out, out0)
 		case errors.Is(err, ErrEOTransitionNotPermitted):
 			// Not for this actor; not an error.

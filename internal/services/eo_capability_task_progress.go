@@ -29,6 +29,7 @@ type eoTaskProgressConfig struct {
 	FullValue       float64  `json:"full_value"`
 	DoneTransitions []string `json:"done_transitions"`
 	CloseTransition string   `json:"close_transition"`
+	SilentSteps     []string `json:"silent_transitions"`
 }
 
 type eoTaskProgressCapability struct {
@@ -239,4 +240,18 @@ func (c *eoTaskProgressCapability) decisionState(ctx context.Context, read EOCap
 		next = anc.ParentRecordID
 	}
 	return nil, "", nil
+}
+
+func eoSilentTransition(caps []EOEnabledCapability, transitionCode string) bool {
+	if cfg, ok := eoCapabilityConfig(caps, EOTaskProgressKey); ok {
+		if conf, err := eoParseTaskProgress(cfg); err == nil && eoHas(conf.SilentSteps, transitionCode) {
+			return true
+		}
+	}
+	if cfg, ok := eoCapabilityConfig(caps, EOPlanTasksKey); ok {
+		if conf, err := eoParsePlanTasks(cfg); err == nil && eoHas(conf.SilentSteps, transitionCode) {
+			return true
+		}
+	}
+	return false
 }

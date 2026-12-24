@@ -110,8 +110,8 @@ info:
       error); it is checked on create and whenever the milestone or the plan changes.
     - Plan `submit` is refused (`400`, `tasks` error) while no task names the plan in `parent_plan`.
     - Once a plan has been `approved`, its header (`plan_name`, `plan_summary`, `plan_owner`, `plan_start`,
-      `plan_submission_date`, `key_deliverables`, `targets`, `monitoring_indicators`, `key_risks`,
-      `milestones`, `approving_body`, `approved_by`, `approval_date`) can no longer be changed (`400`,
+      `plan_submission_date`, `key_deliverables`, `targets`, `key_risks`,
+      `milestones`, `approved_by`, `approval_date`) can no longer be changed (`400`,
       error on that field). Resending the stored value is allowed.
     - A task's `time_standard_days` must be a whole number of days, 1 or more (`400`,
       `time_standard_days` error).
@@ -142,8 +142,8 @@ info:
       longer be changed.
       `planned_percent` is fixed once the plan is submitted. Every edit is in the record history with the
       field, old and new value, actor and time.
-    - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically, and takes
-      an optional `approving_body` (org unit) for an approving entity. Approving the active plan moves the
+    - The plan's `approve` records `approved_by` (the user) and `approval_date` automatically and asks for
+      no comment (`no_comment: true`) and no other field; a plan has no `approving_body`. Approving the active plan moves the
       decision `send_to_approve_plan` → `plan_approved` (`approve_plan`). It then moves
       `plan_approved` → `active` (`start_execution`, a separate history row) as soon as a task of that plan
       has an `owner` (Assigned To), the decision has an `assigned_user_id` (Delegated To), an assignment is
@@ -232,6 +232,9 @@ info:
     - Task steps: only `start` is offered on a task. The non-cooperation steps below (`report_non_cooperation`,
       `summon_parties`, `record_meeting_outcome`, `escalate_non_cooperation`, `record_he_direction`) are switched
       off and are no longer listed or run.
+    - Task `start` asks for no comment (its entry in `GET /eo-records/{id}/transitions` has `no_comment: true`)
+      and no fields. Assigned to (`owner`) is required when the task is created (`400`, `owner` error).
+    - An execution plan has no `monitoring_indicators` field.
     - Non-cooperation (AC-19): a task's `report_non_cooperation` step (Open → Open, In progress → In progress)
       is run by the task owner only (`400`, `transition` error otherwise). It needs a `comment`, at least one
       file in `attachments` (filed on the task's `attachments` field) and the value `noncoop_request`: a
@@ -658,6 +661,39 @@ paths:
                     properties:
                       data: { type: array, items: { $ref: "#/components/schemas/Revision" } }
 
+  /eo-records/{id}/linked:
+    parameters: [ { $ref: "#/components/parameters/RecordId" } ]
+    get:
+      tags: [Records]
+      summary: Records linked to a record
+      description: >-
+        Records joined to this one by a typed link, in both directions, limited to those the caller may see.
+        `direction` is `outgoing` when the link runs from this record (for `eo_directive_previous`: the
+        earlier decision this one follows) and `incoming` when it runs to this record (a later decision that
+        follows this one).
+      x-permissions: ["eo:view", "eo:<type_key>:view"]
+      parameters:
+        - { name: link_type_key, in: query, required: false, schema: { type: string }, description: "Only links of this type, e.g. eo_directive_previous." }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            link_type_key: { type: string }
+                            direction: { type: string, enum: [outgoing, incoming] }
+                            record: { $ref: "#/components/schemas/Record" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /eo-records/{id}/comments:
     parameters: [ { $ref: "#/components/parameters/RecordId" } ]
     get:
@@ -1403,6 +1439,9 @@ components:
           type: array
           items: { type: string }
           description: Fields this step fills in by itself (for example `actual_completion_date` on a planned decision's `request_closure`); a value sent for them is ignored.
+        no_comment:
+          type: boolean
+          description: True when the step takes no comment (a task's `start`, a plan's `approve`); the client shows no comment box. Absent means false.
     WorkflowState:
       type: object
       properties:

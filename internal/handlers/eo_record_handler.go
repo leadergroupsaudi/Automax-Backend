@@ -141,6 +141,7 @@ func (h *EORecordHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMiddle
 	r.Get("/:id/history", perm("eo:view"), typePerm(view), h.History)
 	r.Get("/:id/revisions", perm("eo:view"), typePerm(view), h.Revisions)
 	r.Get("/:id/comments", perm("eo:view"), typePerm(view), h.Comments)
+	r.Get("/:id/linked", perm("eo:view"), typePerm(view), h.Linked)
 	r.Post("/:id/comments", perm("eo:update"), typePerm(update), h.AddComment)
 	r.Post("/:id/links", perm("eo:update"), typePerm(update), h.CreateLink)
 }

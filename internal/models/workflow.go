@@ -310,6 +310,7 @@ type WorkflowTransition struct {
 	CommentMinLength    int        `gorm:"-" json:"comment_min_length,omitempty"`
 	CommentFieldKey     string     `gorm:"-" json:"comment_field_key,omitempty"`
 	AutoFieldKeys       []string   `gorm:"-" json:"auto_field_keys,omitempty"`
+	NoComment           bool       `gorm:"-" json:"no_comment,omitempty"`
 }
 
 func (t *WorkflowTransition) BeforeCreate(tx *gorm.DB) error {

@@ -82,6 +82,7 @@ type EORecordRepository interface {
 	List(ctx context.Context, filter *models.EORecordFilter) ([]models.EORecord, int64, error)
 	CreateLink(ctx context.Context, link *models.EORecordLink) error
 	LinksFrom(ctx context.Context, recordID uuid.UUID) ([]models.EORecordLink, error)
+	LinksTo(ctx context.Context, recordID uuid.UUID) ([]models.EORecordLink, error)
 	CreateHistory(ctx context.Context, entry *models.EORecordHistory) error
 	// History is one record's audit trail, NEWEST FIRST, paged, with each
 	// row's three ids resolved to the display names they stand for
@@ -325,6 +326,18 @@ func (r *eoRecordRepository) LinksFrom(ctx context.Context, recordID uuid.UUID) 
 		Order("eo_record_links.created_at ASC, eo_record_links.id ASC").
 		Find(&out).Error; err != nil {
 		return nil, fmt.Errorf("list links from eo record %s: %w", recordID, err)
+	}
+	return out, nil
+}
+
+func (r *eoRecordRepository) LinksTo(ctx context.Context, recordID uuid.UUID) ([]models.EORecordLink, error) {
+	var out []models.EORecordLink
+	if err := r.db.WithContext(ctx).
+		Model(&models.EORecordLink{}).
+		Where("eo_record_links.to_record_id = ?", recordID).
+		Order("eo_record_links.created_at ASC, eo_record_links.id ASC").
+		Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("list links to eo record %s: %w", recordID, err)
 	}
 	return out, nil
 }
