@@ -97,6 +97,9 @@ type kpiReqFields struct {
 	OwningAgencyID                  **uuid.UUID
 	AwardSubCriterionID             **uuid.UUID
 	RelatedDepartmentIDs            []uuid.UUID
+	// ReportingFrequency is checked on update only: it is fixed once the
+	// KPI is Approved (see checkFrequencyLocked).
+	ReportingFrequency *string
 }
 
 // kpiValidationError is a request rejection with its HTTP status.
@@ -317,6 +320,45 @@ func (h *KpiDictionaryHandler) deleteKpi(c *fiber.Ctx, kpiType string, model int
 	return utils.SuccessResponse(c, fiber.StatusOK, "", nil)
 }
 
+// checkFrequencyLocked refuses a reporting-frequency change on a KPI that is
+// Approved or later (models.KPIFrequencyLocked): its metrics and targets
+// depend on it. The same frequency in another spelling is accepted, and
+// freq is then set back to the stored value so the update leaves it as is.
+func (h *KpiDictionaryHandler) checkFrequencyLocked(ctx context.Context, kpiType string, id uuid.UUID, freq *string) *kpiValidationError {
+	var cur struct {
+		ActivationStatus   string
+		ReportingFrequency string
+	}
+	err := h.db.WithContext(ctx).Table(kpiDictTable(kpiType)).
+		Select("activation_status, reporting_frequency").
+		Where("id = ? AND deleted_at IS NULL", id).Take(&cur).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &kpiValidationError{status: fiber.StatusNotFound, msg: i18n.T(ctx, "not_found")}
+	}
+	if err != nil {
+		return &kpiValidationError{status: fiber.StatusInternalServerError, msg: i18n.T(ctx, "internal_server_error")}
+	}
+	if !models.KPIFrequencyLocked(cur.ActivationStatus) {
+		return nil
+	}
+	if !sameKpiFrequency(*freq, cur.ReportingFrequency) {
+		return &kpiValidationError{status: fiber.StatusBadRequest, msg: fmt.Sprintf(
+			"This KPI is %s; its Reporting Frequency is fixed after approval and cannot be changed, because its metrics and targets depend on it",
+			strings.ToLower(cur.ActivationStatus))}
+	}
+	*freq = cur.ReportingFrequency
+	return nil
+}
+
+// sameKpiFrequency compares two reporting frequencies, ignoring spelling
+// ("Semi-Annual" = "semi_annual"). Unrecognized values compare as text.
+func sameKpiFrequency(a, b string) bool {
+	if na, nb := services.NormalizeFrequency(a), services.NormalizeFrequency(b); na != "" || nb != "" {
+		return na == nb
+	}
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
 // prepareKpiUpdate runs the shared update checks: KPI exists (404),
 // definition editable in its workflow state (403), request fields valid
 // (400/409). Returns ok=false with the response already written otherwise.
@@ -327,6 +369,11 @@ func (h *KpiDictionaryHandler) prepareKpiUpdate(c *fiber.Ctx, kpiType string, id
 	}
 	if ok, resp := h.checkKpiEditable(c, kpiType, id); !ok {
 		return false, resp
+	}
+	if f.ReportingFrequency != nil {
+		if verr := h.checkFrequencyLocked(c.UserContext(), kpiType, id, f.ReportingFrequency); verr != nil {
+			return false, utils.ErrorResponse(c, verr.status, verr.msg)
+		}
 	}
 	if verr := h.validateKpiRequest(c.UserContext(), f, id, currentCode); verr != nil {
 		return false, utils.ErrorResponse(c, verr.status, verr.msg)
@@ -537,6 +584,7 @@ func (h *KpiDictionaryHandler) UpdateStrategic(c *fiber.Ctx) error {
 		PillarID: &req.PillarID, DomainID: &req.DomainID, AwardKpiMeasureID: &req.AwardKpiMeasureID,
 		OwnerDeptID: &req.OwnerDeptID, OwnerOrgID: &req.OwnerOrgID, OwningAgencyID: &req.OwningAgencyID,
 		AwardSubCriterionID: &req.AwardSubCriterionID, RelatedDepartmentIDs: req.RelatedDepartmentIDs,
+		ReportingFrequency: &req.ReportingFrequency,
 	}); !ok {
 		return resp
 	}
@@ -774,6 +822,7 @@ func (h *KpiDictionaryHandler) UpdateOperational(c *fiber.Ctx) error {
 		PillarID: &req.PillarID, DomainID: &req.DomainID, AwardKpiMeasureID: &req.AwardKpiMeasureID,
 		OwnerDeptID: &req.OwnerDeptID, OwnerOrgID: &req.OwnerOrgID, OwningAgencyID: &req.OwningAgencyID,
 		AwardSubCriterionID: &req.AwardSubCriterionID, RelatedDepartmentIDs: req.RelatedDepartmentIDs,
+		ReportingFrequency: &req.ReportingFrequency,
 	}); !ok {
 		return resp
 	}
@@ -1014,6 +1063,7 @@ func (h *KpiDictionaryHandler) UpdateAward(c *fiber.Ctx) error {
 		PillarID: &req.PillarID, DomainID: &req.DomainID, AwardKpiMeasureID: &req.AwardKpiMeasureID,
 		OwnerDeptID: &req.OwnerDeptID, OwnerOrgID: &req.OwnerOrgID, OwningAgencyID: &req.OwningAgencyID,
 		AwardSubCriterionID: &req.AwardSubCriterionID, RelatedDepartmentIDs: req.RelatedDepartmentIDs,
+		ReportingFrequency: &req.ReportingFrequency,
 	}); !ok {
 		return resp
 	}

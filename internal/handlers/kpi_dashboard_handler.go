@@ -527,7 +527,8 @@ func (h *KpiDashboardHandler) GetDashboard(c *fiber.Ctx) error {
 		if year != 0 {
 			q = q.Where("year = ?", year)
 		}
-		if quarter != 0 {
+		// SEG-PERIOD: segments are filtered by period code below, not quarter.
+		if _, isSegment := model.(*models.KpiSegmentation); quarter != 0 && !isSegment {
 			q = q.Where("quarter = ?", quarter)
 		}
 		if sql, args := taxonomyFilterSQL(objectiveIDs, criteriaIDs, subCriteriaIDs); sql != "" {
@@ -546,10 +547,32 @@ func (h *KpiDashboardHandler) GetDashboard(c *fiber.Ctx) error {
 		Limit(10).
 		Scan(&data.BenchmarkSummaries)
 
+	// Segments carry only an Actual (KPI Segmentation CR): avg_achievement is
+	// the segment's average Actual and avg_pct its share of its dimension's
+	// segmented Actual.
+	// SEG-PERIOD: one period level only, so splits of overlapping periods
+	// (a month, its quarter, its half-year, the year) are not counted twice.
+	// The level is ?segment_level (month / quarter / half / year); by default
+	// the Period filter's own level (month or quarter), else year. Only
+	// periods inside the Period filter count. Was .Where("month = 0").
+	segFrom, segTo := 1, 12
+	segLevel := services.SegPeriodYear
+	if period.isSet() {
+		segFrom, segTo = period.FromMonth, period.ToMonth
+		segLevel = services.SegPeriodQuarter
+		if segFrom == segTo {
+			segLevel = services.SegPeriodMonth
+		}
+	}
+	if lv := c.Query("segment_level"); lv != "" {
+		segLevel = segmentLevel(lv)
+	}
 	periodicQuery(&models.KpiSegmentation{}).
+		Where("period_code IN ?", services.SegmentPeriodCodesOfType(segLevel, segFrom, segTo)).
 		Select("dimension_name, segment_name, " +
-			"AVG(achievement) as avg_achievement, " +
-			"CASE WHEN AVG(target) > 0 THEN (AVG(achievement) / AVG(target)) * 100 ELSE 0 END as avg_pct").
+			"AVG(actual) as avg_achievement, " +
+			"CASE WHEN SUM(SUM(actual)) OVER (PARTITION BY dimension_name) > 0 " +
+			"THEN SUM(actual) * 100 / SUM(SUM(actual)) OVER (PARTITION BY dimension_name) ELSE 0 END as avg_pct").
 		Group("dimension_name, segment_name").
 		Order("avg_pct DESC").
 		Limit(10).

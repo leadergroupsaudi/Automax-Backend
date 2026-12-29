@@ -24,7 +24,7 @@ import (
 
 // CintrixRecordingFetcher is the slice of CTIHandler the stream endpoint needs.
 type CintrixRecordingFetcher interface {
-	FetchRecording(ctx context.Context, callLog *models.CallLog) ([]byte, string, error)
+	FetchRecording(ctx context.Context, callLog *models.CallLog, download bool) ([]byte, string, error)
 }
 
 // CallRecordingAuditHandler serves the Call Recording History:
@@ -121,7 +121,7 @@ func (h *CallRecordingAuditHandler) Stream(c *fiber.Ctx) error {
 	}
 
 	// Cintrix recording: fetched server-to-server, then served from memory.
-	data, contentType, err := h.cintrix.FetchRecording(ctx, callLog)
+	data, contentType, err := h.cintrix.FetchRecording(ctx, callLog, grant.Activity == models.RecordingActivityDownloaded)
 	switch {
 	case errors.Is(err, ErrCintrixRecordingNotFound):
 		return utils.ErrorResponse(c, fiber.StatusNotFound, i18n.T(ctx, "recording_not_found"))

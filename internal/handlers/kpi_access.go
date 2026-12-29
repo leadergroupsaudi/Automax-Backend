@@ -242,6 +242,15 @@ func KpiFromBodyCode(c *fiber.Ctx, svc *services.KpiAccessService) (services.Kpi
 	return svc.KpiByCode(c.UserContext(), body.KpiType, body.KpiCode)
 }
 
+// KpiFromQueryCode reads kpi_type + kpi_code from the query string
+// (segmentation split lookup).
+func KpiFromQueryCode(c *fiber.Ctx, svc *services.KpiAccessService) (services.KpiRef, error) {
+	if c.Query("kpi_code") == "" {
+		return services.KpiRef{}, services.ErrKpiNotFound
+	}
+	return svc.KpiByCode(c.UserContext(), c.Query("kpi_type"), c.Query("kpi_code"))
+}
+
 // KpiOfPerformanceQuery resolves the KPI of the legacy performance record
 // named by the performance_id query parameter (corrective action list).
 func KpiOfPerformanceQuery(c *fiber.Ctx, svc *services.KpiAccessService) (services.KpiRef, error) {

@@ -1096,6 +1096,28 @@ var messages = map[string][2]string{
 	"failed_to_update_kpi_performance":         {"Failed to update performance", "فشل تحديث الأداء"},
 	"failed_to_commit_transaction":             {"Failed to commit transaction", "فشل تأكيد المعاملة"},
 	"no_active_kpi_entry_workflow":             {"No active kpi_entry workflow found", "لا يوجد سير عمل نشط لإدخال مؤشر الأداء الرئيسي"},
+	// ── KPI Segmentation ──
+	"kpi_segment_load_failed":                  {"Failed to load segments", "فشل تحميل التقسيمات"},
+	"kpi_segment_save_failed":                  {"Failed to save segments", "فشل حفظ التقسيمات"},
+	"kpi_segment_delete_failed":                {"Failed to delete segment", "فشل حذف التقسيم"},
+	"kpi_segment_kpi_not_found":                {"KPI not found", "مؤشر الأداء غير موجود"},
+	"kpi_segment_allocation_exceeded_fmt":      {"The segments total %v, which is %v over the metric Actual of %v — cannot save", "مجموع التقسيمات %[1]v، أي أكثر من القيمة الفعلية للمقياس (%[3]v) بمقدار %[2]v — لا يمكن الحفظ"},
+	"kpi_segment_split_limit_exceeded_fmt":     {"Total of the segments (%[1]v) is more than the Metric Actual (%[3]v). Reduce it by %[2]v or untick \"Limit total to the metric Actual\".", "مجموع التقسيمات (%[1]v) أكبر من القيمة الفعلية للمقياس (%[3]v). خفّضه بمقدار %[2]v أو ألغِ تحديد \"حصر المجموع في القيمة الفعلية للمقياس\"."}, // SEG-LIMIT
+	"kpi_segment_allocation_not_equal_fmt":     {"The segments total %v but the metric Actual is %v (%v not allocated) — the total must equal the Actual to save", "مجموع التقسيمات %[1]v بينما القيمة الفعلية للمقياس %[2]v (غير موزع %[3]v) — يجب أن يساوي المجموع القيمة الفعلية للحفظ"},                                                 // SEG-EXACT
+	"kpi_segment_actual_unsupported_frequency": {"This metric's reporting frequency (custom / ad hoc) cannot be segmented", "لا يمكن تقسيم مقياس بتكرار رصد مخصص"},                                                                                                                                                                          // SEG-PERIOD: was "Only monthly and quarterly metrics can be segmented by quarter"
+	"kpi_segment_actual_incomplete_quarter":    {"Not available: %d of %d periods have an approved Actual", "غير متاح: %d من %d فترات لديها قيمة فعلية معتمدة"},                                                                                                                                                                             // SEG-PERIOD: was "... months of this quarter ..."
+	"kpi_segment_actual_no_actual":             {"This metric has no approved Actual for the selected quarter", "لا توجد قيمة فعلية معتمدة لهذا المقياس في الربع المحدد"},
+	"kpi_segment_actual_negative_actual":       {"A negative Actual cannot be divided into segments", "لا يمكن تقسيم قيمة فعلية سالبة"},
+	"kpi_segment_actual_no_monthly_values":     {"This metric has no monthly values (it is reported per quarter). Choose the whole quarter", "هذا المقياس ليس له قيم شهرية (يُرصد ربعياً). اختر الربع كاملاً"}, // SEG-MONTH
+	"kpi_segment_actual_period_too_short":      {"This metric is reported for a longer period. Choose its own period or a longer one", "هذا المقياس يُرصد لفترة أطول. اختر فترته أو فترة أطول"},                // SEG-PERIOD
+	"kpi_segment_actual_no_metric":             {"Select a metric of the KPI to divide its Actual", "اختر مقياساً لمؤشر الأداء لتقسيم قيمته الفعلية"},
+	"kpi_segment_version_conflict":             {"These segments were changed by someone else. Reload and try again", "تم تعديل هذه التقسيمات من قبل مستخدم آخر. أعد التحميل وحاول مرة أخرى"},
+	"kpi_segment_duplicate":                    {"A segment with this name and zone already exists for this metric, period and dimension", "يوجد تقسيم بنفس الاسم والمنطقة لهذا المقياس والفترة والبُعد"},
+	"kpi_segment_invalid":                      {"Each segment needs a name and an Actual of 0 or more", "يجب أن يكون لكل تقسيم اسم وقيمة فعلية تساوي 0 أو أكثر"},
+	"kpi_segment_metric_mismatch":              {"The selected metric does not belong to this KPI", "المقياس المحدد لا ينتمي إلى مؤشر الأداء هذا"},
+	"kpi_segment_metric_required":              {"Select a valid metric", "اختر مقياساً صالحاً"},
+	"kpi_segment_invalid_key":                  {"Select the KPI, metric, year, quarter and dimension", "اختر مؤشر الأداء والمقياس والسنة والربع والبُعد"},
+	"kpi_segment_legacy":                       {"This segment was recorded before segments were linked to a metric. Delete it and add it again under a metric", "تم تسجيل هذا التقسيم قبل ربط التقسيمات بالمقاييس. احذفه وأضفه مجدداً ضمن مقياس"},
 	"kpi_entry_not_found":                      {"Entry not found", "الإدخال غير موجود"},
 	"transition_not_in_entry_workflow":         {"Transition does not belong to the entry's workflow", "الانتقال لا ينتمي لسير عمل الإدخال"},
 	"failed_to_update_kpi_entry":               {"Failed to update entry", "فشل تحديث الإدخال"},
@@ -1425,4 +1447,9 @@ var messages = map[string][2]string{
 	"eo_noncoop_opinion_missing":       {"Give the Executive Office's opinion.", "اذكر رأي المكتب التنفيذي."},
 	"eo_noncoop_direction_missing":     {"Record H.E.'s direction.", "سجّل توجيه سعادة الأمين العام."},
 	"eo_noncoop_no_contact":            {"No contact with the assistant is recorded for support request %s. Record the contact on the support request first.", "لا يوجد تواصل مسجل مع المساعد لطلب الدعم %s. سجّل التواصل على طلب الدعم أولاً."},
+
+	// ── Call search ───────────────────────────────────────────────────────────
+	"call_search_end_before_start":  {"The end date cannot be before the start date", "لا يمكن أن يكون تاريخ النهاية قبل تاريخ البداية"},
+	"call_search_invalid_agent_ids": {"Invalid agent selection", "اختيار الموظفين غير صالح"},
+	"call_search_invalid_number":    {"Phone numbers can contain digits and a leading + only", "يجب أن يحتوي رقم الهاتف على أرقام فقط، مع علامة + اختيارية في البداية"},
 }

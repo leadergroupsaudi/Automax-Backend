@@ -207,6 +207,29 @@ func (r *incidentRepository) FindByIDWithRelations(ctx context.Context, id uuid.
 	if err != nil {
 		return nil, err
 	}
+	// Complaints raised against this incident (complaint.source_incident_id = incident.id), newest first
+	var complaints []models.LinkedComplaint
+	res := r.db.WithContext(ctx).
+		Table("incidents").
+		Select(`incidents.id, incidents.incident_number, incidents.title, incidents.created_at,
+			COALESCE(workflow_states.name, '') AS state_name,
+			COALESCE(workflow_states.name_ar, '') AS state_name_ar,
+			COALESCE(workflow_states.state_type, '') <> 'terminal' AS is_open`).
+		Joins("LEFT JOIN workflow_states ON workflow_states.id = incidents.current_state_id").
+		Where("incidents.source_incident_id = ?", id).
+		Where("incidents.record_type = ?", "complaint").
+		Where("incidents.deleted_at IS NULL").
+		Order("incidents.created_at DESC").
+		Scan(&complaints)
+	// A failed lookup is reported in the response rather than failing the request, so it is
+	// distinguishable from "no complaint raised".
+	if res.Error != nil {
+		log.Printf("linked complaints lookup failed for incident %s: %v", id, res.Error)
+		incident.ComplaintError = "complaint could not be loaded"
+	} else if len(complaints) > 0 {
+		incident.Complaints = complaints
+		incident.LatestComplaint = &complaints[0]
+	}
 	return &incident, nil
 }
 
@@ -2102,7 +2125,7 @@ func (r *incidentRepository) IncrementEvaluationCount(ctx context.Context, id uu
 // value is deliberate — checking the match against the logged-in user's phone instead would let a
 // caller vary reporter_phone freely and file unlimited complaints on one incident.
 //
-// Only an unclosed prior complaint blocks: once the earlier one reaches the 'closed' state the
+// Only an unclosed prior complaint blocks: once the earlier one reaches a terminal state the
 // reporter may complain again about the same incident. A complaint whose state does not resolve
 // counts as open, so a broken state reference fails safe by blocking rather than letting a
 // duplicate through.
@@ -2139,7 +2162,7 @@ func (r *incidentRepository) GetComplaintSourceValidation(ctx context.Context, s
 		           WHERE c.source_incident_id = i.id
 		             AND c.record_type = 'complaint'
 		             AND c.deleted_at IS NULL
-		             AND COALESCE(cws.code, '') <> 'closed'
+		             AND COALESCE(cws.state_type, '') <> 'terminal'
 		             AND c.reporter_phone IN (?)
 		       ) AS open_complaint_exists
 		FROM incidents i

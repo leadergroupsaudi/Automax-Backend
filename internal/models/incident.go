@@ -34,6 +34,12 @@ type Incident struct {
 	ConvertedRequestID *uuid.UUID `gorm:"type:uuid;index" json:"converted_request_id"`
 	ConvertedRequest   *Incident  `gorm:"foreignKey:ConvertedRequestID" json:"converted_request,omitempty"`
 
+	// Latest complaint raised against this incident (populated on detail fetch only, not a DB column)
+	LatestComplaint *LinkedComplaint `gorm:"-" json:"-"`
+	ComplaintError  string           `gorm:"-" json:"-"` // set when the complaint lookup fails
+	// All complaints raised against this incident, newest first (detail fetch only)
+	Complaints []LinkedComplaint `gorm:"-" json:"-"`
+
 	// For bulk conversions: stores multiple source incident IDs (JSON array)
 	SourceIncidentIDs []string `gorm:"type:json;serializer:json" json:"source_incident_ids,omitempty"`
 
@@ -972,50 +978,55 @@ func ToEpmPortalLocationTree(l *LocationResponse) EpmPortalTreeNode {
 }
 
 type IncidentResponse struct {
-	ID                    uuid.UUID               `json:"id"`
-	IncidentNumber        string                  `json:"incident_number"`
-	Title                 string                  `json:"title"`
-	Description           string                  `json:"description"`
-	RecordType            string                  `json:"record_type"`
-	SourceIncidentID      *uuid.UUID              `json:"source_incident_id,omitempty"`
-	SourceIncident        *IncidentResponse       `json:"source_incident,omitempty"`
-	ConvertedRequestID    *uuid.UUID              `json:"converted_request_id,omitempty"`
-	ConvertedRequest      *IncidentResponse       `json:"converted_request,omitempty"`
-	Classification        *ClassificationResponse `json:"classification,omitempty"`
-	Workflow              *WorkflowResponse       `json:"workflow,omitempty"`
-	CurrentState          *WorkflowStateResponse  `json:"current_state,omitempty"`
-	Assignee              *UserResponse           `json:"assignee,omitempty"`
-	Assignees             []UserResponse          `json:"assignees,omitempty"`
-	Department            *DepartmentResponse     `json:"department,omitempty"`
-	Location              *LocationResponse       `json:"location,omitempty"`
-	Latitude              *float64                `json:"latitude,omitempty"`
-	Longitude             *float64                `json:"longitude,omitempty"`
-	Address               string                  `json:"address,omitempty"`
-	City                  string                  `json:"city,omitempty"`
-	State                 string                  `json:"state,omitempty"`
-	Country               string                  `json:"country,omitempty"`
-	PostalCode            string                  `json:"postal_code,omitempty"`
-	CallUuid              *string                 `json:"call_uuid,omitempty"`
-	DueDate               *time.Time              `json:"due_date"`
-	ResolvedAt            *time.Time              `json:"resolved_at"`
-	ClosedAt              *time.Time              `json:"closed_at"`
-	SLABreached           bool                    `json:"sla_breached"`
-	SLADeadline           *time.Time              `json:"sla_deadline"`
-	ReadyToCloseExpiresAt *time.Time              `json:"ready_to_close_expires_at,omitempty"`
-	ReadyToCloseDuration  string                  `json:"ready_to_close_duration,omitempty"`
-	PartialCloseExpiresAt *time.Time              `json:"partial_close_expires_at,omitempty"`
-	PartialCloseDuration  string                  `json:"partial_close_duration,omitempty"`
-	PartialCloseNotified  bool                    `json:"partial_close_notified,omitempty"`
-	Source                string                  `json:"source,omitempty"`
-	Reporter              *UserResponse           `json:"reporter,omitempty"`
-	ReporterID            uuid.UUID               `json:"reporter_id"`
-	ReporterEmail         string                  `json:"reporter_email"`
-	ReporterName          string                  `json:"reporter_name"`
-	ReporterPhone         string                  `json:"reporter_phone"`
-	CallerIdentity        string                  `json:"caller_identity,omitempty"`
-	CallerIdentityText    string                  `json:"caller_identity_text,omitempty"`
-	CooperationStatus     string                  `json:"cooperation_status,omitempty"`
-	Channel               string                  `json:"channel,omitempty"`
+	ID                    uuid.UUID                 `json:"id"`
+	IncidentNumber        string                    `json:"incident_number"`
+	Title                 string                    `json:"title"`
+	Description           string                    `json:"description"`
+	RecordType            string                    `json:"record_type"`
+	SourceIncidentID      *uuid.UUID                `json:"source_incident_id,omitempty"`
+	SourceIncident        *IncidentResponse         `json:"source_incident,omitempty"`
+	ConvertedRequestID    *uuid.UUID                `json:"converted_request_id,omitempty"`
+	ConvertedRequest      *IncidentResponse         `json:"converted_request,omitempty"`
+	LatestComplaint       *LinkedComplaint          `json:"complaint,omitempty"`
+	ComplaintError        string                    `json:"complaint_error,omitempty"`
+	ComplaintID           *uuid.UUID                `json:"complaint_id,omitempty"`
+	ComplaintNumber       string                    `json:"complaint_number,omitempty"`
+	Complaints            []LinkedComplaintResponse `json:"complaints,omitempty"`
+	Classification        *ClassificationResponse   `json:"classification,omitempty"`
+	Workflow              *WorkflowResponse         `json:"workflow,omitempty"`
+	CurrentState          *WorkflowStateResponse    `json:"current_state,omitempty"`
+	Assignee              *UserResponse             `json:"assignee,omitempty"`
+	Assignees             []UserResponse            `json:"assignees,omitempty"`
+	Department            *DepartmentResponse       `json:"department,omitempty"`
+	Location              *LocationResponse         `json:"location,omitempty"`
+	Latitude              *float64                  `json:"latitude,omitempty"`
+	Longitude             *float64                  `json:"longitude,omitempty"`
+	Address               string                    `json:"address,omitempty"`
+	City                  string                    `json:"city,omitempty"`
+	State                 string                    `json:"state,omitempty"`
+	Country               string                    `json:"country,omitempty"`
+	PostalCode            string                    `json:"postal_code,omitempty"`
+	CallUuid              *string                   `json:"call_uuid,omitempty"`
+	DueDate               *time.Time                `json:"due_date"`
+	ResolvedAt            *time.Time                `json:"resolved_at"`
+	ClosedAt              *time.Time                `json:"closed_at"`
+	SLABreached           bool                      `json:"sla_breached"`
+	SLADeadline           *time.Time                `json:"sla_deadline"`
+	ReadyToCloseExpiresAt *time.Time                `json:"ready_to_close_expires_at,omitempty"`
+	ReadyToCloseDuration  string                    `json:"ready_to_close_duration,omitempty"`
+	PartialCloseExpiresAt *time.Time                `json:"partial_close_expires_at,omitempty"`
+	PartialCloseDuration  string                    `json:"partial_close_duration,omitempty"`
+	PartialCloseNotified  bool                      `json:"partial_close_notified,omitempty"`
+	Source                string                    `json:"source,omitempty"`
+	Reporter              *UserResponse             `json:"reporter,omitempty"`
+	ReporterID            uuid.UUID                 `json:"reporter_id"`
+	ReporterEmail         string                    `json:"reporter_email"`
+	ReporterName          string                    `json:"reporter_name"`
+	ReporterPhone         string                    `json:"reporter_phone"`
+	CallerIdentity        string                    `json:"caller_identity,omitempty"`
+	CallerIdentityText    string                    `json:"caller_identity_text,omitempty"`
+	CooperationStatus     string                    `json:"cooperation_status,omitempty"`
+	Channel               string                    `json:"channel,omitempty"`
 
 	// Nazaha fields (empty/omitted for other clients).
 	CallerNumber              string               `json:"caller_number,omitempty"`
@@ -1236,6 +1247,20 @@ func ToIncidentResponse(i *Incident) IncidentResponse {
 	if i.SourceIncident != nil {
 		sourceResp := ToIncidentResponse(i.SourceIncident)
 		resp.SourceIncident = &sourceResp
+	}
+
+	resp.LatestComplaint = i.LatestComplaint
+	resp.ComplaintError = i.ComplaintError
+	for _, c := range i.Complaints {
+		resp.Complaints = append(resp.Complaints, LinkedComplaintResponse{
+			ID: c.ID, IncidentNumber: c.IncidentNumber, Title: c.Title,
+			CurrentStateName: c.StateName, CurrentStateAr: c.StateNameAr,
+			IsOpen: c.IsOpen, CreatedAt: c.CreatedAt,
+		})
+	}
+	if len(resp.Complaints) > 0 {
+		id := resp.Complaints[0].ID
+		resp.ComplaintID, resp.ComplaintNumber = &id, resp.Complaints[0].IncidentNumber
 	}
 
 	if i.ConvertedRequest != nil {
@@ -1686,4 +1711,26 @@ type IncidentRevisionChange struct {
 	FieldLabel string  `json:"field_label"`
 	OldValue   *string `json:"old_value"`
 	NewValue   *string `json:"new_value"`
+}
+
+// LinkedComplaintResponse is one entry of the incident's complaints list.
+type LinkedComplaintResponse struct {
+	ID               uuid.UUID `json:"id"`
+	IncidentNumber   string    `json:"incident_number"`
+	Title            string    `json:"title"`
+	CurrentStateName string    `json:"current_state_name,omitempty"`
+	CurrentStateAr   string    `json:"current_state_name_ar,omitempty"`
+	IsOpen           bool      `json:"is_open"` // false once the complaint is in a terminal state
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+// LinkedComplaint is a minimal view of a complaint raised against an incident.
+type LinkedComplaint struct {
+	ID             uuid.UUID `json:"id"`
+	IncidentNumber string    `json:"incident_number"`
+	Title          string    `json:"title"`
+	StateName      string    `json:"state_name"`
+	StateNameAr    string    `json:"state_name_ar"`
+	IsOpen         bool      `json:"is_open"` // true => a new complaint cannot be raised yet
+	CreatedAt      time.Time `json:"created_at"`
 }

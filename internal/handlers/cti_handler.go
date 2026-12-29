@@ -219,7 +219,8 @@ var (
 // Cintrix streams the bytes back (200, audio/wav) — MinIO is never exposed
 // publicly. The browser never reaches Cintrix directly: recordings are served
 // only through the audited GET /api/v1/call-recordings/stream endpoint.
-func (h *CTIHandler) FetchRecording(ctx context.Context, callLog *models.CallLog) ([]byte, string, error) {
+// download adds ?download=1 so Cintrix logs it as a download, not a play.
+func (h *CTIHandler) FetchRecording(ctx context.Context, callLog *models.CallLog, download bool) ([]byte, string, error) {
 	if h.cintrixURL == "" || h.keyID == "" || h.keySecret == "" {
 		return nil, "", ErrCintrixNotConfigured
 	}
@@ -242,7 +243,14 @@ func (h *CTIHandler) FetchRecording(ctx context.Context, callLog *models.CallLog
 	mac.Write([]byte(qs))
 	sig := hex.EncodeToString(mac.Sum(nil))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, recordingURL, nil)
+	fetchURL := recordingURL
+	if download {
+		if fetchURL, err = withDownloadParam(recordingURL); err != nil {
+			return nil, "", fmt.Errorf("invalid recording url: %w", err)
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fetchURL, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -272,6 +280,18 @@ func (h *CTIHandler) FetchRecording(ctx context.Context, callLog *models.CallLog
 	default:
 		return nil, "", fmt.Errorf("cintrix recording fetch failed (%d)", resp.StatusCode)
 	}
+}
+
+// withDownloadParam adds download=1 to the recording URL.
+func withDownloadParam(recordingURL string) (string, error) {
+	parsed, err := url.Parse(recordingURL)
+	if err != nil {
+		return "", err
+	}
+	q := parsed.Query()
+	q.Set("download", "1")
+	parsed.RawQuery = q.Encode()
+	return parsed.String(), nil
 }
 
 // cdrIDFromRecordingURL extracts the CDR id from a recording URL shaped like

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/automax/backend/internal/models"
@@ -174,30 +175,26 @@ func (h *CallLogHandler) ListCallLogs(c *fiber.Ctx) error {
 		}
 	}
 
+	if key := parseCallSearchParams(c.Query("agent_id"), &filter); key != "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, i18n.T(c.UserContext(), key))
+	}
+
 	user, ok := c.Locals(constants.ContextKeys.User).(*models.User)
 	if !ok || user == nil || user.ID == uuid.Nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, i18n.T(c.UserContext(), "user_not_authenticated"))
 	}
 
 	// Super admins, and users granted call-logs:view_all, may widen the scope with
-	// ?agent_id= or ?all=true. Both params are silently ignored for everyone else,
-	// who always stays scoped to their own calls.
+	// ?agent_id= (one or more) or ?all=true. Refused for everyone else, who stays
+	// scoped to their own calls.
 	scope := "self"
 	perspectiveID := user.ID        // whose phone/ext drives direction + duration
 	filter.ParticipantID = &user.ID // whose calls are returned
 
 	// HasPermission short-circuits to true for super admins, so this covers both.
-	if filter.AgentID != nil || filter.All {
+	if len(filter.AgentIDs) > 0 || filter.All {
 		if user.HasPermission("call-logs:view_all") {
-			switch {
-			case filter.AgentID != nil: // agent_id wins over all
-				filter.ParticipantID = filter.AgentID
-				perspectiveID = *filter.AgentID
-				scope = "agent"
-			case filter.All:
-				filter.ParticipantID = nil // unscoped: every call log
-				scope = "all"
-			}
+			scope = widenCallLogScope(&filter, &perspectiveID)
 		} else {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, i18n.T(c.UserContext(), "insufficient_permissions"))
 		}
@@ -465,4 +462,66 @@ func (h *CallLogHandler) GetSipInfo(c *fiber.Ctx) error {
 		"success": true,
 		"data":    sipInfo,
 	})
+}
+
+// parseCallSearchParams parses agent_id (comma-separated), checks the numbers
+// are digits with an optional leading + and that end_date is not before
+// start_date. Returns an i18n error key, or "".
+func parseCallSearchParams(agentIDStr string, filter *models.CallLogFilter) string {
+	for _, n := range []*string{&filter.CallerNumber, &filter.DialedNumber} {
+		// The + is dropped so +9665… also finds numbers stored as 9665…; an
+		// unencoded + arrives as a space, hence the TrimSpace.
+		*n = strings.TrimPrefix(strings.TrimSpace(*n), "+")
+		if !isDigits(*n) {
+			return "call_search_invalid_number"
+		}
+	}
+	if filter.StartDate != nil && filter.EndDate != nil && filter.EndDate.Before(*filter.StartDate) {
+		return "call_search_end_before_start"
+	}
+	if agentIDStr != "" {
+		var ids []uuid.UUID
+		seen := map[uuid.UUID]bool{}
+		for _, part := range strings.Split(agentIDStr, ",") {
+			id, err := uuid.Parse(strings.TrimSpace(part))
+			if err != nil {
+				return "call_search_invalid_agent_ids"
+			}
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		filter.AgentIDs = ids
+	}
+	return ""
+}
+
+// widenCallLogScope applies agent_id / all for a view_all user and returns the
+// scope. One agent wins over all and is shown from that agent's side.
+func widenCallLogScope(filter *models.CallLogFilter, perspectiveID *uuid.UUID) string {
+	switch {
+	case len(filter.AgentIDs) == 1:
+		id := filter.AgentIDs[0]
+		filter.ParticipantID = &id
+		filter.AgentIDs = nil // scoped by ParticipantID
+		*perspectiveID = id
+		return "agent"
+	case len(filter.AgentIDs) > 1:
+		filter.ParticipantID = nil
+		return "agents"
+	default: // all
+		filter.ParticipantID = nil
+		return "all"
+	}
+}
+
+// isDigits reports whether s has only 0-9 (empty is allowed).
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,18 @@ const (
 	KPIStatusClosed   = "closed"
 	KPIStatusInactive = "inactive"
 )
+
+// KPIFrequencyLocked reports whether a KPI in this activation status has a
+// fixed reporting frequency. From Approved on, the KPI's metrics and targets
+// are built on its frequency, so it can no longer change. Legacy "inactive"
+// KPIs were active before, so they are locked too.
+func KPIFrequencyLocked(activationStatus string) bool {
+	switch strings.ToLower(strings.TrimSpace(activationStatus)) {
+	case KPIStatusApproved, KPIStatusActive, KPIStatusClosed, KPIStatusInactive:
+		return true
+	}
+	return false
+}
 
 const (
 	KPIFrequencyMonthly    = "monthly"

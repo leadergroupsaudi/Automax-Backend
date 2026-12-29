@@ -308,6 +308,11 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 			log.Printf("Warning: KPI dictionary taxonomy unification migration failed: %v", err)
 		}
 
+		// KPI Segmentation CR: segments divide a metric's quarter Actual.
+		if err := migrations.MigrateKpiSegmentationActual(migrationDB); err != nil {
+			log.Printf("Warning: KPI segmentation migration failed: %v", err)
+		}
+
 		// award_kpi_measures.code (KPI-AWRD-MSR-NN) is assigned by a Postgres sequence.
 		if err := migrations.MigrateAwardKpiMeasureCodeSequence(migrationDB); err != nil {
 			log.Printf("Warning: award KPI measure code sequence migration failed: %v", err)

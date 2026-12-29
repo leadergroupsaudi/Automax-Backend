@@ -247,10 +247,11 @@ type CallLogFilter struct {
 	StartDate *time.Time `query:"-" json:"start_date" validate:"omitempty"`
 	EndDate   *time.Time `query:"-" json:"end_date"   validate:"omitempty"`
 
-	// Super-admin-only scope overrides; silently ignored for everyone else.
-	// AgentID wins over All when both are supplied.
-	AgentID *uuid.UUID `query:"agent_id" json:"agent_id" validate:"omitempty,uuid4"`
-	All     bool       `query:"all"      json:"all"`
+	// Scope overrides for call-logs:view_all; refused (403) for everyone else.
+	// AgentIDs holds ?agent_id= (comma-separated, parsed in the handler);
+	// one agent wins over All.
+	AgentIDs []uuid.UUID `query:"-" json:"agent_ids"`
+	All      bool        `query:"all"      json:"all"`
 
 	// ParticipantID is set by the handler from the resolved caller, never from the
 	// query string — binding it would let any caller read another user's calls.
@@ -258,6 +259,12 @@ type CallLogFilter struct {
 
 	Page  int `query:"page"  json:"page"  validate:"omitempty,gte=1,lte=1000"`
 	Limit int `query:"limit" json:"limit" validate:"omitempty,gte=1,lte=100"`
+
+	// Call search filters, all optional.
+	CallerNumber string `query:"caller_number" json:"caller_number" validate:"omitempty,max=50"`
+	DialedNumber string `query:"dialed_number" json:"dialed_number" validate:"omitempty,max=50"`
+	SortBy       string `query:"sort_by"  json:"sort_by"  validate:"omitempty,oneof=created_at duration"`
+	SortDir      string `query:"sort_dir" json:"sort_dir" validate:"omitempty,oneof=asc desc"`
 }
 
 // CallLogStats represents statistics for call logs

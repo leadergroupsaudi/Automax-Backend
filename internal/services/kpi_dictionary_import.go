@@ -308,6 +308,7 @@ type existingKpi struct {
 	NameAr        string
 	Polarity      string
 	Frequency     string
+	Status        string // activation_status (KPI Workflow state)
 	Baseline      float64
 	MetricID      *uuid.UUID
 	Metrics       []*models.KpiMetric // display order; MetricID is the first
@@ -663,6 +664,7 @@ func (imp *kpiImporter) loadExisting() error {
 		NameAr             string
 		Polarity           string
 		ReportingFrequency string
+		ActivationStatus   string
 		Baseline           float64
 		OwnerDeptID        *uuid.UUID
 	}
@@ -675,7 +677,7 @@ func (imp *kpiImporter) loadExisting() error {
 		{models.KPITypeAward, &models.AwardKPI{}},
 	} {
 		var rows []kpiRow
-		if err := db.Model(t.model).Select("id, code, name_en, name_ar, polarity, reporting_frequency, baseline, owner_dept_id").Scan(&rows).Error; err != nil {
+		if err := db.Model(t.model).Select("id, code, name_en, name_ar, polarity, reporting_frequency, activation_status, baseline, owner_dept_id").Scan(&rows).Error; err != nil {
 			return err
 		}
 		for _, r := range rows {
@@ -686,7 +688,7 @@ func (imp *kpiImporter) loadExisting() error {
 					ownerName = d.NameEn
 				}
 			}
-			imp.existingKpis[t.kpiType+"|"+code] = &existingKpi{ID: r.ID, Type: t.kpiType, Code: r.Code, NameEn: r.NameEn, NameAr: r.NameAr, Polarity: r.Polarity, Frequency: r.ReportingFrequency, Baseline: r.Baseline, OwnerDeptName: ownerName}
+			imp.existingKpis[t.kpiType+"|"+code] = &existingKpi{ID: r.ID, Type: t.kpiType, Code: r.Code, NameEn: r.NameEn, NameAr: r.NameAr, Polarity: r.Polarity, Frequency: r.ReportingFrequency, Status: r.ActivationStatus, Baseline: r.Baseline, OwnerDeptName: ownerName}
 			imp.existingCodeTyp[code] = t.kpiType
 		}
 	}
@@ -1841,6 +1843,15 @@ func (imp *kpiImporter) parseDictionary(kpiType string, t *sheetTable) {
 			fail("frequency", "Reporting Frequency is required.")
 		} else if fr, ok := mapFrequency(v); ok {
 			rec.Frequency = fr
+			// An Approved (or later) KPI's frequency is fixed: its metrics
+			// and targets depend on it. Only "update existing" writes the
+			// definition; the values pass writes none.
+			if ek := imp.existingKpis[kpiType+"|"+code]; ek != nil && code != "" &&
+				imp.opts.ExistingMode == KpiImportExistingUpdate && imp.mode != kpiImportValues &&
+				models.KPIFrequencyLocked(ek.Status) && NormalizeFrequency(ek.Frequency) != fr {
+				fail("frequency", fmt.Sprintf("KPI %s is %s; its Reporting Frequency (%s) is fixed after approval and cannot be changed to %s.",
+					ek.Code, strings.ToLower(ek.Status), ek.Frequency, v))
+			}
 		} else {
 			fail("frequency", fmt.Sprintf("Invalid reporting frequency %q — expected Monthly, Quarterly, Semi-Annual, Annual or Custom.", v))
 		}

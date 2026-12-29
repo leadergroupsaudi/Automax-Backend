@@ -692,26 +692,43 @@ func (b *KpiBenchmark) ToBenchmarkResponse() KpiBenchmarkResponse {
 }
 
 // ──────────────────────────────────────────────────────────
-// KpiSegmentation — segment-level breakdown per KPI
+// KpiSegmentation — divides a metric's Actual for one quarter between the
+// segments of a dimension (Department by default). A segment carries only an
+// Actual: no Target, no Achievement. Within one KPI + metric + year + quarter
+// + dimension the segments may total at most the metric's Actual (see
+// services.CheckSegmentAllocation).
 // ──────────────────────────────────────────────────────────
 
 type KpiSegmentation struct {
-	ID             uuid.UUID      `gorm:"type:uuid;primary_key" json:"id"`
-	KpiCode        string         `gorm:"size:50;not null;index" json:"kpi_code"`
-	KpiType        string         `gorm:"size:20;not null" json:"kpi_type"`
-	Year           int            `gorm:"not null" json:"year"`
-	Quarter        int            `gorm:"not null" json:"quarter"`
-	DimensionName  string         `gorm:"size:100;not null" json:"dimension_name"`
-	SegmentName    string         `gorm:"size:255;not null" json:"segment_name"`
-	Target         float64        `gorm:"default:0" json:"target"`
-	Achievement    float64        `gorm:"default:0" json:"achievement"`
-	AchievementPct float64        `gorm:"-" json:"achievement_pct"`
-	DepartmentID   *uuid.UUID     `gorm:"type:uuid;index" json:"department_id"`
-	Department     *Department    `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
-	Zone           string         `gorm:"size:100;default:''" json:"zone"`
-	CreatedAt      time.Time      `json:"created_at"`
-	UpdatedAt      time.Time      `json:"updated_at"`
-	DeletedAt      gorm.DeletedAt `gorm:"index" json:"-"`
+	ID      uuid.UUID `gorm:"type:uuid;primary_key" json:"id"`
+	KpiCode string    `gorm:"size:50;not null;index" json:"kpi_code"`
+	KpiType string    `gorm:"size:20;not null" json:"kpi_type"`
+	// MetricID is nil only on legacy rows recorded per KPI before segments
+	// split a metric's Actual; those can be deleted or re-linked on edit.
+	MetricID      *uuid.UUID     `gorm:"type:uuid;index" json:"metric_id"`
+	Metric        *KpiMetric     `gorm:"foreignKey:MetricID" json:"metric,omitempty"`
+	Year          int            `gorm:"not null" json:"year"`
+	Quarter       int            `gorm:"not null" json:"quarter"`
+	PeriodCode    string         `gorm:"size:20;not null;default:''" json:"period_code"` // SEG-PERIOD: "feb", "q1", "h1" or "annual"; quarter/month below kept filled for revert
+	Month         int            `gorm:"not null;default:0" json:"month"`                // SEG-MONTH: 0 = whole quarter; 1-12 = one month (monthly metrics), a split of its own
+	DimensionName string         `gorm:"size:100;not null" json:"dimension_name"`
+	SegmentName   string         `gorm:"size:255;not null" json:"segment_name"`
+	Actual        float64        `gorm:"not null;default:0" json:"actual"`
+	DepartmentID  *uuid.UUID     `gorm:"type:uuid;index" json:"department_id"`
+	Department    *Department    `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
+	Zone          string         `gorm:"size:100;default:''" json:"zone"`
+	Version       int            `gorm:"not null;default:1" json:"version"`
+	CreatedByID   *uuid.UUID     `gorm:"type:uuid" json:"created_by_id"`
+	UpdatedByID   *uuid.UUID     `gorm:"type:uuid" json:"updated_by_id"`
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+	DeletedAt     gorm.DeletedAt `gorm:"index" json:"-"`
+
+	// Deprecated: segments no longer carry a Target or Achievement (KPI
+	// Segmentation CR). The columns are kept, unread, so existing data is not
+	// destroyed; MigrateKpiSegmentationActual copied Achievement into Actual.
+	Target      float64 `gorm:"default:0" json:"-"`
+	Achievement float64 `gorm:"default:0" json:"-"`
 }
 
 func (s *KpiSegmentation) BeforeCreate(tx *gorm.DB) error {
@@ -721,56 +738,104 @@ func (s *KpiSegmentation) BeforeCreate(tx *gorm.DB) error {
 	return nil
 }
 
+// KpiSegmentationRequest creates one segment (POST /kpi/segmentation).
 type KpiSegmentationRequest struct {
 	KpiCode       string  `json:"kpi_code" validate:"required,max=50"`
 	KpiType       string  `json:"kpi_type" validate:"required,oneof=strategic operational award"`
+	MetricID      string  `json:"metric_id" validate:"required,uuid"`
 	Year          int     `json:"year" validate:"required,min=2020,max=2040"`
-	Quarter       int     `json:"quarter" validate:"required,min=1,max=4"`
+	Quarter       int     `json:"quarter" validate:"omitempty,min=1,max=4"` // SEG-PERIOD: was required; used only when period_code is empty
+	Month         int     `json:"month" validate:"min=0,max=12"`            // SEG-MONTH: optional, 0 = whole quarter
+	PeriodCode    string  `json:"period_code" validate:"max=20"`            // SEG-PERIOD: "feb", "q1", "h1", "annual"
 	DimensionName string  `json:"dimension_name" validate:"required,max=100"`
 	SegmentName   string  `json:"segment_name" validate:"required,max=255"`
-	Target        float64 `json:"target"`
-	Achievement   float64 `json:"achievement"`
+	Actual        float64 `json:"actual" validate:"gte=0"`
 	DepartmentID  *string `json:"department_id"`
-	Zone          string  `json:"zone"`
+	Zone          string  `json:"zone" validate:"max=100"`
+}
+
+// KpiSegmentationUpdateRequest edits one segment (PUT /kpi/segmentation/:id).
+// The KPI, period and dimension of a segment are fixed; only a legacy segment
+// with no metric may be linked to one here. Version must be the version the
+// client read (optimistic locking).
+type KpiSegmentationUpdateRequest struct {
+	MetricID     *string `json:"metric_id" validate:"omitempty,uuid"`
+	SegmentName  string  `json:"segment_name" validate:"required,max=255"`
+	Actual       float64 `json:"actual" validate:"gte=0"`
+	DepartmentID *string `json:"department_id"`
+	Zone         string  `json:"zone" validate:"max=100"`
+	Version      int     `json:"version" validate:"required,min=1"`
+}
+
+// KpiSegmentationSplitRequest replaces the whole split of one KPI + metric +
+// year + quarter + dimension (PUT /kpi/segmentation/split): rows with an ID
+// are updated, rows without are created, and existing segments left out are
+// deleted. This backs the multi-row Add/Edit Segment dialog.
+type KpiSegmentationSplitRequest struct {
+	KpiCode       string `json:"kpi_code" validate:"required,max=50"`
+	KpiType       string `json:"kpi_type" validate:"required,oneof=strategic operational award"`
+	MetricID      string `json:"metric_id" validate:"required,uuid"`
+	Year          int    `json:"year" validate:"required,min=2020,max=2040"`
+	Quarter       int    `json:"quarter" validate:"omitempty,min=1,max=4"` // SEG-PERIOD: was required; used only when period_code is empty
+	Month         int    `json:"month" validate:"min=0,max=12"`            // SEG-MONTH: optional, 0 = whole quarter
+	PeriodCode    string `json:"period_code" validate:"max=20"`            // SEG-PERIOD: "feb", "q1", "h1", "annual"
+	DimensionName string `json:"dimension_name" validate:"required,max=100"`
+	// Required (an empty list deletes the whole split; a missing one is
+	// refused so a malformed request cannot do that by accident).
+	Segments []KpiSegmentationSplitItem `json:"segments" validate:"required,max=200,dive"`
+	// SEG-LIMIT: "Limit total to the metric Actual". Missing means true, so
+	// the total stays capped unless the user unticks the box.
+	LimitTotal *bool `json:"limit_total"`
+}
+
+type KpiSegmentationSplitItem struct {
+	ID           *string `json:"id" validate:"omitempty,uuid"`
+	Version      int     `json:"version"` // required for existing segments (id set)
+	SegmentName  string  `json:"segment_name" validate:"required,max=255"`
+	Actual       float64 `json:"actual" validate:"gte=0"`
+	DepartmentID *string `json:"department_id"`
+	Zone         string  `json:"zone" validate:"max=100"`
 }
 
 type KpiSegmentationResponse struct {
-	ID             uuid.UUID                `json:"id"`
-	KpiCode        string                   `json:"kpi_code"`
-	KpiType        string                   `json:"kpi_type"`
-	Year           int                      `json:"year"`
-	Quarter        int                      `json:"quarter"`
-	DimensionName  string                   `json:"dimension_name"`
-	SegmentName    string                   `json:"segment_name"`
-	Target         float64                  `json:"target"`
-	Achievement    float64                  `json:"achievement"`
-	AchievementPct float64                  `json:"achievement_pct"`
-	DepartmentID   *uuid.UUID               `json:"department_id"`
-	Department     *DepartmentBriefResponse `json:"department,omitempty"`
-	Zone           string                   `json:"zone"`
-	CreatedAt      time.Time                `json:"created_at"`
+	ID            uuid.UUID                `json:"id"`
+	KpiCode       string                   `json:"kpi_code"`
+	KpiType       string                   `json:"kpi_type"`
+	MetricID      *uuid.UUID               `json:"metric_id"`
+	Year          int                      `json:"year"`
+	Quarter       int                      `json:"quarter"`
+	Month         int                      `json:"month"`       // SEG-MONTH
+	PeriodCode    string                   `json:"period_code"` // SEG-PERIOD
+	DimensionName string                   `json:"dimension_name"`
+	SegmentName   string                   `json:"segment_name"`
+	Actual        float64                  `json:"actual"`
+	DepartmentID  *uuid.UUID               `json:"department_id"`
+	Department    *DepartmentBriefResponse `json:"department,omitempty"`
+	Zone          string                   `json:"zone"`
+	Version       int                      `json:"version"`
+	CreatedAt     time.Time                `json:"created_at"`
+	UpdatedAt     time.Time                `json:"updated_at"`
 }
 
 func (s *KpiSegmentation) ToSegmentationResponse() KpiSegmentationResponse {
-	pct := float64(0)
-	if s.Target != 0 {
-		pct = (s.Achievement / s.Target) * 100
-	}
 	return KpiSegmentationResponse{
-		ID:             s.ID,
-		KpiCode:        s.KpiCode,
-		KpiType:        s.KpiType,
-		Year:           s.Year,
-		Quarter:        s.Quarter,
-		DimensionName:  s.DimensionName,
-		SegmentName:    s.SegmentName,
-		Target:         s.Target,
-		Achievement:    s.Achievement,
-		AchievementPct: pct,
-		DepartmentID:   s.DepartmentID,
-		Department:     ToDepartmentBriefResponse(s.Department),
-		Zone:           s.Zone,
-		CreatedAt:      s.CreatedAt,
+		ID:            s.ID,
+		KpiCode:       s.KpiCode,
+		KpiType:       s.KpiType,
+		MetricID:      s.MetricID,
+		Year:          s.Year,
+		Quarter:       s.Quarter,
+		Month:         s.Month,      // SEG-MONTH
+		PeriodCode:    s.PeriodCode, // SEG-PERIOD
+		DimensionName: s.DimensionName,
+		SegmentName:   s.SegmentName,
+		Actual:        s.Actual,
+		DepartmentID:  s.DepartmentID,
+		Department:    ToDepartmentBriefResponse(s.Department),
+		Zone:          s.Zone,
+		Version:       s.Version,
+		CreatedAt:     s.CreatedAt,
+		UpdatedAt:     s.UpdatedAt,
 	}
 }
 

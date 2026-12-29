@@ -1839,10 +1839,16 @@ func main() {
 	kpi.Delete("/benchmarks/:id", authMiddleware.RequirePermission("benchmark:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiOfCodedRecord("kpi_benchmarks", "id")), kpiPerformanceHandler.DeleteBenchmark)
 	kpi.Get("/benchmarks/summary", authMiddleware.RequirePermission("benchmark:manage"), kpiPerformanceHandler.ListBenchmarkSummary)
 
+	// KPI Segmentation: segments divide a metric's quarter Actual. Static
+	// paths (groups/split/summary) are registered before /segmentation/:id.
 	kpi.Get("/segmentation", authMiddleware.RequirePermission("segment:manage"), kpiPerformanceHandler.ListSegmentation)
-	kpi.Post("/segmentation", authMiddleware.RequirePermission("segment:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiFromBodyCode), kpiPerformanceHandler.CreateSegmentation)
-	kpi.Delete("/segmentation/:id", authMiddleware.RequirePermission("segment:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiOfCodedRecord("kpi_segmentations", "id")), kpiPerformanceHandler.DeleteSegmentation)
+	kpi.Get("/segmentation/groups", authMiddleware.RequirePermission("segment:manage"), kpiPerformanceHandler.ListSegmentationGroups)
+	kpi.Get("/segmentation/split", authMiddleware.RequirePermission("segment:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiFromQueryCode), kpiPerformanceHandler.GetSegmentationSplit)
 	kpi.Get("/segmentation/summary", authMiddleware.RequirePermission("segment:manage"), kpiPerformanceHandler.ListSegmentationSummary)
+	kpi.Put("/segmentation/split", authMiddleware.RequirePermission("segment:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiFromBodyCode), kpiPerformanceHandler.SaveSegmentationSplit)
+	kpi.Post("/segmentation", authMiddleware.RequirePermission("segment:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiFromBodyCode), kpiPerformanceHandler.CreateSegmentation)
+	kpi.Put("/segmentation/:id", authMiddleware.RequirePermission("segment:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiOfCodedRecord("kpi_segmentations", "id")), kpiPerformanceHandler.UpdateSegmentation)
+	kpi.Delete("/segmentation/:id", authMiddleware.RequirePermission("segment:manage"), kpiAccess.Require(services.KpiActionView, handlers.KpiOfCodedRecord("kpi_segmentations", "id")), kpiPerformanceHandler.DeleteSegmentation)
 
 	// ---- KPI CORRECTIVE ACTION ROUTES ----
 	kpi.Get("/corrective-actions", authMiddleware.RequirePermission("perf:view"), kpiAccess.Require(services.KpiActionView, handlers.KpiOfPerformanceQuery), kpiCorrectiveActionHandler.ListByPerformance)
