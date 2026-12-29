@@ -547,7 +547,7 @@ func main() {
 		WithFileRegister(eoTypeRepo, repository.NewEORecordFileRepository(db)).
 		WithFolderEnsurer(services.EOFolderEnsurerOf(eoRecordService)).
 		WithFallbackReaders(cfg.EODocumenta.ReaderEmail, userRepo)
-	eoRecordTypeHandler := handlers.NewEORecordTypeHandler(eoTypeRepo, eoRecordRepo)
+	eoRecordTypeHandler := handlers.NewEORecordTypeHandler(eoTypeRepo, eoRecordRepo).WithWorkflows(workflowRepo)
 
 	// The timer worker's handler is the ROUTER, not the escalation handler.
 	// The escalation handler rejects every timer whose capability key is not

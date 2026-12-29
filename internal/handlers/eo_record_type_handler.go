@@ -27,8 +27,9 @@ import (
 // guard rails of spec §7.14 are conditional on one fact only the register
 // knows: whether the type already has records.
 type EORecordTypeHandler struct {
-	types   repository.EORecordTypeRepository
-	records repository.EORecordRepository
+	types     repository.EORecordTypeRepository
+	records   repository.EORecordRepository
+	workflows repository.WorkflowRepository
 }
 
 func NewEORecordTypeHandler(types repository.EORecordTypeRepository, records repository.EORecordRepository) *EORecordTypeHandler {
@@ -71,11 +72,14 @@ func (h *EORecordTypeHandler) RegisterRoutes(r fiber.Router, perm EOPermissionMi
 	r.Put("/link-types/:link_type_id", perm(manage), h.UpdateLinkType)
 	r.Delete("/link-types/:link_type_id", perm(manage), h.DeleteLinkType)
 
+	r.Post("/import", perm(manage), h.Import)
+
 	r.Get("/", perm(read), h.List)
 	r.Post("/", perm(manage), h.Create)
 	r.Get("/:id", perm(read), h.Get)
 	r.Put("/:id", perm(manage), h.Update)
 	r.Delete("/:id", perm(manage), h.Delete)
+	r.Get("/:id/export", perm(read), h.Export)
 
 	r.Get("/:id/fields", perm(read), h.ListFields)
 	r.Post("/:id/fields", perm(manage), h.CreateField)

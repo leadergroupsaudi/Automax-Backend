@@ -1224,6 +1224,12 @@ var messages = map[string][2]string{
 	"config_attachments_managed":        {"Attachment configs can only be changed through the attachment endpoints", "لا يمكن تغيير إعدادات المرفقات إلا من خلال واجهات المرفقات"},
 	"config_attachment_module_reserved": {"This module name is reserved (system, attachment, attachments); choose another", "اسم الوحدة هذا محجوز (system, attachment, attachments)، اختر اسمًا آخر"},
 
+	"eo_type_imported":                {"Record type imported", "تم استيراد نوع السجل"},
+	"eo_type_import_bad_format":       {"This file is not a record type export", "هذا الملف ليس ملف تصدير لنوع سجل"},
+	"eo_type_import_parent_missing":   {"Parent type %s does not exist here. Import it first.", "النوع الأصل %s غير موجود هنا. قم باستيراده أولاً."},
+	"eo_type_import_workflow_missing": {"Workflow %s does not exist here. Import it first.", "سير العمل %s غير موجود هنا. قم باستيراده أولاً."},
+	"eo_type_import_state_missing":    {"State %s is not in this type's workflow", "الحالة %s غير موجودة في سير عمل هذا النوع"},
+
 	// Executive Office (EO) platform
 	"eo_actor_required":            {"Authentication is required", "المصادقة مطلوبة"},
 	"eo_sort_by_unsupported":       {"Unknown sort field; choose one of: %s", "حقل ترتيب غير معروف؛ اختر أحدها: %s"},
