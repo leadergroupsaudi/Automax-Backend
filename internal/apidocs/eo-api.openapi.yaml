@@ -1018,6 +1018,53 @@ paths:
         "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/Envelope" } } } }
         "409": { $ref: "#/components/responses/DestructiveRefusal" }
 
+  /admin/eo-record-types/{id}/export:
+    parameters: [ { $ref: "#/components/parameters/TypeId" } ]
+    get:
+      tags: [Type designer]
+      summary: Export a record type as a JSON file
+      description: |
+        Downloads `eo-record-type-<key>.json` with the type's settings, capabilities and its OWN field
+        definitions (not inherited ones). Ids are replaced by keys and codes so the file can be imported on
+        another server: the parent type by `parent_type_key`, the workflow by `workflow_code`, and a field's
+        states by `required_at_states` and `locked_after_state` (state codes). The file has
+        `format: automax-eo-record-type` and `version: 1`.
+      x-permissions: ["eo:view"]
+      responses:
+        "200":
+          description: The export file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordTypeExport" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /admin/eo-record-types/import:
+    post:
+      tags: [Type designer]
+      summary: Import a record type from an export file
+      description: |
+        Send the file from `GET /admin/eo-record-types/{id}/export` as multipart field `file` (10 MB at most).
+        A type with the same `key` is UPDATED: its settings and capabilities are replaced, fields with the
+        same key are updated and new fields are added; fields missing from the file are left alone. Otherwise
+        the type is created. The parent type and the workflow must already exist on this server, and every
+        state code a field names must be a state of that workflow (`400`, error on `parent_type_key`,
+        `workflow_code` or `fields.<key>`). A change that would invalidate existing records is refused (`400`,
+        as on `PUT /admin/eo-record-types/{id}` without `confirm_destructive`) and nothing is written. Returns `201` when the type was created and `200` when it was updated.
+      x-permissions: ["eo:types:manage"]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/RecordTypeImportResult" } } } ] } } } }
+        "201": { description: Created, content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/Envelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/RecordTypeImportResult" } } } ] } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
   /admin/eo-record-types/{id}/fields:
     parameters: [ { $ref: "#/components/parameters/TypeId" } ]
     get:
@@ -1751,6 +1798,56 @@ components:
         partition_pending: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    RecordTypeExport:
+      type: object
+      properties:
+        format: { type: string, example: automax-eo-record-type }
+        version: { type: integer, example: 1 }
+        exported_at: { type: string, format: date-time }
+        record_type:
+          type: object
+          properties:
+            key: { type: string }
+            name: { type: string }
+            name_ar: { type: string }
+            icon: { type: string }
+            parent_type_key: { type: string }
+            is_abstract: { type: boolean }
+            reference_prefix: { type: string }
+            reference_mode: { type: string }
+            reference_pattern: { type: string }
+            workflow_code: { type: string }
+            capabilities: { type: array, items: { type: object } }
+            is_active: { type: boolean }
+        fields:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              label: { type: string }
+              label_ar: { type: string }
+              kind: { type: string }
+              config: { type: object }
+              provenance: { type: string }
+              required_mode: { type: string }
+              required_rule: { type: string }
+              required_at_states: { type: array, items: { type: string }, description: State codes of the type's workflow }
+              formula: { type: string }
+              recompute_on: { type: array, items: { type: string } }
+              is_indexed: { type: boolean }
+              locked_after_state: { type: string, description: State code of the type's workflow }
+              sort_order: { type: integer }
+              help_text: { type: string }
+              help_text_ar: { type: string }
+              ar_untranslated: { type: boolean }
+    RecordTypeImportResult:
+      type: object
+      properties:
+        record_type: { $ref: "#/components/schemas/RecordType" }
+        created: { type: boolean }
+        fields_created: { type: array, items: { type: string } }
+        fields_updated: { type: array, items: { type: string } }
     RecordTypeRequest:
       type: object
       required: [key, name]
